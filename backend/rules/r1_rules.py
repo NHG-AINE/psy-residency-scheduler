@@ -149,8 +149,7 @@ def add_preferences(model, candidates, variables, active_intake, planning_months
             variable = variables[i][j]
             if active_intake[i]:
                 route_counts[choice["route"]].append(variable)
-            sites = {o["institution"] for o in choice["schedule"]
-                     if o and o["requirement_id"] == R1["Inpatient Psychiatry"]["id"]}
+            sites = inpatient_sites(choice)
             for site in sites:
                 if not any(site in CLUSTERS[cluster]
                            for cluster in PREFERRED_INPATIENT_CLUSTERS[choice["route"]]):
@@ -185,6 +184,25 @@ def add_preferences(model, candidates, variables, active_intake, planning_months
             "destination": sum(destination_penalties)}
 
 
+def inpatient_sites(choice):
+    return {o["institution"] for o in choice["schedule"]
+            if o and o["requirement_id"] == R1["Inpatient Psychiatry"]["id"]}
+
+
+def grouped_preferences(model, groups, distribution_score, planning_months=()):
+    """Count equivalent R1 choices and preserve the proven route distribution."""
+    reduced = [choices for choices, _ in groups.values()]
+    sizes = [size for _, size in groups.values()]
+    active = [incoming for incoming, _ in groups]
+    variables = [[model.new_int_var(0, size, f"route_choice_{i}_{j}") for j in range(len(choices))]
+                 for i, (choices, size) in enumerate(groups.values())]
+    for counts, size in zip(variables, sizes):
+        model.add(sum(counts) == size)
+    preferences = add_preferences(model, reduced, variables, active, planning_months, sizes)
+    model.add(preferences["distribution"] == distribution_score)
+    return reduced, variables, preferences
+
+
 def ratio_relaxation(candidates, active_intake, planning_months, distribution_score):
     """A superset of full-model choices: omit destinations and later-year constraints.
 
@@ -207,16 +225,8 @@ def ratio_relaxation(candidates, active_intake, planning_months, distribution_sc
             if key not in groups:
                 groups[key] = [list(unique.values()), 0]
             groups[key][1] += 1
-    reduced = [choices for choices, _ in groups.values()]
-    sizes = [size for _, size in groups.values()]
-    active = [incoming for incoming, _ in groups]
     model = cp_model.CpModel()
-    variables = [[model.new_int_var(0, sizes[i], f"ratio_choice_{i}_{j}") for j in range(len(choices))]
-                 for i, choices in enumerate(reduced)]
-    for choices, size in zip(variables, sizes):
-        model.add(sum(choices) == size)
-    preferences = add_preferences(model, reduced, variables, active, planning_months, sizes)
-    model.add(preferences["distribution"] == distribution_score)
+    _, variables, preferences = grouped_preferences(model, groups, distribution_score, planning_months)
     return model, preferences["ratio"], [v for choices in variables for v in choices]
 
 

@@ -33,6 +33,8 @@ R1_RATIO_BOUND_SECONDS = 10
 POSTING_BALANCE_BOUND_SECONDS = 10
 ROUTE_BALANCE_BOUND_SECONDS = 25
 ALLOCATION_BOUND_SECONDS = 40
+DESTINATION_BOUND_SECONDS = 3
+DESTINATION_COUNT_SECONDS = 0.5
 # Zero lets OR-Tools choose workers from the available CPUs.
 SOLVER_WORKERS = 0
 SOLVER_RANDOM_SEED = 0
@@ -93,8 +95,7 @@ def _inpatient_visits(candidates, variables):
     visits = defaultdict(list)
     for paths, choices in zip(candidates, variables):
         for choice, variable in zip(paths, choices):
-            for site in {o["institution"] for o in choice["schedule"]
-                         if o and o["requirement_id"] == r1_rules.R1["Inpatient Psychiatry"]["id"]}:
+            for site in r1_rules.inpatient_sites(choice):
                 visits[site].append(variable)
     return visits
 
@@ -625,6 +626,44 @@ def _allocation_relaxation(projections, scores, deadline, *, candidates, active_
     return bound, pins
 
 
+def _destination_relaxation(candidates, active_intake, sites, inpatient_size, distribution_score, allocation_cap):
+    """Project R1 choices to route and in-year inpatient site counts."""
+    groups = {}
+    for choices, incoming in zip(candidates, active_intake):
+        projected = {(choice["route"], frozenset(r1_rules.inpatient_sites(choice))): choice for choice in choices}
+        if incoming or any(destinations for _, destinations in projected):
+            key = (incoming, frozenset(projected))
+            if key not in groups:
+                groups[key] = [list(projected.values()), 0]
+            groups[key][1] += 1
+    model = cp_model.CpModel()
+    reduced, variables, preferences = r1_rules.grouped_preferences(model, groups, distribution_score)
+    visits = _inpatient_visits(reduced, variables)
+    counts = {site: sum(visits[site]) for site in sites}
+    model.add(sum(_allocation_penalties(model, counts, inpatient_size, len(candidates), "r1")) <= allocation_cap)
+    model.minimize(preferences["destination"])
+    return model
+
+
+def _destination_pins(best, candidates, variables, placements):
+    """Keep the later years and the R1 route and timing in the verification copy."""
+    inpatient_id = r1_rules.R1["Inpatient Psychiatry"]["id"]
+
+    def signature(choice):
+        def posting(option):
+            requirement = option["requirement_id"]
+            return requirement, None if requirement == inpatient_id else option["institution"]
+
+        return (choice["route"], tuple(posting(o) if o else None for o in choice["schedule"]),
+                tuple((posting(o), o["months"], o["block_start"], o.get("training_start")) for o in choice["future"]))
+
+    pinned = [p["variable"] for person in placements for p in person if best.value(p["variable"])]
+    for choices, path_variables in zip(candidates, variables):
+        chosen = next(signature(choice) for choice, variable in zip(choices, path_variables) if best.value(variable))
+        pinned.extend(variable.Not() for choice, variable in zip(choices, path_variables) if signature(choice) != chosen)
+    return sum(pinned) == len(pinned)
+
+
 class _BestScoreTime(cp_model.CpSolverSolutionCallback):
     """Record the first observation of the best score, including presolve time."""
     def __init__(self):
@@ -703,7 +742,7 @@ def _verify_bound(model, objective, bound, pinned, deadline, cancel, search):
     return solver if status in {cp_model.OPTIMAL, cp_model.FEASIBLE} else None
 
 
-def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1_ratio_data=None, posting_balance_data=None, posting_block_data=None, initial_feasibility=False, score_values=None, *, search=None, posting_route_bound=None, allocation_bound=None):
+def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1_ratio_data=None, posting_balance_data=None, posting_block_data=None, initial_feasibility=False, score_values=None, *, search=None, posting_route_bound=None, allocation_bound=None, destination_bound=None):
     """Find a fallback, then lock only proven preference scores within one budget."""
     started = monotonic()
     deadline = started + max_seconds
@@ -712,6 +751,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
     status = cp_model.UNKNOWN
     completed = 0
     posting_projections = None
+    allocation_lower_bound = None
     variables = list({variable.index: variable for variable in variables}.values())
 
     def proven_scores():
@@ -842,20 +882,28 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             remaining = deadline - monotonic()
             if remaining <= 0 and verified is None:
                 break
-        if name == "inpatient_allocation" and allocation_bound and posting_projections and remaining > 5:
+        use_allocation_bound = name == "inpatient_allocation" and allocation_bound and posting_projections and remaining > 5
+        if use_allocation_bound or (name == "inpatient_destination" and destination_bound):
             bound_started = monotonic()
-            allocation_deadline = bound_started + min(ALLOCATION_BOUND_SECONDS, 0.8 * remaining)
             scores = proven_scores()
-            bound, pins = allocation_bound(posting_projections, scores, allocation_deadline)
+            incumbent_score = best_scores[objective_index]
+            if use_allocation_bound:
+                bound_deadline = bound_started + min(ALLOCATION_BOUND_SECONDS, 0.8 * remaining)
+                bound, pins = allocation_bound(posting_projections, scores, bound_deadline)
+                allocation_lower_bound = bound
+                pinned = sum(pins) == len(pins) if pins else None
+            else:
+                bound_deadline = bound_started + min(DESTINATION_BOUND_SECONDS, remaining / 2)
+                bound, pinned = (0, None) if incumbent_score == 0 else destination_bound(
+                    scores, best, allocation_lower_bound, bound_deadline)
             if stopping():
                 break
             if bound is not None:
                 model.add(objective >= bound)
-                if best_scores[objective_index] == bound:
+                if incumbent_score == bound:
                     verified, verified_score = best, bound
-                elif pins and monotonic() < allocation_deadline:
-                    verified = _verify_bound(model, objective, bound, sum(pins) == len(pins),
-                                             allocation_deadline, cancel, search)
+                elif pinned is not None and monotonic() < bound_deadline:
+                    verified = _verify_bound(model, objective, bound, pinned, bound_deadline, cancel, search)
                     verified_score = bound
                     if verified is None and stopping():
                         break
@@ -880,7 +928,8 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
         pending_stage = None
         if relaxation is not None:
             metadata = {"posting_balance": "posting_relaxation", "inpatient_allocation": "allocation_relaxation",
-                        "monthly_medicine_neurology_ratio": "ratio_relaxation"}
+                        "monthly_medicine_neurology_ratio": "ratio_relaxation",
+                        "inpatient_destination": "destination_relaxation"}
             stages[-1][metadata[name]] = relaxation
         if status not in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
             break
@@ -1477,6 +1526,23 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         diagnostics = build_preferences(None, solver.value)
         scored[solver] = diagnostics
         return tuple(diagnostics["objectives"][name] for name in priorities)
+
+    def destination_bound(scores, best, allocation_lower_bound, deadline):
+        allocation_cap = scores["inpatient_allocation"]
+        diagnostics = scored[best]
+        if allocation_lower_bound == allocation_cap:
+            # A sum of year bounds matching the full optimum forces each year
+            # to its own minimum. Otherwise only the total score is safe.
+            allocation_cap = sum(diagnostics["inpatient_deviations"])
+        reduced = _destination_relaxation(candidates, active_intake, eligible_sites, inpatient_size,
+                                          scores["incoming_route_distribution"], allocation_cap)
+        solver = _search_solver(min(DESTINATION_COUNT_SECONDS, deadline - monotonic()))
+        status = _solve_model(solver, reduced, None, cancel, search)
+        bound = max(0, floor(solver.best_objective_bound)) if status in {cp_model.OPTIMAL, cp_model.FEASIBLE} else 0
+        pinned = (_destination_pins(best, candidates, variables, placements)
+                  if bound < diagnostics["objectives"]["inpatient_destination"] and monotonic() < deadline else None)
+        return bound, pinned
+
     result["soft_priority"] = [name for name, _ in objectives]
     if search:
         search.has_requests = "resident_requests" in priorities
@@ -1507,7 +1573,8 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             # Split electives and combined cores need route-aware projections.
             posting_block_data=None if shared_r5 or flexible_r5_blocks else (selected, candidates, (blocks, r3_blocks, r4_blocks, r5_blocks), request_outcomes),
             posting_route_bound=posting_route_bound if (shared_r5 or flexible_r5_blocks) and not variable_r5_totals else None,
-            initial_feasibility=True, score_values=score_values, search=search, allocation_bound=allocation_bound)
+            initial_feasibility=True, score_values=score_values, search=search,
+            allocation_bound=allocation_bound, destination_bound=destination_bound)
     result.update(status=status, wall_time_seconds=elapsed, optimisation_stages=stages,
                   soft_targets={"active_incoming_cohort_size": sum(active_intake), "routes": r1_rules._targets(sum(active_intake)),
                                 "inpatient_residents": inpatient_size, "inpatient": inpatient_targets,
