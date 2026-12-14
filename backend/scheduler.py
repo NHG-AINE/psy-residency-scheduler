@@ -13,6 +13,7 @@ if __package__:
     from .cluster_coverage import CLUSTERS, cluster_coverage
     from .rules import r1_rules, r2_rules, r3_rules, r4_rules, r5_rules
     from .history_review import evaluate_review
+    from .programme_requirements import PROGRAMME_REQUIREMENTS
     from .requirement_ledger import programme_requirements_completed, source_key
     from .scheduler_inputs import prepare_scheduler_inputs
     from .workbook_import import normalized_label, recorded_years
@@ -21,6 +22,7 @@ else:
     from cluster_coverage import CLUSTERS, cluster_coverage
     from rules import r1_rules, r2_rules, r3_rules, r4_rules, r5_rules
     from history_review import evaluate_review
+    from programme_requirements import PROGRAMME_REQUIREMENTS
     from requirement_ledger import programme_requirements_completed, source_key
     from scheduler_inputs import prepare_scheduler_inputs
     from workbook_import import normalized_label, recorded_years
@@ -645,6 +647,15 @@ def _destination_relaxation(candidates, active_intake, sites, inpatient_size, di
     return model
 
 
+def _r1_verification_pins(best, candidates, variables, placements, signature):
+    """Keep incumbent later-year placements and the specified part of each R1 choice."""
+    pinned = [p["variable"] for person in placements for p in person if best.value(p["variable"])]
+    for choices, path_variables in zip(candidates, variables):
+        chosen = next(signature(choice) for choice, variable in zip(choices, path_variables) if best.value(variable))
+        pinned.extend(variable.Not() for choice, variable in zip(choices, path_variables) if signature(choice) != chosen)
+    return sum(pinned) == len(pinned)
+
+
 def _destination_pins(best, candidates, variables, placements):
     """Keep the later years and the R1 route and timing in the verification copy."""
     inpatient_id = r1_rules.R1["Inpatient Psychiatry"]["id"]
@@ -657,11 +668,7 @@ def _destination_pins(best, candidates, variables, placements):
         return (choice["route"], tuple(posting(o) if o else None for o in choice["schedule"]),
                 tuple((posting(o), o["months"], o["block_start"], o.get("training_start")) for o in choice["future"]))
 
-    pinned = [p["variable"] for person in placements for p in person if best.value(p["variable"])]
-    for choices, path_variables in zip(candidates, variables):
-        chosen = next(signature(choice) for choice, variable in zip(choices, path_variables) if best.value(variable))
-        pinned.extend(variable.Not() for choice, variable in zip(choices, path_variables) if signature(choice) != chosen)
-    return sum(pinned) == len(pinned)
+    return _r1_verification_pins(best, candidates, variables, placements, signature)
 
 
 class _BestScoreTime(cp_model.CpSolverSolutionCallback):
@@ -742,7 +749,7 @@ def _verify_bound(model, objective, bound, pinned, deadline, cancel, search):
     return solver if status in {cp_model.OPTIMAL, cp_model.FEASIBLE} else None
 
 
-def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1_ratio_data=None, posting_balance_data=None, posting_block_data=None, initial_feasibility=False, score_values=None, *, search=None, posting_route_bound=None, allocation_bound=None, destination_bound=None):
+def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1_ratio_data=None, posting_balance_data=None, posting_block_data=None, initial_feasibility=False, score_values=None, *, search=None, r1_ratio_capacity=None, r1_ratio_pins=None, posting_route_bound=None, allocation_bound=None, destination_bound=None):
     """Find a fallback, then lock only proven preference scores within one budget."""
     started = monotonic()
     deadline = started + max_seconds
@@ -812,25 +819,6 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
         relaxation = None
         verified = None
         verified_score = None
-        if (name == "monthly_medicine_neurology_ratio" and r1_ratio_data
-                and stages and stages[-1]["priority"] == "incoming_route_distribution"
-                and remaining > R1_RATIO_BOUND_SECONDS):
-            bound_started = monotonic()
-            small_model, small_objective, small_variables = r1_rules.ratio_relaxation(
-                *r1_ratio_data, stages[-1]["score"])
-            bound_budget = max(0, min(deadline, bound_started + R1_RATIO_BOUND_SECONDS) - monotonic())
-            bound_solver, bound_status, bound_stages, _ = _solve_priorities(
-                small_model, [("ratio_bound", small_objective)], small_variables, bound_budget, cancel, search=search)
-            if stopping():
-                break
-            bound = floor(bound_stages[-1]["best_objective_bound"]) if bound_solver is not None else None
-            if bound is not None:
-                model.add(objective >= bound)
-            relaxation = {"status": bound_status, "lower_bound": bound,
-                          "wall_time_seconds": monotonic() - bound_started}
-            remaining = deadline - monotonic()
-            if remaining <= 0:
-                break
         if name == "posting_balance" and posting_balance_data and remaining > POSTING_BALANCE_BOUND_SECONDS:
             bound_started = monotonic()
             small_model, small_objective, small_variables = _posting_balance_relaxation(*posting_balance_data)
@@ -882,12 +870,27 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             remaining = deadline - monotonic()
             if remaining <= 0 and verified is None:
                 break
+        use_ratio_bound = (name == "monthly_medicine_neurology_ratio" and r1_ratio_data
+                           and stages and stages[-1]["priority"] == "incoming_route_distribution"
+                           and stages[-1]["status"] == "optimal" and remaining > R1_RATIO_BOUND_SECONDS)
         use_allocation_bound = name == "inpatient_allocation" and allocation_bound and posting_projections and remaining > 5
-        if use_allocation_bound or (name == "inpatient_destination" and destination_bound):
+        if use_ratio_bound or use_allocation_bound or (name == "inpatient_destination" and destination_bound):
             bound_started = monotonic()
             scores = proven_scores()
             incumbent_score = best_scores[objective_index]
-            if use_allocation_bound:
+            if use_ratio_bound:
+                bound_deadline = min(deadline, bound_started + R1_RATIO_BOUND_SECONDS)
+                capacity = (r1_ratio_capacity(scores["capacity_overflow"])
+                            if r1_ratio_capacity and "capacity_overflow" in scores else None)
+                small_model, small_objective, small_variables = r1_rules.ratio_relaxation(
+                    *r1_ratio_data, scores["incoming_route_distribution"], capacity=capacity)
+                bound_solver, bound_status, bound_stages, _ = _solve_priorities(
+                    small_model, [("ratio_bound", small_objective)], small_variables,
+                    max(0, bound_deadline - monotonic()), cancel, search=search)
+                bound = floor(bound_stages[-1]["best_objective_bound"]) if bound_solver is not None else None
+                pinned = (r1_ratio_pins(best) if r1_ratio_pins and bound is not None
+                          and bound < incumbent_score and monotonic() < bound_deadline else None)
+            elif use_allocation_bound:
                 bound_deadline = bound_started + min(ALLOCATION_BOUND_SECONDS, 0.8 * remaining)
                 bound, pins = allocation_bound(posting_projections, scores, bound_deadline)
                 allocation_lower_bound = bound
@@ -909,6 +912,8 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
                         break
             relaxation = {"lower_bound": bound, "verified": verified is not None,
                           "wall_time_seconds": monotonic() - bound_started}
+            if use_ratio_bound:
+                relaxation["status"] = bound_status
             remaining = deadline - monotonic()
             if remaining <= 0 and verified is None:
                 break
@@ -1421,9 +1426,11 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             scale=balance_scale, cancel=cancel, search=search)
 
     capacity_bound = None
+    mandatory_blocks = None
+    available_places = {}
 
     def build_preferences(model, value, priority=None):
-        nonlocal capacity_bound
+        nonlocal capacity_bound, mandatory_blocks
         # Numeric mode uses only original choices, so an early fallback never
         # reads auxiliary variables introduced by a later preference stage.
         objectives, preferences, singletons = {}, {}, {}
@@ -1432,21 +1439,24 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         allocation, r3_allocation, r4_allocation, r5_allocation = [], [], [], []
         inpatient_deviations, cluster_penalties, r3_cluster_penalties = [], [], []
         if priority in (None, "capacity_overflow"):
-            for key in sorted(occupancy.keys() | fixed_occupancy.keys()):
-                capacity = by_key[key[1:]]["capacity"]
-                if capacity is not None:
-                    values, fixed = occupancy.get(key, []), len(fixed_occupancy.get(key, []))
-                    difference = sum(value(v) for v in values) + fixed - capacity
-                    if model is None:
-                        overflow = max(0, difference)
-                    else:
-                        overflow = model.new_int_var(0, len(values) + fixed, f"overflow_{key}")
-                        model.add_max_equality(overflow, [0, difference])
-                    overflows.append(overflow)
             if capacity_bound is None:
+                mandatory_blocks = [a + b + c for a, b, c in zip(blocks, r3_blocks, r4_blocks)]
+                for key in sorted(occupancy.keys() | fixed_occupancy.keys()):
+                    capacity = by_key[key[1:]]["capacity"]
+                    if capacity is not None:
+                        available_places[key] = capacity - len(fixed_occupancy.get(key, []))
                 capacity_bound = _capacity_overflow_lower_bound(
-                    candidates, placements, [a + b + c for a, b, c in zip(blocks, r3_blocks, r4_blocks)],
+                    candidates, placements, mandatory_blocks,
                     prepared["catalogue_options"], fixed_occupancy, len(prepared["planning_months"]))
+            for key, places in available_places.items():
+                values = occupancy.get(key, [])
+                difference = sum(value(v) for v in values) - places
+                if model is None:
+                    overflow = max(0, difference)
+                else:
+                    overflow = model.new_int_var(0, len(values) + max(0, -places), f"overflow_{key}")
+                    model.add_max_equality(overflow, [0, difference])
+                overflows.append(overflow)
             if model is not None:
                 model.add(sum(overflows) >= capacity_bound)
             objectives["capacity_overflow"] = sum(overflows)
@@ -1527,6 +1537,22 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         scored[solver] = diagnostics
         return tuple(diagnostics["objectives"][name] for name in priorities)
 
+    def ratio_capacity(capacity_score):
+        places = {key: count for key, count in available_places.items() if key[1] in r1_rules.MEDICINE_NEUROLOGY_IDS}
+        if not places:
+            return None
+        later_year_ids = {r["id"] for year, requirements in PROGRAMME_REQUIREMENTS.items()
+                          if year != "R1" for r in requirements.values()}
+        fixed_non_r1 = {key: residents for key, residents in fixed_occupancy.items() if key[1] in later_year_ids}
+        # Subtract only overflow proved unavoidable outside the projection.
+        other_overflow = _capacity_overflow_lower_bound(
+            [], placements, mandatory_blocks,
+            prepared["catalogue_options"], fixed_non_r1, len(prepared["planning_months"]))
+        return places, capacity_score - other_overflow
+
+    def ratio_pins(best):
+        return _r1_verification_pins(best, candidates, variables, placements, r1_rules.inpatient_sites)
+
     def destination_bound(scores, best, allocation_lower_bound, deadline):
         allocation_cap = scores["inpatient_allocation"]
         diagnostics = scored[best]
@@ -1567,6 +1593,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             r1_ratio_data=(candidates, active_intake, prepared["planning_months"])
             if any(o and o["requirement_id"] in {r1_rules.R1["General Medicine"]["id"], r1_rules.R1["Neurology"]["id"]}
                    for choices in candidates for choice in choices for o in choice["schedule"]) else None,
+            r1_ratio_capacity=ratio_capacity, r1_ratio_pins=ratio_pins,
             posting_balance_data=([(len(r2_ids), r2_monthly_totals), (len(r4_ids), r4_monthly_totals)],
                                   [] if shared_r5 or variable_r5_totals else r5_monthly_totals,
                                   {} if shared_r5 or variable_r5_totals else weights) if weights else None,

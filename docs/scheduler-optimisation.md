@@ -62,7 +62,7 @@ search returns no usable bound, the full search continues.
 
 | Stage | How the bound works |
 | --- | --- |
-| R1 Medicine and Neurology ratio | The smaller model keeps the proven R1 route-distribution score and considers the monthly Medicine and Neurology patterns. It can leave out unrelated choices, such as the inpatient destination. |
+| R1 Medicine and Neurology ratio | The smaller model keeps the proven R1 route-distribution score and counts monthly overflow for General Medicine, Neurology and the NUH combined route, including fixed occupants. It caps that overflow at the proven full capacity score minus any overflow proved unavoidable in later training years. |
 | R2 and R4 posting balance | With 10 residents across four posting types, the most even possible split is 3/3/2/2. Four pairs differ by one, so the monthly penalty is at least 4. In general, if `r = total % posting_types`, the minimum from the counts alone is `r × (posting_types − r)`. Other restrictions can raise it. |
 | R5 posting balance | When the monthly R5 totals are fixed and each posting counts towards one requirement, a smaller model can compare weighted counts one month at a time. It leaves R5 out of this bound when routes can change those totals or a posting shares credit across requirements. The full timetable still scores R5 balance. |
 | Stronger posting-balance bound | A smaller model keeps block starts and progression. With shared-credit or flexible R5 routes and fixed monthly R5 totals, it can also keep the route choices and split electives. It works by training year when the separate capacity and request minima add up to the full scheduler's proven scores. |
@@ -71,6 +71,13 @@ search returns no usable bound, the full search continues.
 | Capacity overflow | For each requirement, compare unavoidable demand with the total places available over the planning year. If residents need at least 78 posting-months and the sites offer 72, at least 6 posting-months must exceed max. If an eligible site has no supplied max, this calculation claims no shortage for that requirement. It also leaves out optional R5 route demand. |
 
 R3 has no separate posting-balance bound.
+
+For the R1 monthly ratio, the stage finishes when its lower bound matches the
+current draft. Otherwise the scheduler tries to reach the bound on a copy of
+the full model. The copy keeps each resident's in-year R1 inpatient sites and
+R2–R5 placements while allowing R1 routes and Medicine and Neurology timing to
+change. The smaller search and check share up to ten seconds. If the check
+cannot reach the bound, the full search continues with that bound.
 
 For flexible R5 routes, the smaller model can limit its search to low-cost
 monthly count combinations. Once it finds a solution within that limit, every
@@ -112,10 +119,10 @@ See `ratio_relaxation` in [r1_rules.py](../backend/rules/r1_rules.py) and
 ## Group equivalent R1 choices
 
 In the smaller R1 model, residents can be grouped when they have the same
-Medicine and Neurology patterns and the same intake status. Suppose ten
-residents have the same two choices. For the ratio calculation, it is enough to
-know that six take the first pattern and four take the second. Swapping two
-names gives the same counts.
+intake status and the same route, posting and institution options in the same
+months. Suppose ten residents have the same two choices. For the ratio
+calculation, it is enough to know that six take the first pattern and four take
+the second. Swapping two names gives the same counts.
 
 The full scheduler still assigns each resident individually, with their own
 history, availability and restrictions.

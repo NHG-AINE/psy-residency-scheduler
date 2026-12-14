@@ -1,4 +1,4 @@
-"""Check the relaxation against exhaustive small cases, not a workbook score."""
+"""Check the ratio proof against small drafts and exhaustive cases."""
 import itertools
 import unittest
 from copy import deepcopy
@@ -6,7 +6,10 @@ from unittest.mock import patch
 
 from ortools.sat.python import cp_model
 from rules import r1_rules as r1
-from scheduler import _solve_priorities
+from scheduler import _solve_priorities, draft_schedule
+from tests.test_r1_solver import STORE, r1_book
+from tests.test_r3_rules import r3_book
+from tests.test_requirement_ledger import resident
 
 M = r1.R1['General Medicine']['id']
 N = r1.R1['Neurology']['id']
@@ -19,7 +22,57 @@ def choice(route, months, site='IMH'):
         if requirement else None for requirement in months]}
 
 
+def ratio_stages(book):
+    draft = draft_schedule(book, STORE, max_seconds=20)
+    stages = {stage['priority']: stage for stage in draft['optimisation_stages']}
+    return stages, stages['monthly_medicine_neurology_ratio']
+
+
 class RatioRelaxationTests(unittest.TestCase):
+    def test_draft_reserves_unavoidable_r3_overflow_and_falls_back_for_inpatient_overflow(self):
+        # R3 needs 12 clinic months. Two R1 residents fit at NUH and one needs two neurology months.
+        book = r3_book()
+        book['residents'].extend(r1_book(4)['residents'][1:])
+        limits = {'NNI Neurology': '0', 'SGH Neurology': '0', 'NUH Medicine & Neurology': '2'}
+        for row in book['postings']['core']:
+            if row['residency_year'] == 'R3':
+                row['max'] = '0'
+            elif row['posting'] in limits:
+                row['max'] = limits[row['posting']]
+
+        stages, ratio = ratio_stages(book)
+        self.assertEqual(stages['capacity_overflow']['score'], 14)
+        self.assertEqual(stages['incoming_route_distribution']['score'], 4)
+        self.assertEqual((ratio['status'], ratio['score']), ('optimal', 8))
+        self.assertEqual(ratio['ratio_relaxation']['lower_bound'], 8)
+        self.assertTrue(ratio['ratio_relaxation']['verified'])
+
+        # The projection cannot see 18 more months of inpatient overflow. Its target is now too low.
+        for row in book['postings']['core']:
+            if row['posting'].endswith('Inpatient Psychiatry'):
+                row['max'] = '0'
+        stages, ratio = ratio_stages(book)
+        self.assertEqual(stages['capacity_overflow']['score'], 32)
+        self.assertEqual(ratio['ratio_relaxation']['lower_bound'], 0)
+        self.assertFalse(ratio['ratio_relaxation']['verified'])
+        self.assertEqual((ratio['status'], ratio['score']), ('optimal', 8))
+
+    def test_draft_ratio_bound_counts_fixed_occurrences_in_the_correct_month(self):
+        book = r1_book(3)
+        other_routes = {'TTSH General Medicine', 'NNI Neurology', 'NUH Medicine & Neurology'}
+        book['postings']['core'] = [row for row in book['postings']['core'] if row['posting'] not in other_routes]
+        next(row for row in book['postings']['core'] if row['posting'] == 'SGH Neurology')['max'] = '2'
+        for row in (100, 101):
+            skipped = resident([(book['months'][0]['month'], 'SGH Neurology')], 'R5', 'Planning', row)
+            skipped.update(name=f'Skipped {row}', mcr=f'S{row}')
+            book['residents'].append(skipped)
+
+        stages, ratio = ratio_stages(book)
+        # July has no free neurology place. Another month must take two residents.
+        self.assertEqual(stages['capacity_overflow']['score'], 0)
+        self.assertEqual(ratio['ratio_relaxation']['lower_bound'], 6)
+        self.assertEqual((ratio['status'], ratio['score']), ('optimal', 6))
+
     def test_bound_matches_enumeration_with_loa_carryover_and_combined_choices(self):
         paired = [choice(route, months) for route in r1.PAIRED_ROUTES
                   for months in ([M, M, N, N, M, M], [N, N, M, M, M, M])]
