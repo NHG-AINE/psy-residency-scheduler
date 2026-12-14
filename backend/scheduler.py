@@ -32,6 +32,7 @@ DEFAULT_SOLVE_SECONDS = 120
 R1_RATIO_BOUND_SECONDS = 10
 POSTING_BALANCE_BOUND_SECONDS = 10
 ROUTE_BALANCE_BOUND_SECONDS = 25
+ALLOCATION_BOUND_SECONDS = 40
 # Zero lets OR-Tools choose workers from the available CPUs.
 SOLVER_WORKERS = 0
 SOLVER_RANDOM_SEED = 0
@@ -63,12 +64,15 @@ def _institution_balance(model, counts, maximum, name):
 def _allocation_penalties(model, counts, total, maximum, name):
     if "IMH" not in counts:
         return _institution_balance(model, list(counts.values()), maximum, name)
+    # R1 has a fixed cohort. Other cohorts can depend on the chosen blocks.
+    if model is None or isinstance(total, int):
+        targets = _allocation_targets(total, counts)
+    else:
+        baseline = model.new_int_var(0, maximum, f"baseline_{name}")
+        model.add_division_equality(baseline, total, len(counts) - 1 + IMH_ALLOCATION_SHARES)
+        targets = {site: total - (len(counts) - 1) * baseline if site == "IMH" else baseline for site in counts}
     if model is None:
-        targets = _allocation_targets(total, list(counts))
         return [abs(counts[site] - target) for site, target in targets.items()]
-    baseline = model.new_int_var(0, maximum, f"baseline_{name}")
-    model.add_division_equality(baseline, total, len(counts) - 1 + IMH_ALLOCATION_SHARES)
-    targets = {site: total - (len(counts) - 1) * baseline if site == "IMH" else baseline for site in counts}
     deviations = []
     for site, target in targets.items():
         deviation = model.new_int_var(0, maximum, f"allocation_{name}_{site}")
@@ -85,6 +89,100 @@ def _posting_count(model, expression, maximum, name):
     return count
 
 
+def _inpatient_visits(candidates, variables):
+    visits = defaultdict(list)
+    for paths, choices in zip(candidates, variables):
+        for choice, variable in zip(paths, choices):
+            for site in {o["institution"] for o in choice["schedule"]
+                         if o and o["requirement_id"] == r1_rules.R1["Inpatient Psychiatry"]["id"]}:
+                visits[site].append(variable)
+    return visits
+
+
+def _minimum_pairwise_difference(total, groups):
+    # In an even split, only pairs with one larger and one smaller group differ.
+    remainder = total % groups
+    return remainder * (groups - remainder)
+
+
+def _allocation_group(option):
+    return option["requirement_id"], normalized_label(option["posting"])
+
+
+def _site_allocation(model, placements, options, value, *, tighten=False):
+    """Use the same groups, eligible sites and penalties for scoring and proof."""
+    groups, sites, penalties = defaultdict(list), defaultdict(set), defaultdict(list)
+    details = []
+    for option in options:
+        if option["residency_year"] in {"R2", "R3"}:
+            sites[_allocation_group(option)].add(option["institution"])
+    for i, ps in enumerate(placements):
+        for placement in ps:
+            if placement["months"]:
+                option = placement["option"]
+                group = _allocation_group(option)
+                groups[group].append((i, placement))
+                if option["residency_year"] in {"R4", "R5"}:
+                    sites[group].add(option["institution"])
+    for group, choices in groups.items():
+        eligible = sorted(sites[group])
+        if len(eligible) < 2:
+            continue
+        year = choices[0][1]["option"]["residency_year"]
+        elective = group[0] == "r5.elective"
+        by_site = defaultdict(list)
+        if elective:
+            visits = defaultdict(list)
+            for i, p in choices:
+                visits[p["option"]["institution"], i].append(value(p["variable"]))
+            for (site, i), values in visits.items():
+                if model is None:
+                    visit = max(values)
+                elif len(values) == 1:
+                    visit = values[0]
+                else:
+                    visit = model.new_bool_var(f"elective_visit_{i}_{group}_{site}")
+                    model.add_max_equality(visit, values)
+                by_site[site].append(visit)
+        else:
+            for _, p in choices:
+                by_site[p["option"]["institution"]].append(value(p["variable"]))
+        counts = {site: sum(by_site[site]) for site in eligible}
+        maximum = len(placements) * (2 if elective else 1)
+        total = sum(counts.values())
+        minimum = 0
+        if tighten and year in {"R2", "R4"}:
+            # These years choose one placement per requirement. Residents
+            # may have other labels for that requirement or finish it later.
+            possible = {i for i, _ in choices}
+            required = sum(all(p["months"] and _allocation_group(p["option"]) == group
+                               for p in placements[i] if p["option"]["requirement_id"] == group[0])
+                           for i in possible)
+            maximum = len(possible)
+            counts = {site: _posting_count(model, count, maximum, f"allocation_{group}_{site}")
+                      for site, count in counts.items()}
+            cohort = model.new_int_var(required, maximum, f"allocation_{group}_cohort")
+            model.add(cohort == total)
+            model.add(sum(counts.values()) == cohort)
+            total = cohort
+            if "IMH" not in counts:
+                k = len(counts)
+                minimum = min(_minimum_pairwise_difference(n, k) for n in range(required, maximum + 1))
+        terms = _allocation_penalties(model, counts, total, maximum, group)
+        if minimum:
+            model.add(sum(terms) >= minimum)
+        elif tighten and year in {"R2", "R4"} and "IMH" in counts:
+            # Targets and actual counts have the same sum, so deviations
+            # above target equal deviations below target.
+            excess = model.new_int_var(0, maximum, f"allocation_{group}_excess")
+            model.add(sum(terms) == 2 * excess)
+        penalties[year].extend(terms)
+        if model is None:
+            details.append({"requirement_id": group[0], "posting": choices[0][1]["option"]["posting"],
+                            "counts": counts, "targets": _allocation_targets(total, eligible)})
+    return penalties, details
+
+
 def _posting_balance(model, counts, total, month):
     """Pairwise imbalance with a valid lower bound, not an equal-split quota."""
     if model is None:
@@ -97,11 +195,7 @@ def _posting_balance(model, counts, total, month):
             model.add_abs_equality(deviation, left - right)
             deviations.append(deviation)
     if counts:
-        # An even integer split has r larger groups and K-r smaller groups.
-        # Only those r*(K-r) pairs differ, by one each. Eligibility/capacity
-        # may force a higher score; this bound never forces the ideal split.
-        remainder = total % len(counts)
-        model.add(sum(deviations) >= remainder * (len(counts) - remainder))
+        model.add(sum(deviations) >= _minimum_pairwise_difference(total, len(counts)))
     return deviations
 
 
@@ -127,7 +221,7 @@ def _posting_balance_relaxation(year_totals, r5_totals, weights):
     Only the certified objective bound is used; assignments are discarded.
     """
     model = cp_model.CpModel()
-    objective = sum((total % kinds) * (kinds - total % kinds)
+    objective = sum(_minimum_pairwise_difference(total, kinds)
                     for kinds, totals in year_totals if kinds for total in totals)
     variables = []
     for total, frequency in Counter(r5_totals).items():
@@ -176,7 +270,7 @@ def _posting_block_relaxation(block_data, year_totals, r5_bound, request_score):
     return model, objective, [p["variable"] for ps in placements for p in ps]
 
 
-def _r5_route_balance(model, terms, totals, weights, scale):
+def _r5_route_balance(model, terms, totals, weights, scale, target=None):
     """Try a compact table near the monthly count minimum for three weights."""
     counts_by_month = [{key: _posting_count(model, sum(terms[month, key]), total * scale,
                                            f"route_balance_{month}_{key}") for key in weights}
@@ -199,11 +293,11 @@ def _r5_route_balance(model, terms, totals, weights, scale):
                 rows.append((*values, cost))
         tables[total] = rows, min(row[-1] for row in rows)
     minimum = sum(tables[total][1] for total in totals)
-    if not minimum:
-        return weighted_score()
     # Limit the trial to low-cost rows. Once a feasible score is inside the
     # cap, every better score is inside it too. Discard unsuccessful trials.
-    cap = 3 * minimum
+    cap = 3 * minimum if target is None else target
+    if cap < minimum or (target is None and cap == 0):
+        return weighted_score()
     costs = []
     for month, (counts, total) in enumerate(zip(counts_by_month, totals)):
         rows, low = tables[total]
@@ -215,16 +309,24 @@ def _r5_route_balance(model, terms, totals, weights, scale):
     return sum(costs)
 
 
+def _requested_keys(outcomes):
+    return {key for row in outcomes if row["status"] == "evaluable" for key in row["option_keys"]}
+
+
+def _option_key(option):
+    return option["requirement_id"], option["institution"], option["label"]
+
+
 def _balance_routes(routes, outcomes):
     """Merge only unlimited, unrequested R5 options with identical credit."""
-    requested = {key for row in outcomes if row["status"] == "evaluable" for key in row["option_keys"]}
+    requested = _requested_keys(outcomes)
     reduced = []
     for route in routes:
         blocks = []
         for requirement, options, partial in route:
             unique = {}
             for option in options:
-                key = option["requirement_id"], option["institution"], option["label"]
+                key = _option_key(option)
                 if option["capacity"] is None and key not in requested:
                     key = r5_rules.balance_components(option)
                 unique[key] = option
@@ -233,19 +335,91 @@ def _balance_routes(routes, outcomes):
     return reduced
 
 
+def _allocation_routes(routes, outcomes, placements):
+    """Drop only elective options with an allocation-neutral replacement."""
+    sites = defaultdict(set)
+    for ps in placements:
+        for p in ps:
+            if p["months"] and p["option"]["requirement_id"] == "r5.elective":
+                sites[_allocation_group(p["option"])].add(p["option"]["institution"])
+    requested = [_requested_keys(rows) for rows in outcomes]
+    all_requested = set().union(*requested)
+    blocks = [options for person_routes in routes for route in person_routes
+              for r, options, _ in route if r["requirement_id"] == "r5.elective"]
+    requested_groups = {_allocation_group(o) for options in blocks for o in options if _option_key(o) in all_requested}
+
+    def neutral(o):
+        return len(sites[_allocation_group(o)]) <= 1 and _option_key(o) not in all_requested
+
+    # An unrequested multi-site group can disappear entirely: its previous
+    # penalty was nonnegative. This is safe only when every block can use a
+    # one-site option with the same credit and no capacity or request impact.
+    if any(any(o["capacity"] is not None for o in options)
+           or len({r5_rules.balance_components(o) for o in options}) != 1
+           or not any(map(neutral, options)) for options in blocks):
+        return routes
+    reduced = []
+    for person_routes, own in zip(routes, requested):
+        result = []
+        for route in person_routes:
+            replacement = []
+            for r, options, partial in route:
+                if r["requirement_id"] == "r5.elective":
+                    substitute = next(o for o in options if neutral(o))
+                    options = [o for o in options if o is substitute or _option_key(o) in own
+                               or (_allocation_group(o) in requested_groups and len(sites[_allocation_group(o)]) > 1)]
+                replacement.append((r, options, partial))
+            result.append(replacement)
+        reduced.append(result)
+    return reduced
+
+
+@dataclass
+class _YearProjection:
+    model: cp_model.CpModel
+    placements: list
+    capacity: cp_model.LinearExpr | int
+    requests: cp_model.LinearExpr | int
+
+
+@dataclass
+class _PostingProjections:
+    years: dict
+    posting_balance_minima: dict
+    r1_choices: list
+    rebuild_r5: object
+
+
+def _route_balance_terms(placements, year, scale):
+    terms = defaultdict(list)
+    for ps in placements:
+        for placement in ps:
+            option = placement["option"]
+            components = r5_rules.balance_components(option) if year == "r5" else (option["requirement_id"],)
+            for key in components:
+                for month in placement["months"]:
+                    terms[month, key].append(placement["variable"] * (scale // len(components) if year == "r5" else 1))
+    return terms
+
+
 def _route_balance_relaxation(capacity_score, request_score, deadline, *, people, candidates, block_years,
                               routes, outcomes, placements, by_key, fixed_occupancy, totals, ids, weights,
                               scale, cancel, search):
     """Prove additive year bounds only when the earlier scores decompose exactly."""
     # Retained postings can have a capacity without a recognised requirement.
     # Only the full model can account for those without assigning them a year.
-    if any(not key[1] for key in fixed_occupancy):
-        return None, []
+    training_years = ("r1", "r2", "r3", "r4", "r5")
+    fixed_by_year = defaultdict(dict)
+    for key, residents in fixed_occupancy.items():
+        year = (key[1] or "").partition(".")[0]
+        if year not in training_years:
+            return None, [], None
+        fixed_by_year[year][key] = residents
 
-    def time_left():
+    def time_left(until=deadline):
         if cancel and cancel.is_set():
             raise DraftCancelled()
-        return 0 if search and search.observe_finish() else max(0, deadline - monotonic())
+        return 0 if search and search.observe_finish() else max(0, until - monotonic())
 
     def solve(model, objective, limit):
         budget = min(time_left(), limit)
@@ -256,19 +430,20 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
         status = _solve_model(solver, model, None, cancel, search)
         return solver, status
 
-    models, capacities, requests, year_placements, capacity_mins = {}, {}, {}, {}, {}
+    years, capacity_mins, request_mins = {}, {}, {}
+    r1_choices = []
     starts = [next(iter({r1_rules.R1_REQUIRED_MONTHS - c["credited_r1_months"] for c in choices}), 0)
               for choices in candidates]
-    for year, blocks in zip(("r1", "r2", "r3", "r4", "r5"), (None, *block_years, None)):
-        if not time_left():
-            return None, []
-        model = models[year] = cp_model.CpModel()
+
+    def make_year(year, blocks=None, r5_routes=None, until=deadline):
+        model = cp_model.CpModel()
         occupancy = defaultdict(list)
-        local = year_placements[year] = [[] for _ in people]
-        fixed = {key: residents for key, residents in fixed_occupancy.items() if key[1].startswith(year + ".")}
+        local = [[] for _ in people]
+        fixed = fixed_by_year[year]
         if year == "r1":
             for choices in candidates:
                 variables = [model.new_bool_var("route_balance_r1") for _ in choices]
+                r1_choices.append(variables)
                 model.add_exactly_one(variables)
                 for choice, variable in zip(choices, variables):
                     for month, option in enumerate(choice["schedule"]):
@@ -276,9 +451,10 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
                             occupancy[month, option["requirement_id"], option["institution"], option["label"]].append(variable)
         else:
             for i, person in enumerate(people):
+                if not time_left(until):
+                    return None
                 if year == "r5":
-                    reduced = _balance_routes(routes[i], outcomes[i])
-                    local[i] = r5_rules.add_routes(model, person, reduced, starts[i], i)
+                    local[i] = r5_rules.add_routes(model, person, r5_routes[i], starts[i], i)
                 else:
                     local[i] = r2_rules.add_blocks(model, person, blocks[i], starts[i], i)
                     starts[i] += sum(requirement["remaining_months"] for requirement, _, _ in blocks[i])
@@ -287,7 +463,7 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
                     if option["capacity"] is not None:
                         for month in placement["months"]:
                             occupancy[month, option["requirement_id"], option["institution"], option["label"]].append(placement["variable"])
-        capacities[year] = 0
+        overflow = []
         for key in occupancy.keys() | fixed.keys():
             maximum = by_key[key[1:]]["capacity"]
             if maximum is None:
@@ -297,49 +473,63 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
                 continue
             excess = model.new_int_var(0, len(values) + occupied - maximum, "route_balance_overflow")
             model.add(excess >= sum(values) + occupied - maximum)
-            capacities[year] += excess
-        requests[year] = add_request_objective(model, outcomes, local, year=year)
+            overflow.append(excess)
+        return _YearProjection(model, local, sum(overflow), add_request_objective(model, outcomes, local, year=year))
+
+    def rebuild_r5(target, until):
+        year = make_year("r5", r5_routes=_allocation_routes(routes, outcomes, placements), until=until)
+        if year is None or not time_left(until):
+            return None
+        year.model.add(year.capacity == capacity_mins["r5"])
+        year.model.add(year.requests == request_mins["r5"])
+        score = _r5_route_balance(year.model, _route_balance_terms(year.placements, "r5", scale),
+                                  totals["r5"], weights, scale, target)
+        year.model.add(score == target)
+        return year
+
+    for year, blocks in zip(training_years, (None, *block_years, None)):
+        if not time_left():
+            return None, [], None
+        reduced = [_balance_routes(person_routes, rows) for person_routes, rows in zip(routes, outcomes)] if year == "r5" else None
+        years[year] = make_year(year, blocks, reduced)
+        if years[year] is None:
+            return None, [], None
         capacity_mins[year] = _capacity_overflow_lower_bound(
-            candidates if year == "r1" else [], placements, blocks or [], by_key.values(), fixed, len(totals["r5"]))
+            candidates if year == "r1" else [], placements, blocks or [], by_key.values(),
+            fixed_by_year[year], len(totals["r5"]))
 
     # Only absolute lower bounds whose sum reaches the full optimum can lock
     # individual years. The full model may need additional overflow otherwise.
-    for year, model in models.items():
+    for year, projection in years.items():
         if sum(capacity_mins.values()) == capacity_score:
             break
-        solver, status = solve(model, capacities[year], 5)
+        solver, status = solve(projection.model, projection.capacity, 5)
         if status != cp_model.OPTIMAL:
-            return None, []
-        capacity_mins[year] = solver.value(capacities[year])
+            return None, [], None
+        capacity_mins[year] = solver.value(projection.capacity)
     if sum(capacity_mins.values()) != capacity_score:
-        return None, []
+        return None, [], None
 
-    request_mins = {}
-    for year, model in models.items():
-        model.add(capacities[year] == capacity_mins[year])
+    for year, projection in years.items():
+        projection.model.add(projection.capacity == capacity_mins[year])
         if request_score == 0:
             request_mins[year] = 0
         else:
-            solver, status = solve(model, requests[year], 5)
+            solver, status = solve(projection.model, projection.requests, 5)
             if status != cp_model.OPTIMAL:
-                return None, []
-            request_mins[year] = solver.value(requests[year])
-        model.add(requests[year] == request_mins[year])
+                return None, [], None
+            request_mins[year] = solver.value(projection.requests)
+        projection.model.add(projection.requests == request_mins[year])
     if sum(request_mins.values()) != request_score:
-        return None, []
+        return None, [], None
 
-    bound = 0
+    minima = {}
     active_r5 = []
+    all_optimal = True
     for year in ("r2", "r4", "r5"):
-        model = models[year]
-        terms = defaultdict(list)
-        for ps in year_placements[year]:
-            for placement in ps:
-                option = placement["option"]
-                components = r5_rules.balance_components(option) if year == "r5" else (option["requirement_id"],)
-                for key in components:
-                    for month in placement["months"]:
-                        terms[month, key].append(placement["variable"] * (scale // len(components) if year == "r5" else 1))
+        projection = years[year]
+        model = projection.model
+        terms = _route_balance_terms(projection.placements, year, scale)
         if year == "r5":
             score = _r5_route_balance(model, terms, totals[year], weights, scale)
         else:
@@ -348,21 +538,91 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
                                 for month, total in enumerate(totals[year]))
         solver, status = solve(model, score, time_left())
         if status not in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
-            return None, []
-        bound += floor(solver.best_objective_bound)
-        if year == "r5" and status == cp_model.OPTIMAL:
-            active_r5 = [{_route_placement_key(p) for p in ps if solver.value(p["variable"])}
-                         for ps in year_placements[year]]
+            return None, [], None
+        minima[year] = floor(solver.best_objective_bound)
+        if status == cp_model.OPTIMAL:
+            if year == "r5":
+                active_r5 = [{_route_placement_key(p) for p in ps if solver.value(p["variable"])}
+                             for ps in projection.placements]
+            else:
+                model.add(score == minima[year])
+        else:
+            # A certified lower bound can contribute to posting balance. Year
+            # models can be reused only when each one attained its minimum.
+            all_optimal = False
 
     excluded_r5 = [p["variable"] for ps, active in zip(placements, active_r5)
                    for p in ps if p["option"]["residency_year"] == "R5" and _route_placement_key(p) not in active]
-    return bound, excluded_r5
+    projections = _PostingProjections(years, minima, r1_choices, rebuild_r5) if all_optimal else None
+    return sum(minima.values()), excluded_r5, projections
 
 
 def _route_placement_key(placement):
     option = placement["option"]
-    return (placement["block_id"], placement["start"], placement["block_duration"], tuple(placement["months"]),
+    return (placement.get("block_id"), placement["start"], placement["block_duration"], tuple(placement["months"]),
             placement["remaining"], option["requirement_id"], option["institution"], option["label"])
+
+
+def _allocation_relaxation(projections, scores, deadline, *, candidates, active_intake, planning_months,
+                           placements, options, sites, inpatient_size, r2_ids, r2_totals, scale, cancel, search):
+    """Bound allocation in each training year and propose choices for a full check."""
+    if sum(projections.posting_balance_minima.values()) != scores["posting_balance"]:
+        return None, []
+    # Leave time to check the proposed choices on the full timetable.
+    solve_until = deadline - 2
+    bound, pins = 0, []
+    for year, projection in projections.years.items():
+        if cancel and cancel.is_set():
+            raise DraftCancelled()
+        if (search and search.observe_finish()) or monotonic() >= solve_until:
+            return bound, []
+        if year == "r5":
+            projection = projections.rebuild_r5(projections.posting_balance_minima[year], solve_until)
+            if projection is None or monotonic() >= solve_until:
+                return bound, []
+        model, local = projection.model, projection.placements
+        if year == "r1":
+            choices = projections.r1_choices
+            for priority, score_key in (("incoming_route_distribution", "distribution"),
+                                        ("monthly_medicine_neurology_ratio", "ratio")):
+                prefs = r1_rules.add_preferences(model, candidates, choices, active_intake, planning_months,
+                                                 priority=priority)
+                model.add(prefs[score_key] == scores[priority])
+            visits = _inpatient_visits(candidates, choices)
+            counts = {site: sum(visits[site]) for site in sites}
+            objective = sum(_allocation_penalties(model, counts, inpatient_size, len(candidates), "r1"))
+        else:
+            k = len(r2_ids)
+            if year == "r2" and k and projections.posting_balance_minima[year] == scale * sum(
+                    _minimum_pairwise_difference(total, k) for total in r2_totals):
+                terms = _route_balance_terms(local, year, scale)
+                for month, total in enumerate(r2_totals):
+                    for key in r2_ids:
+                        model.add_linear_constraint(sum(terms[month, key]), total // k, (total + k - 1) // k)
+            penalties, _ = _site_allocation(model, local, options, lambda v: v, tighten=True)
+            objective = sum(penalties[year.upper()])
+        model.minimize(objective)
+        budget = max(0, solve_until - monotonic())
+        if not budget:
+            return bound, []
+        solver = _search_solver(budget if year == "r5" else min(6, budget))
+        status = _solve_model(solver, model, None, cancel, search)
+        if status not in {cp_model.FEASIBLE, cp_model.OPTIMAL}:
+            return bound, []
+        bound += max(0, floor(solver.best_objective_bound))
+        if status != cp_model.OPTIMAL:
+            return bound, []
+        if year != "r1":
+            for full, reduced in zip(placements, local):
+                selected = {(p.get("route_index"), _route_placement_key(p)) for p in reduced if solver.value(p["variable"])}
+                if not selected:
+                    continue
+                matches = [p["variable"] for p in full if p["option"]["residency_year"] == year.upper()
+                           and (p.get("route_index"), _route_placement_key(p)) in selected]
+                if len(matches) != len(selected):
+                    return bound, []
+                pins.extend(matches)
+    return bound, pins
 
 
 class _BestScoreTime(cp_model.CpSolverSolutionCallback):
@@ -431,7 +691,19 @@ def _solve_model(solver, model, callback, cancel, search=None):
     return status
 
 
-def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1_ratio_data=None, posting_balance_data=None, posting_block_data=None, initial_feasibility=False, score_values=None, *, search=None, posting_route_bound=None):
+def _verify_bound(model, objective, bound, pinned, deadline, cancel, search):
+    """Check a suggested timetable with all hard rules and earlier scores."""
+    repair = model.clone()
+    repair.clear_hints()
+    repair.clear_objective()
+    repair.add(objective == bound)
+    repair.add(pinned)
+    solver = _search_solver(deadline - monotonic())
+    status = _solve_model(solver, repair, None, cancel, search)
+    return solver if status in {cp_model.OPTIMAL, cp_model.FEASIBLE} else None
+
+
+def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1_ratio_data=None, posting_balance_data=None, posting_block_data=None, initial_feasibility=False, score_values=None, *, search=None, posting_route_bound=None, allocation_bound=None):
     """Find a fallback, then lock only proven preference scores within one budget."""
     started = monotonic()
     deadline = started + max_seconds
@@ -439,7 +711,12 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
     stages = []
     status = cp_model.UNKNOWN
     completed = 0
+    posting_projections = None
     variables = list({variable.index: variable for variable in variables}.values())
+
+    def proven_scores():
+        return {stage["priority"]: stage["score"] for stage in stages if stage["status"] == "optimal"}
+
     def stopping():
         if cancel and cancel.is_set():
             raise DraftCancelled()
@@ -494,6 +771,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
                 break
         relaxation = None
         verified = None
+        verified_score = None
         if (name == "monthly_medicine_neurology_ratio" and r1_ratio_data
                 and stages and stages[-1]["priority"] == "incoming_route_distribution"
                 and remaining > R1_RATIO_BOUND_SECONDS):
@@ -527,7 +805,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             if (bound is not None and posting_block_data
                     and monotonic() < min(deadline, bound_started + POSTING_BALANCE_BOUND_SECONDS)):
                 year_totals = posting_balance_data[0]
-                remainder_bound = sum((total % kinds) * (kinds - total % kinds)
+                remainder_bound = sum(_minimum_pairwise_difference(total, kinds)
                                       for kinds, totals in year_totals if kinds for total in totals)
                 request_score = next((stage["score"] for stage in stages
                                       if stage["priority"] == "resident_requests" and stage["status"] == "optimal"), None)
@@ -542,32 +820,46 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
                     block_bound = floor(bound_stages[-1]["best_objective_bound"])
                     bound = max(bound, block_bound)
             if posting_route_bound:
-                scores = {stage["priority"]: stage["score"] for stage in stages if stage["status"] == "optimal"}
+                scores = proven_scores()
                 route_deadline = bound_started + min(ROUTE_BALANCE_BOUND_SECONDS, remaining / 2)
-                block_bound, excluded_r5 = posting_route_bound(
+                block_bound, excluded_r5, posting_projections = posting_route_bound(
                     scores["capacity_overflow"], scores.get("resident_requests", 0), route_deadline)
                 if stopping():
                     break
                 if block_bound is not None:
                     bound = max(bound or 0, block_bound)
                     if excluded_r5 and best_scores[objective_index] > bound and monotonic() < route_deadline:
-                        repair = model.clone()
-                        repair.clear_hints()
-                        # Only the copy fixes R5 choices. A complete timetable
-                        # attaining the lower bound proves the full optimum.
-                        repair.clear_objective()
-                        repair.add(objective == bound)
-                        repair.add(sum(excluded_r5) == 0)
-                        repair_solver = _search_solver(route_deadline - monotonic())
-                        repair_status = _solve_model(repair_solver, repair, None, cancel, search)
-                        if repair_status in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
-                            verified = repair_solver
-                        elif stopping():
+                        verified = _verify_bound(model, objective, bound, sum(excluded_r5) == 0,
+                                                 route_deadline, cancel, search)
+                        verified_score = bound
+                        if verified is None and stopping():
                             break
             if bound is not None:
                 model.add(objective >= bound)
             relaxation = {"status": bound_status, "lower_bound": bound,
                           "count_lower_bound": count_bound, "block_lower_bound": block_bound,
+                          "wall_time_seconds": monotonic() - bound_started}
+            remaining = deadline - monotonic()
+            if remaining <= 0 and verified is None:
+                break
+        if name == "inpatient_allocation" and allocation_bound and posting_projections and remaining > 5:
+            bound_started = monotonic()
+            allocation_deadline = bound_started + min(ALLOCATION_BOUND_SECONDS, 0.8 * remaining)
+            scores = proven_scores()
+            bound, pins = allocation_bound(posting_projections, scores, allocation_deadline)
+            if stopping():
+                break
+            if bound is not None:
+                model.add(objective >= bound)
+                if best_scores[objective_index] == bound:
+                    verified, verified_score = best, bound
+                elif pins and monotonic() < allocation_deadline:
+                    verified = _verify_bound(model, objective, bound, sum(pins) == len(pins),
+                                             allocation_deadline, cancel, search)
+                    verified_score = bound
+                    if verified is None and stopping():
+                        break
+            relaxation = {"lower_bound": bound, "verified": verified is not None,
                           "wall_time_seconds": monotonic() - bound_started}
             remaining = deadline - monotonic()
             if remaining <= 0 and verified is None:
@@ -587,7 +879,9 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
                        "wall_time_seconds": monotonic() - stage_started})
         pending_stage = None
         if relaxation is not None:
-            stages[-1]["posting_relaxation" if name == "posting_balance" else "ratio_relaxation"] = relaxation
+            metadata = {"posting_balance": "posting_relaxation", "inpatient_allocation": "allocation_relaxation",
+                        "monthly_medicine_neurology_ratio": "ratio_relaxation"}
+            stages[-1][metadata[name]] = relaxation
         if status not in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
             break
         candidate_scores = score_values(solver) if score_values else tuple(solver.value(item) for _, item in objectives)
@@ -596,7 +890,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
         else:
             stages[-1]["retained_previous_solution"] = True
             stages[-1]["retained_score"] = best_scores[objective_index]
-        score = solver.value(objective)
+        score = verified_score if verified is not None else solver.value(objective)
         stages[-1]["score"] = score
         stages[-1]["best_objective_bound"] = score if verified is not None else solver.best_objective_bound
         if best_time is not None:
@@ -936,15 +1230,11 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
     for choices in variables:
         model.add_exactly_one(choices)  # Empty candidates correctly produce INFEASIBLE.
     occupancy = defaultdict(list)
-    inpatient_counts = defaultdict(list)
+    inpatient_counts = _inpatient_visits(candidates, variables)
     inpatient_id = r1_rules.R1["Inpatient Psychiatry"]["id"]
     for i, choices in enumerate(candidates):
         for j, choice in enumerate(choices):
             variable = variables[i][j]
-            sites = {o["institution"] for o in choice["schedule"]
-                     if o and o["requirement_id"] == inpatient_id}
-            for site in sites:
-                inpatient_counts[site].append(variable)
             for month, option in enumerate(choice["schedule"]):
                 if option is None:
                     continue
@@ -1074,6 +1364,13 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             totals={"r2": r2_monthly_totals, "r4": r4_monthly_totals, "r5": r5_monthly_totals},
             ids={"r2": r2_ids, "r4": r4_ids}, weights=weights, scale=balance_scale, cancel=cancel, search=search)
 
+    def allocation_bound(projections, scores, deadline):
+        return _allocation_relaxation(
+            projections, scores, deadline, candidates=candidates, active_intake=active_intake,
+            planning_months=prepared["planning_months"], placements=placements, options=options,
+            sites=eligible_sites, inpatient_size=inpatient_size, r2_ids=r2_ids, r2_totals=r2_monthly_totals,
+            scale=balance_scale, cancel=cancel, search=search)
+
     capacity_bound = None
 
     def build_preferences(model, value, priority=None):
@@ -1129,57 +1426,14 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
                 balance.extend(_weighted_posting_balance(model, counts, weights, len(selected) * balance_scale, f"r5_balance_{month}"))
             objectives["posting_balance"] = sum(balance)
         if priority in (None, "inpatient_allocation"):
-            for site, target in inpatient_targets.items():
-                difference = sum(value(v) for v in inpatient_counts[site]) - target
-                if model is None:
-                    deviation = abs(difference)
-                else:
-                    deviation = model.new_int_var(0, len(selected), f"inpatient_deviation_{site}")
-                    model.add_abs_equality(deviation, difference)
-                inpatient_deviations.append(deviation)
-            if "IMH" not in eligible_sites:
-                inpatient_deviations.extend(_institution_balance(
-                    model, [sum(value(v) for v in inpatient_counts[site]) for site in eligible_sites], len(selected), "r1"))
+            counts = {site: sum(value(v) for v in inpatient_counts[site]) for site in eligible_sites}
+            inpatient_deviations = _allocation_penalties(model, counts, inpatient_size, len(selected), "r1")
             if model is None and eligible_sites:
                 site_allocations.append({"requirement_id": "r1.inpatient_psychiatry", "posting": "Inpatient Psychiatry",
-                    "counts": {s: sum(value(v) for v in inpatient_counts[s]) for s in eligible_sites}, "targets": inpatient_targets})
-            allocation_groups = defaultdict(list)
-            for ps in placements:
-                for placement in ps:
-                    if placement["months"]:
-                        option = placement["option"]
-                        allocation_groups[(option["requirement_id"], normalized_label(option["posting"]))].append(placement)
-            for group, ps in allocation_groups.items():
-                eligible = sorted({o["institution"] for o in r2_options + r3_options + r4_options + r5_options
-                                   if (o["requirement_id"], normalized_label(o["posting"])) == group})
-                if group[0].startswith(("r4.", "r5.")):
-                    eligible = sorted({p["option"]["institution"] for p in ps})
-                if len(eligible) < 2:
-                    continue
-                if group[0] == "r5.elective":
-                    visits = defaultdict(list)
-                    for i, person_placements in enumerate(placements):
-                        for site in eligible:
-                            choices = [value(p["variable"]) for p in person_placements if p["months"]
-                                       and (p["option"]["requirement_id"], normalized_label(p["option"]["posting"])) == group
-                                       and p["option"]["institution"] == site]
-                            if choices:
-                                if model is None:
-                                    visit = max(choices)
-                                else:
-                                    visit = model.new_bool_var(f"elective_visit_{i}_{group}_{site}")
-                                    model.add_max_equality(visit, choices)
-                                visits[site].append(visit)
-                    counts = {site: sum(visits[site]) for site in eligible}
-                    allocation_total = sum(counts.values())
-                else:
-                    counts = {site: sum(value(p["variable"]) for p in ps if p["option"]["institution"] == site) for site in eligible}
-                    allocation_total = sum(value(p["variable"]) for p in ps)
-                penalties = r5_allocation if group[0].startswith("r5.") else r4_allocation if group[0].startswith("r4.") else r3_allocation if group[0].startswith("r3.") else allocation
-                if model is None:
-                    site_allocations.append({"requirement_id": group[0], "posting": ps[0]["option"]["posting"],
-                        "counts": counts, "targets": _allocation_targets(allocation_total, eligible)})
-                penalties.extend(_allocation_penalties(model, counts, allocation_total, len(selected) * (2 if group[0] == "r5.elective" else 1), group))
+                                         "counts": counts, "targets": inpatient_targets})
+            penalties, details = _site_allocation(model, placements, options, value)
+            site_allocations.extend(details)
+            allocation, r3_allocation, r4_allocation, r5_allocation = (penalties[year] for year in ("R2", "R3", "R4", "R5"))
             objectives["inpatient_allocation"] = sum(inpatient_deviations) + sum(allocation) + sum(r3_allocation) + sum(r4_allocation) + sum(r5_allocation)
         for name, visits_by_cluster, penalties in (("r3_missing_clusters", r3_cluster_visits, r3_cluster_penalties),
                                                    ("missing_clusters", cluster_visits, cluster_penalties)):
@@ -1253,7 +1507,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             # Split electives and combined cores need route-aware projections.
             posting_block_data=None if shared_r5 or flexible_r5_blocks else (selected, candidates, (blocks, r3_blocks, r4_blocks, r5_blocks), request_outcomes),
             posting_route_bound=posting_route_bound if (shared_r5 or flexible_r5_blocks) and not variable_r5_totals else None,
-            initial_feasibility=True, score_values=score_values, search=search)
+            initial_feasibility=True, score_values=score_values, search=search, allocation_bound=allocation_bound)
     result.update(status=status, wall_time_seconds=elapsed, optimisation_stages=stages,
                   soft_targets={"active_incoming_cohort_size": sum(active_intake), "routes": r1_rules._targets(sum(active_intake)),
                                 "inpatient_residents": inpatient_size, "inpatient": inpatient_targets,
