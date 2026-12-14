@@ -78,6 +78,27 @@ class PostingBoundTests(unittest.TestCase):
                     self.assertEqual(stage["score"], explicit["soft_results"]["posting_balance"])
                 self.assertEqual(raw["residents"][0]["months"], explicit["residents"][0]["months"])
 
+    def test_route_search_and_verification_share_a_deadline_based_on_time_left(self):
+        for remaining, budget in ((40, 20), (80, 25), (240, 60)):
+            with self.subTest(remaining=remaining), patch("scheduler.monotonic", return_value=0) as clock, patch(
+                    "scheduler._verify_bound", return_value=None) as verify:
+                model = cp_model.CpModel()
+                excluded = model.new_bool_var("excluded")
+
+                def capacity():
+                    clock.return_value = 10
+                    return 0
+
+                def routes(overflow, requests, deadline):
+                    self.assertEqual(deadline, 10 + budget)
+                    clock.return_value += 5
+                    return 0, [excluded], None
+
+                _solve_priorities(model, [("capacity_overflow", capacity), ("posting_balance", 1)],
+                                  [excluded], 10 + remaining, posting_balance_data=([], [], {}),
+                                  posting_route_bound=routes)
+                self.assertEqual(verify.call_args.args[4], 10 + budget)
+
     def test_block_bound_projects_exact_choices_without_mutating_requests(self):
         def options(key):
             return [{'requirement_id': key, 'institution': site, 'label': f'{site} {key}'}

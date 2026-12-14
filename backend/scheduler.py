@@ -907,7 +907,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
                     bound = max(bound, block_bound)
             if posting_route_bound:
                 scores = proven_scores()
-                route_deadline = bound_started + min(ROUTE_BALANCE_BOUND_SECONDS, remaining / 2)
+                route_deadline = bound_started + min(remaining / 2, max(ROUTE_BALANCE_BOUND_SECONDS, remaining / 4))
                 block_bound, excluded_r5, posting_projections = posting_route_bound(
                     scores["capacity_overflow"], scores.get("resident_requests", 0), route_deadline)
                 if stopping():
