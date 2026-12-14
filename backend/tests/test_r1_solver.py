@@ -496,6 +496,12 @@ class R1SolverTests(unittest.TestCase):
         self.assertEqual([counts[site] for site in ("TTSH", "CGH", "SGH", "NUH")], [1, 1, 1, 1])
         self.assertEqual(counts.get("IMH", 0), 0)
 
+    def assert_one_proven_cluster_gap(self, draft):
+        stage = next(s for s in draft["optimisation_stages"] if s["priority"] == "missing_clusters")
+        self.assertEqual(stage["score"], 1)
+        self.assertEqual(stage["cluster_relaxation"]["lower_bound"], 1)
+        self.assertTrue(stage["cluster_relaxation"]["verified"])
+
     def test_cluster_bound_respects_fixed_inpatient_occupancy(self):
         book = ttsh_cluster_book(1)
         next(row for row in book["postings"]["core"] if row["posting"] == "NUH Inpatient Psychiatry")["max"] = "1"
@@ -507,10 +513,7 @@ class R1SolverTests(unittest.TestCase):
         self.assertEqual(draft["status"], "optimal", draft["blockers"])
         self.assertEqual(draft["preference_scores"]["capacity_overflow"], 0)
         self.assertEqual(draft["residents"][0]["cluster_coverage"]["projected"]["missing"], ["NUHS"])
-        stage = next(s for s in draft["optimisation_stages"] if s["priority"] == "missing_clusters")
-        self.assertEqual(stage["score"], 1)
-        self.assertEqual(stage["cluster_relaxation"]["lower_bound"], 1)
-        self.assertTrue(stage["cluster_relaxation"]["verified"])
+        self.assert_one_proven_cluster_gap(draft)
 
         # Leave moves the start past the occupied month. The same place is now available.
         book["residents"][0]["postings"][0].update(status="loa", value="LOA")
@@ -532,10 +535,7 @@ class R1SolverTests(unittest.TestCase):
         self.assertEqual(draft["preference_scores"]["capacity_overflow"], 11)
         self.assertEqual(draft["preference_scores"]["incoming_route_distribution"], 2)
         self.assertEqual(draft["preference_scores"]["inpatient_allocation"], 0)
-        stage = next(s for s in draft["optimisation_stages"] if s["priority"] == "missing_clusters")
-        self.assertEqual(stage["score"], 1)
-        self.assertEqual(stage["cluster_relaxation"]["lower_bound"], 1)
-        self.assertTrue(stage["cluster_relaxation"]["verified"])
+        self.assert_one_proven_cluster_gap(draft)
 
     def test_cluster_bound_falls_back_when_r2_cannot_fill_a_gap(self):
         from tests.test_r3_rules import r3_book
@@ -575,8 +575,7 @@ class R1SolverTests(unittest.TestCase):
         paused = draft_schedule(book, STORE)
         self.assertEqual(paused["soft_targets"]["inpatient_residents"], 0)
         self.assertEqual(paused["soft_results"]["missing_clusters"], 1)
-        stage = next(s for s in paused["optimisation_stages"] if s["priority"] == "missing_clusters")
-        self.assertEqual(stage["cluster_relaxation"]["lower_bound"], 1)
+        self.assert_one_proven_cluster_gap(paused)
 
     def test_priority_scores_are_locked_instead_of_summed(self):
         model = cp_model.CpModel()
