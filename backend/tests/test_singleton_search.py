@@ -7,7 +7,9 @@ from ortools.sat.python import cp_model
 
 from scheduler import DraftCancelled, DraftSearch, draft_schedule
 from tests.test_r1_solver import STORE
+from tests.test_r2_rules import r2_book
 from tests.test_r3_rules import r3_book
+from tests.test_requirement_ledger import resident
 
 
 class SingletonSearchTests(unittest.TestCase):
@@ -73,3 +75,23 @@ class SingletonSearchTests(unittest.TestCase):
         draft = self.clinic_draft("no_solution")
         self.assertEqual(draft["soft_results"]["singleton_months"], 36)
         self.assertEqual(draft["optimisation_stages"][-1]["status"], "unknown")
+
+    def test_full_search_can_reorder_two_started_blocks_together(self):
+        # Both blocks must resume at their original sites before leave.
+        # Fixing either block fixes both. The best 2:1 monthly split pairs
+        # the two IMH residents for all four months.
+        book = r2_book(3)
+        for i, person in enumerate(book["residents"]):
+            geri, child = ("IMH", "IMH") if i < 2 else ("CGH", "NUH")
+            past = resident([("2027-05", f"{geri} Geriatric Psychiatry"),
+                             ("2027-06", f"{child} Child & Adolescent Psychiatry")],
+                            "R2", "Partial", person["source"]["row"])
+            past.update(name=person["name"], mcr=person["mcr"])
+            book["annual_sheets"].append({"residents": [past]})
+            for month in person["postings"][4:]:
+                month.update(status="loa", value="LOA")
+
+        draft = draft_schedule(book, STORE, max_seconds=10)
+        self.assertEqual(draft["status"], "optimal", draft["blockers"])
+        self.assertEqual(draft["soft_results"]["singleton_months"], 4)
+        self.assertEqual({s["institution"] for s in draft["singletons"]}, {"CGH", "NUH"})

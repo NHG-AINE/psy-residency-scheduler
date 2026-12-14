@@ -737,6 +737,12 @@ def _solve_model(solver, model, callback, cancel, search=None):
     return status
 
 
+def _hint_solution(model, variables, solver):
+    model.clear_hints()
+    for variable in variables:
+        model.add_hint(variable, solver.value(variable))
+
+
 def _verify_bound(model, objective, bound, pinned, deadline, cancel, search):
     """Check a suggested timetable with all hard rules and earlier scores."""
     repair = model.clone()
@@ -788,9 +794,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             best_scores = score_values(solver) if score_values else tuple(solver.value(objective) for _, objective in objectives)
             if search:
                 search.ready.set()
-            model.clear_hints()
-            for variable in variables:
-                model.add_hint(variable, solver.value(variable))
+            _hint_solution(model, variables, solver)
             if callback.best_time is not None:
                 stages[-1]["first_solution_time_seconds"] = callback.best_time
         stages[-1]["wall_time_seconds"] = monotonic() - stage_started
@@ -961,9 +965,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
         if status != cp_model.OPTIMAL:
             break  # Never freeze an unproven score and optimise a lower priority.
         model.add(objective == score)
-        model.clear_hints()
-        for variable in variables:
-            model.add_hint(variable, best.value(variable))
+        _hint_solution(model, variables, best)
         completed += 1
     if pending_stage is not None:
         stages.append({"priority": pending_stage, "status": "unknown", "wall_time_seconds": monotonic() - stage_started})
@@ -1548,46 +1550,47 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
 
     def singleton_search(best, scores, choices, started, deadline):
         # Only the unrestricted solve can raise the global lower bound.
+        *locked_scores, score = scores
         bound = 0
         best_time = None
         remaining = deadline - monotonic()
         local_deadline = deadline - remaining / 2
         trial_limit = min(3, remaining / 3)
         ranked = Counter()
-        if scores[-1] and len(selected) > 1 and remaining >= 2:
+        if score and len(selected) > 1 and remaining >= 2:
             for key, alone in scored[best]["singletons"].items():
                 if alone and (key not in available_places or available_places[key] > 1):
                     ranked[key[1]] += 1
 
         def improve(current, limit, unrestricted=False):
-            nonlocal best, scores, best_time, bound
+            nonlocal best, score, best_time, bound
             solver = _search_solver(limit)
             callback = _BestScoreTime()
             offset = monotonic() - started
             status = _solve_model(solver, current, callback, cancel, search)
             if status not in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
                 return status
-            candidate = score_values(solver)
-            if candidate[:-1] != scores[:-1]:
+            *earlier, candidate = score_values(solver)
+            if earlier != locked_scores:
                 return cp_model.UNKNOWN
             found = offset + (solver.wall_time if callback.best_time is None else callback.best_time)
             if unrestricted:
-                bound = candidate[-1] if status == cp_model.OPTIMAL else floor(solver.best_objective_bound)
-                if best_time is None and candidate[-1] == scores[-1]:
+                bound = candidate if status == cp_model.OPTIMAL else floor(solver.best_objective_bound)
+                if best_time is None and candidate == score:
                     best_time = found
-            if candidate[-1] < scores[-1]:
-                best, scores, best_time = solver, candidate, found
+            if candidate < score:
+                best, score, best_time = solver, candidate, found
                 if not unrestricted:
-                    model.clear_hints()
-                    for variable in choices:
-                        model.add_hint(variable, best.value(variable))
+                    _hint_solution(model, choices, best)
             return status
 
+        # Empty paths and future-only decisions cannot move a peer this year.
+        active = {v.index: v for values in occupancy.values() for v in values} if ranked else {}
         for requirement, _ in ranked.most_common(4):
-            if not scores[-1] or monotonic() >= local_deadline or (search and search.observe_finish()):
+            if not score or monotonic() >= local_deadline or (search and search.observe_finish()):
                 break
             # Pin each selected decision once, including routes spanning requirements.
-            chosen = {v.index for v in choices if best.value(v)}
+            chosen = {i for i, v in active.items() if best.value(v)}
             pins = {v.index: v for key, values in occupancy.items() if key[1] != requirement
                     for v in values if v.index in chosen}
             if not pins or len(pins) == len(chosen):
@@ -1598,16 +1601,16 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             if limit > 0:
                 improve(trial, limit)
         status = cp_model.UNKNOWN
-        if scores[-1] and monotonic() < deadline:
+        if score and monotonic() < deadline:
             status = improve(model, deadline - monotonic(), unrestricted=True)
-        if scores[-1] == bound:
+        if score == bound:
             status = cp_model.OPTIMAL
         elif best_time is not None:
             status = cp_model.FEASIBLE
         stage = {"priority": "singleton_months", "status": best.status_name(status).lower(),
                  "wall_time_seconds": monotonic() - started}
         if status in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
-            stage.update(score=scores[-1], best_objective_bound=bound)
+            stage.update(score=score, best_objective_bound=bound)
         if best_time is not None:
             stage["best_score_time_seconds"] = best_time
         return best, status, stage
