@@ -33,6 +33,7 @@ SOFT_PRIORITIES = (
 
 R1 = PROGRAMME_REQUIREMENTS["R1"]
 R1_REQUIRED_MONTHS = R1["Medicine & Neurology"]["months"] + R1["Inpatient Psychiatry"]["months"]
+MEDICINE_NEUROLOGY_IDS = {R1[name]["id"] for name in ("General Medicine", "Neurology", "Medicine & Neurology")}
 
 
 def _paths(person, options):
@@ -203,21 +204,23 @@ def grouped_preferences(model, groups, distribution_score, planning_months=()):
     return reduced, variables, preferences
 
 
-def ratio_relaxation(candidates, active_intake, planning_months, distribution_score):
+def ratio_relaxation(candidates, active_intake, planning_months, distribution_score, capacity=None):
     """A superset of full-model choices: omit destinations and later-year constraints.
 
     Every full timetable projects to a choice here, so this model's proven
     ratio bound is safe for the full model. Never use its assignments there.
     Identical projected choice sets use counts instead of individual assignments.
     """
-    ratio_ids = {R1[name]["id"] for name in ("General Medicine", "Neurology")}
+    def posting(option):
+        return option["requirement_id"], option.get("institution"), option.get("label")
+
     groups = {}
     for choices, incoming in zip(candidates, active_intake):
         unique = {}
         for choice in choices:
-            schedule = [o if o and o["requirement_id"] in ratio_ids else None
+            schedule = [o if o and o["requirement_id"] in MEDICINE_NEUROLOGY_IDS else None
                         for o in choice["schedule"]]
-            signature = (choice["route"], tuple(o["requirement_id"] if o else None for o in schedule))
+            signature = (choice["route"], tuple(posting(o) if o else None for o in schedule))
             unique[signature] = {"route": choice["route"], "schedule": schedule}
         if unique and (incoming or any(any(c["schedule"]) for c in unique.values())):
             # Only these projected patterns and intake status affect this relaxation.
@@ -226,7 +229,21 @@ def ratio_relaxation(candidates, active_intake, planning_months, distribution_sc
                 groups[key] = [list(unique.values()), 0]
             groups[key][1] += 1
     model = cp_model.CpModel()
-    _, variables, preferences = grouped_preferences(model, groups, distribution_score, planning_months)
+    reduced, variables, preferences = grouped_preferences(model, groups, distribution_score, planning_months)
+    if capacity is not None:
+        available_places, overflow_budget = capacity
+        occupancy = defaultdict(list)
+        for choices, counts in zip(reduced, variables):
+            for choice, count in zip(choices, counts):
+                for month, option in enumerate(choice["schedule"]):
+                    if option:
+                        occupancy[(month, *posting(option))].append(count)
+        overflows = []
+        for key, places in available_places.items():
+            overflow = model.new_int_var(0, len(candidates) + max(0, -places), f"overflow_{key}")
+            model.add_max_equality(overflow, [0, sum(occupancy[key]) - places])
+            overflows.append(overflow)
+        model.add(sum(overflows) <= overflow_budget)
     return model, preferences["ratio"], [v for choices in variables for v in choices]
 
 
