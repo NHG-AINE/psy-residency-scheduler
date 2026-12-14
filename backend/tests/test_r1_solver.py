@@ -20,6 +20,16 @@ from tests import test_workbook_import
 STORE = ReviewStore(version=1, decisions=[])
 
 
+def destination_stage(draft):
+    return next(stage for stage in draft["optimisation_stages"] if stage["priority"] == "inpatient_destination")
+
+
+def limit_inpatient_sites(book):
+    book["postings"]["core"] = [row for row in book["postings"]["core"]
+                                if not row["posting"].endswith("Inpatient Psychiatry")
+                                or row["posting"] in {"IMH Inpatient Psychiatry", "CGH Inpatient Psychiatry"}]
+
+
 def r1_book(size=1):
     workbook = test_workbook_import.IncomingIntakeTests().parse([("New Resident", "NEW", "R1", 2027)]
         + [(f"Resident {n}", None, "R1", 2027) for n in range(2, size + 1)])
@@ -410,12 +420,65 @@ class R1SolverTests(unittest.TestCase):
         self.assertEqual(draft["residents"][0]["route"], "TTSH/NNI")
         self.assertEqual(draft["soft_results"]["inpatient_counts"]["IMH"], 1)
         self.assertEqual(draft["soft_results"]["destination_deviation"], 1)
+        destination = destination_stage(draft)
+        self.assertEqual(destination["status"], "optimal")
+        self.assertEqual(destination["destination_relaxation"]["lower_bound"], 1)
+        self.assertTrue(destination["destination_relaxation"]["verified"])
         book = r1_book(6)
         next(row for row in book["postings"]["core"] if row["posting"] == "IMH Inpatient Psychiatry")["max"] = "1"
         draft = draft_schedule(book, STORE)
         self.assertEqual(draft["status"], "optimal")
         self.assertLessEqual(draft["soft_results"]["inpatient_counts"]["IMH"], 1)
         self.assertGreater(draft["soft_results"]["inpatient_deviation"], 0)
+
+    def test_destination_swaps_sites_while_preserving_r3_coverage(self):
+        from tests.test_r3_rules import r3_book
+
+        book = r3_book()
+        book["residents"].extend(r1_book(4)["residents"][1:])
+        limit_inpatient_sites(book)
+        search = DraftSearch()
+        solve = cp_model.CpSolver.solve
+
+        # Start the destination stage with three mismatches regardless of solver
+        # tie-breaking. Only the earlier solves see this extra restriction.
+        def start_with_mismatches(model, objectives, *args, **kwargs):
+            if not kwargs.get("initial_feasibility"):
+                return _solve_priorities(model, objectives, *args, **kwargs)
+            penalty = dict(objectives)["inpatient_destination"]()
+
+            def seed(solver, current, callback):
+                if current is model and search.priority not in {"inpatient_destination", "missing_clusters", "singleton_months"}:
+                    current = current.clone()
+                    current.add(penalty == 3)
+                return solve(solver, current, callback)
+
+            with patch.object(cp_model.CpSolver, "solve", new=seed):
+                return _solve_priorities(model, objectives, *args, **kwargs)
+
+        with patch("scheduler._solve_priorities", new=start_with_mismatches):
+            draft = draft_schedule(book, STORE, max_seconds=20, search=search)
+
+        self.assertEqual(draft["status"], "optimal", draft["blockers"])
+        self.assertEqual(draft["preference_scores"]["r3_missing_clusters"], 1)
+        self.assertEqual(draft["preference_scores"]["inpatient_allocation"], 0)
+        self.assertEqual(draft["preference_scores"]["inpatient_destination"], 1)
+        self.assertTrue(destination_stage(draft)["destination_relaxation"]["verified"])
+
+    def test_destination_falls_back_when_capacity_rules_out_the_bound(self):
+        book = r1_book(3)
+        limit_inpatient_sites(book)
+        next(row for row in book["postings"]["core"] if row["posting"] == "CGH Inpatient Psychiatry")["max"] = "0"
+
+        draft = draft_schedule(book, STORE, max_seconds=20)
+
+        self.assertEqual(draft["status"], "optimal", draft["blockers"])
+        self.assertEqual(draft["preference_scores"]["capacity_overflow"], 0)
+        self.assertEqual(draft["soft_results"]["inpatient_counts"]["IMH"], 3)
+        destination = destination_stage(draft)
+        self.assertEqual(destination["score"], 2)
+        self.assertEqual(destination["destination_relaxation"]["lower_bound"], 0)
+        self.assertFalse(destination["destination_relaxation"]["verified"])
 
     def test_inpatient_balances_remaining_sites_when_imh_is_unavailable(self):
         book = r1_book(4)

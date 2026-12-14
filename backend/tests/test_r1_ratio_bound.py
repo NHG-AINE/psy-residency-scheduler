@@ -68,7 +68,7 @@ class RatioRelaxationTests(unittest.TestCase):
                 model.add(variables[0][0] == 0)  # Full-model capacity still excludes IMH.
                 preferences = r1.add_preferences(model, candidates, variables, [True], [{}] * 3)
                 def solve(solver, tested_model, *args, **kwargs):
-                    if timeout and tested_model.proto.variables[0].name.startswith('ratio_choice_'):
+                    if timeout and tested_model is not model:
                         return cp_model.UNKNOWN
                     return actual_solve(solver, tested_model, *args, **kwargs)
                 with patch.object(cp_model.CpSolver, 'solve', solve):

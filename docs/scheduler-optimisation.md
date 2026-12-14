@@ -67,6 +67,7 @@ search returns no usable bound, the full search continues.
 | R5 posting balance | When the monthly R5 totals are fixed and each posting counts towards one requirement, a smaller model can compare weighted counts one month at a time. It leaves R5 out of this bound when routes can change those totals or a posting shares credit across requirements. The full timetable still scores R5 balance. |
 | Stronger posting-balance bound | A smaller model keeps block starts and progression. With shared-credit or flexible R5 routes and fixed monthly R5 totals, it can also keep the route choices and split electives. It works by training year when the separate capacity and request minima add up to the full scheduler's proven scores. |
 | Institution allocation | When the separate posting-balance minima also add up to the proven full score, each year can keep its proven earlier scores and minimise its own institution penalty. The search counts repeat visits to the same R5 elective and site once per resident. |
+| R1 inpatient destination | A smaller model counts route and in-year inpatient site choices by groups with identical options and intake status. It keeps the proven route-distribution score and caps the R1 institution penalty using the proven allocation score. When the separate allocation bounds add up to the full score, it uses the incumbent's R1 share of that score. |
 | Capacity overflow | For each requirement, compare unavoidable demand with the total places available over the planning year. If residents need at least 78 posting-months and the sites offer 72, at least 6 posting-months must exceed max. If an eligible site has no supplied max, this calculation claims no shortage for that requirement. It also leaves out optional R5 route demand. |
 
 R3 has no separate posting-balance bound.
@@ -95,9 +96,18 @@ verify a timetable at that score, the full allocation search continues with
 the proven bound. The smaller searches and check share up to 40 seconds or
 80% of the remaining search time, whichever is shorter.
 
+For R1 inpatient destination, a draft that already reaches the lower bound
+completes the stage. Otherwise the scheduler checks whether it can reach the
+bound on a copy of the full model by changing R1 inpatient sites. The copy
+keeps the current R1 routes, Medicine and Neurology timing, and R2–R5 placements.
+The smaller search and check share up to three seconds or half the remaining
+time, whichever is shorter. If the check cannot verify the bound, the full
+search continues. Later stages can change any assignments within the proven
+scores.
+
 See `ratio_relaxation` in [r1_rules.py](../backend/rules/r1_rules.py) and
 `_posting_balance_relaxation`, `_posting_block_relaxation`, `_route_balance_relaxation`,
-`_allocation_relaxation` and `_capacity_overflow_lower_bound` in [scheduler.py](../backend/scheduler.py).
+`_allocation_relaxation`, `_destination_relaxation` and `_capacity_overflow_lower_bound` in [scheduler.py](../backend/scheduler.py).
 
 ## Group equivalent R1 choices
 
