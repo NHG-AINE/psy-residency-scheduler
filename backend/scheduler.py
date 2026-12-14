@@ -820,7 +820,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             remaining = deadline - monotonic()
             if remaining <= 0:
                 break
-        if name == "singleton_months" and singleton_search:
+        if name == "singleton_months" and singleton_search and remaining >= 2:
             model.minimize(objective)
             best, status, stage = singleton_search(best, best_scores, variables, stage_started, deadline)
             stages.append(stage)
@@ -1557,7 +1557,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         local_deadline = deadline - remaining / 2
         trial_limit = min(3, remaining / 3)
         ranked = Counter()
-        if score and len(selected) > 1 and remaining >= 2:
+        if score:
             for key, alone in scored[best]["singletons"].items():
                 if alone and (key not in available_places or available_places[key] > 1):
                     ranked[key[1]] += 1
@@ -1576,10 +1576,11 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             found = offset + (solver.wall_time if callback.best_time is None else callback.best_time)
             if unrestricted:
                 bound = candidate if status == cp_model.OPTIMAL else floor(solver.best_objective_bound)
-                if best_time is None and candidate == score:
+            # The full search retains its usual tie-break. Trials must improve.
+            if candidate < score or (unrestricted and candidate == score):
+                if candidate < score or best_time is None:
                     best_time = found
-            if candidate < score:
-                best, score, best_time = solver, candidate, found
+                best, score = solver, candidate
                 if not unrestricted:
                     _hint_solution(model, choices, best)
             return status
@@ -1671,7 +1672,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             r1_ratio_data=(candidates, active_intake, prepared["planning_months"])
             if any(o and o["requirement_id"] in {r1_rules.R1["General Medicine"]["id"], r1_rules.R1["Neurology"]["id"]}
                    for choices in candidates for choice in choices for o in choice["schedule"]) else None,
-            singleton_search=singleton_search,
+            singleton_search=singleton_search if len(selected) > 1 else None,
             r1_ratio_capacity=ratio_capacity, r1_ratio_pins=ratio_pins,
             posting_balance_data=([(len(r2_ids), r2_monthly_totals), (len(r4_ids), r4_monthly_totals)],
                                   [] if shared_r5 or variable_r5_totals else r5_monthly_totals,
