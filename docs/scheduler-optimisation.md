@@ -154,6 +154,23 @@ repeated runs can find different drafts before time runs out.
 
 See `_solve_priorities` and `SOLVER_WORKERS` in [scheduler.py](../backend/scheduler.py).
 
+## Improve peer grouping one posting requirement at a time
+
+The final stage ranks requirements by how many months have a resident alone
+and room for a peer after fixed occupants are counted. A blank maximum leaves
+room. This ranking guides the search only, since capacity is a preference.
+
+With at least two seconds left, the scheduler can try up to four requirements
+on separate copies of the full model. Each copy keeps earlier scores and fixes
+selected assignments that cover any other requirement. A better timetable
+becomes the starting point for the next attempt. Each attempt gets at most
+three seconds or a third of the remaining stage budget, whichever is shorter.
+Together they use at most half that budget.
+
+The unrestricted search can still move several requirements together. If time
+runs out, the draft keeps the best verified improvement. A restricted search
+can prove the final score only by reaching zero singleton months.
+
 ## Measure whether a change helps
 
 - Count the initial search, the time spent building each preference and any
