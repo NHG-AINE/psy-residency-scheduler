@@ -361,5 +361,5 @@ def add_routes(model, person, routes, start, resident_index):
         return add_blocks(model, person, routes[0], start, resident_index)
     choices = [model.new_bool_var(f"r5_route_{resident_index}_{i}") for i in range(len(routes))]
     model.add_exactly_one(choices)
-    return [placement for i, (route, enabled) in enumerate(zip(routes, choices))
+    return [{**placement, "route_index": i} for i, (route, enabled) in enumerate(zip(routes, choices))
             for placement in add_blocks(model, person, route, start, f"{resident_index}_route_{i}", enabled)]
