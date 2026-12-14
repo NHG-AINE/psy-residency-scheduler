@@ -628,36 +628,81 @@ def _allocation_relaxation(projections, scores, deadline, *, candidates, active_
     return bound, pins
 
 
-def _destination_relaxation(candidates, active_intake, sites, inpatient_size, distribution_score, allocation_cap):
-    """Project R1 choices to route and in-year inpatient site counts."""
+def _destination_relaxation(candidates, variables, active_intake, sites, inpatient_size, scores, allocation_cap,
+                            cluster_visits, places, occupancy):
+    """Group R1 routes and inpatient sites, optionally retaining R1-only exposure gains."""
+    gains = Counter()
+    gaps = 0
+    if cluster_visits is not None:
+        paths = {v.index for row in variables for v in row}
+        for visits in cluster_visits:
+            # Drop gaps R2 could fill. Empty terms remain unavoidable gaps.
+            if all(v.index in paths for v in visits):
+                gaps += 1
+                gains.update(v.index for v in visits)
+
+    limited = defaultdict(list)
+    for key in places:
+        for variable in occupancy.get(key, ()):
+            limited[variable.index].append(key)
+
     groups = {}
-    for choices, incoming in zip(candidates, active_intake):
-        projected = {(choice["route"], frozenset(r1_rules.inpatient_sites(choice))): choice for choice in choices}
-        if incoming or any(destinations for _, destinations in projected):
+    for choices, row, incoming in zip(candidates, variables, active_intake):
+        projected = {}
+        for choice, variable in zip(choices, row):
+            destinations = frozenset(r1_rules.inpatient_sites(choice))
+            gain = gains[variable.index]
+            occupied = tuple(limited.get(variable.index, ()))
+            signature = choice["route"], destinations, gain, occupied
+            projected[signature] = dict(choice, gain=gain, occupied=occupied)
+        if incoming or any(destinations or gain for _, destinations, gain, _ in projected):
             key = (incoming, frozenset(projected))
             if key not in groups:
                 groups[key] = [list(projected.values()), 0]
             groups[key][1] += 1
     model = cp_model.CpModel()
-    reduced, variables, preferences = r1_rules.grouped_preferences(model, groups, distribution_score)
-    visits = _inpatient_visits(reduced, variables)
+    reduced, counts_by_group, preferences = r1_rules.grouped_preferences(model, groups, scores["incoming_route_distribution"])
+    visits = _inpatient_visits(reduced, counts_by_group)
     counts = {site: sum(visits[site]) for site in sites}
     model.add(sum(_allocation_penalties(model, counts, inpatient_size, len(candidates), "r1")) <= allocation_cap)
-    model.minimize(preferences["destination"])
+    if cluster_visits is None:
+        model.minimize(preferences["destination"])
+    else:
+        model.add(preferences["destination"] == scores["inpatient_destination"])
+        assigned = defaultdict(list)
+        # Each resident selects exactly one path, so its gain counts each gap once.
+        for choices, row in zip(reduced, counts_by_group):
+            for choice, count in zip(choices, row):
+                gaps -= choice["gain"] * count
+                for key in choice["occupied"]:
+                    assigned[key].append(count)
+        for key, values in assigned.items():
+            model.add(sum(values) <= places[key])
+        model.minimize(gaps)
     return model
 
 
-def _r1_verification_pins(best, candidates, variables, placements, signature):
-    """Keep incumbent later-year placements and the specified part of each R1 choice."""
-    pinned = [p["variable"] for person in placements for p in person if best.value(p["variable"])]
+def _r1_verification_pins(best, candidates, variables, placements, signature, allow_r2_sites=False):
+    """Keep later placements and the specified part of each R1 choice on the verification copy."""
+    pinned = []
+    for person in placements:
+        for p in person:
+            if not best.value(p["variable"]):
+                continue
+            if allow_r2_sites and p["option"]["residency_year"] == "R2":
+                pinned.extend(other["variable"].Not() for other in person
+                              if other["option"]["requirement_id"] == p["option"]["requirement_id"]
+                              and other["start"] != p["start"])
+            else:
+                pinned.append(p["variable"])
     for choices, path_variables in zip(candidates, variables):
         chosen = next(signature(choice) for choice, variable in zip(choices, path_variables) if best.value(variable))
         pinned.extend(variable.Not() for choice, variable in zip(choices, path_variables) if signature(choice) != chosen)
     return sum(pinned) == len(pinned)
 
 
-def _destination_pins(best, candidates, variables, placements):
-    """Keep the later years and the R1 route and timing in the verification copy."""
+def _destination_pins(best, candidates, variables, placements, allow_r2_sites=False):
+    """Keep the R1 route and timing while allowing inpatient sites to change."""
     inpatient_id = r1_rules.R1["Inpatient Psychiatry"]["id"]
 
     def signature(choice):
@@ -668,7 +713,7 @@ def _destination_pins(best, candidates, variables, placements):
         return (choice["route"], tuple(posting(o) if o else None for o in choice["schedule"]),
                 tuple((posting(o), o["months"], o["block_start"], o.get("training_start")) for o in choice["future"]))
 
-    return _r1_verification_pins(best, candidates, variables, placements, signature)
+    return _r1_verification_pins(best, candidates, variables, placements, signature, allow_r2_sites)
 
 
 class _BestScoreTime(cp_model.CpSolverSolutionCallback):
@@ -887,7 +932,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
                            and stages and stages[-1]["priority"] == "incoming_route_distribution"
                            and stages[-1]["status"] == "optimal" and remaining > R1_RATIO_BOUND_SECONDS)
         use_allocation_bound = name == "inpatient_allocation" and allocation_bound and posting_projections and remaining > 5
-        if use_ratio_bound or use_allocation_bound or (name == "inpatient_destination" and destination_bound):
+        if use_ratio_bound or use_allocation_bound or (name in {"inpatient_destination", "missing_clusters"} and destination_bound):
             bound_started = monotonic()
             scores = proven_scores()
             incumbent_score = best_scores[objective_index]
@@ -911,7 +956,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             else:
                 bound_deadline = bound_started + min(DESTINATION_BOUND_SECONDS, remaining / 2)
                 bound, pinned = (0, None) if incumbent_score == 0 else destination_bound(
-                    scores, best, allocation_lower_bound, bound_deadline)
+                    name, scores, best, allocation_lower_bound, bound_deadline)
             if stopping():
                 break
             if bound is not None:
@@ -947,7 +992,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
         if relaxation is not None:
             metadata = {"posting_balance": "posting_relaxation", "inpatient_allocation": "allocation_relaxation",
                         "monthly_medicine_neurology_ratio": "ratio_relaxation",
-                        "inpatient_destination": "destination_relaxation"}
+                        "inpatient_destination": "destination_relaxation", "missing_clusters": "cluster_relaxation"}
             stages[-1][metadata[name]] = relaxation
         if status not in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
             break
@@ -1632,20 +1677,26 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
     def ratio_pins(best):
         return _r1_verification_pins(best, candidates, variables, placements, r1_rules.inpatient_sites)
 
-    def destination_bound(scores, best, allocation_lower_bound, deadline):
+    def destination_bound(priority, scores, best, allocation_lower_bound, deadline):
         allocation_cap = scores["inpatient_allocation"]
         diagnostics = scored[best]
         if allocation_lower_bound == allocation_cap:
             # A sum of year bounds matching the full optimum forces each year
             # to its own minimum. Otherwise only the total score is safe.
             allocation_cap = sum(diagnostics["inpatient_deviations"])
-        reduced = _destination_relaxation(candidates, active_intake, eligible_sites, inpatient_size,
-                                          scores["incoming_route_distribution"], allocation_cap)
+        clusters = priority == "missing_clusters"
+        places = {}
+        if clusters and scores["capacity_overflow"] == 0:
+            places = {key: n for key, n in available_places.items() if key[1] == inpatient_id}
+        reduced = _destination_relaxation(candidates, variables, active_intake, eligible_sites, inpatient_size,
+                                          scores, allocation_cap, cluster_visits if clusters else None, places, occupancy)
         solver = _search_solver(min(DESTINATION_COUNT_SECONDS, deadline - monotonic()))
         status = _solve_model(solver, reduced, None, cancel, search)
-        bound = max(0, floor(solver.best_objective_bound)) if status in {cp_model.OPTIMAL, cp_model.FEASIBLE} else 0
-        pinned = (_destination_pins(best, candidates, variables, placements)
-                  if bound < diagnostics["objectives"]["inpatient_destination"] and monotonic() < deadline else None)
+        if status not in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
+            return None, None
+        bound = max(0, floor(solver.best_objective_bound))
+        pinned = (_destination_pins(best, candidates, variables, placements, clusters)
+                  if bound < diagnostics["objectives"][priority] and monotonic() < deadline else None)
         return bound, pinned
 
     result["soft_priority"] = [name for name, _ in objectives]

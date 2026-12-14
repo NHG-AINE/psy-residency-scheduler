@@ -51,6 +51,13 @@ def r1_book(size=1):
     return workbook
 
 
+def ttsh_cluster_book(size):
+    book = r1_book(size)
+    book["postings"]["core"] = [row for row in book["postings"]["core"] if row["posting"] in {
+        "TTSH General Medicine", "NNI Neurology", "CGH Inpatient Psychiatry", "NUH Inpatient Psychiatry"}]
+    return book
+
+
 def set_history(workbook, values):
     person = workbook["residents"][0]
     person.update(name="Alex Example", mcr="M001", intake="2026", residency_year="R1")
@@ -489,6 +496,71 @@ class R1SolverTests(unittest.TestCase):
         self.assertEqual([counts[site] for site in ("TTSH", "CGH", "SGH", "NUH")], [1, 1, 1, 1])
         self.assertEqual(counts.get("IMH", 0), 0)
 
+    def test_cluster_bound_respects_fixed_inpatient_occupancy(self):
+        book = ttsh_cluster_book(1)
+        next(row for row in book["postings"]["core"] if row["posting"] == "NUH Inpatient Psychiatry")["max"] = "1"
+        book["residents"].append(resident([(book["months"][6]["month"], "NUH Inpatient Psychiatry")],
+                                          "R5", "Planning", 100))
+
+        draft = draft_schedule(book, STORE)
+
+        self.assertEqual(draft["status"], "optimal", draft["blockers"])
+        self.assertEqual(draft["preference_scores"]["capacity_overflow"], 0)
+        self.assertEqual(draft["residents"][0]["cluster_coverage"]["projected"]["missing"], ["NUHS"])
+        stage = next(s for s in draft["optimisation_stages"] if s["priority"] == "missing_clusters")
+        self.assertEqual(stage["score"], 1)
+        self.assertEqual(stage["cluster_relaxation"]["lower_bound"], 1)
+        self.assertTrue(stage["cluster_relaxation"]["verified"])
+
+        # Leave moves the start past the occupied month. The same place is now available.
+        book["residents"][0]["postings"][0].update(status="loa", value="LOA")
+        delayed = draft_schedule(book, STORE)
+        self.assertEqual(delayed["preference_scores"]["capacity_overflow"], 0)
+        self.assertEqual(delayed["preference_scores"]["missing_clusters"], 0)
+
+    def test_cluster_bound_allows_proven_inpatient_overflow(self):
+        book = ttsh_cluster_book(2)
+        book["residents"][1]["postings"][0].update(status="loa", value="LOA")
+        for row in book["postings"]["core"]:
+            if "Inpatient" in row["posting"]:
+                row["max"] = "0"
+
+        draft = draft_schedule(book, STORE)
+
+        # The even allocation sends one resident to NUH and one back to SHS.
+        self.assertEqual(draft["status"], "optimal", draft["blockers"])
+        self.assertEqual(draft["preference_scores"]["capacity_overflow"], 11)
+        self.assertEqual(draft["preference_scores"]["incoming_route_distribution"], 2)
+        self.assertEqual(draft["preference_scores"]["inpatient_allocation"], 0)
+        stage = next(s for s in draft["optimisation_stages"] if s["priority"] == "missing_clusters")
+        self.assertEqual(stage["score"], 1)
+        self.assertEqual(stage["cluster_relaxation"]["lower_bound"], 1)
+        self.assertTrue(stage["cluster_relaxation"]["verified"])
+
+    def test_cluster_bound_falls_back_when_r2_cannot_fill_a_gap(self):
+        from tests.test_r3_rules import r3_book
+
+        book = r3_book(2)
+        # The second resident has completed only TTSH/NNI and will reach R2.
+        book["annual_sheets"].pop()
+        del book["annual_sheets"][0]["residents"][1]["postings"][6:]
+        book["residents"][1]["residency_year"] = "R1,R2"
+
+        draft = draft_schedule(book, STORE)
+
+        # R2 offers NUH, but zero allocation deviation requires IMH here.
+        self.assertEqual(draft["status"], "optimal", draft["blockers"])
+        scores = draft["preference_scores"]
+        self.assertEqual(scores["inpatient_allocation"], 0)
+        self.assertEqual(scores["r3_missing_clusters"], 1)
+        self.assertEqual(scores["inpatient_destination"], 1)
+        self.assertEqual(scores["missing_clusters"], 1)
+        stage, peers = draft["optimisation_stages"][-2:]
+        self.assertEqual(stage["cluster_relaxation"]["lower_bound"], 0)
+        self.assertFalse(stage["cluster_relaxation"]["verified"])
+        self.assertEqual(stage["best_objective_bound"], 1)
+        self.assertEqual(peers["priority"], "singleton_months")
+
     def test_cluster_tiebreak_uses_history_and_only_actual_scheduled_months(self):
         book = r1_book()
         set_history(book, ["TTSH General Medicine"] * 4 + ["NNI Neurology"] * 2 + [None] * 6)
@@ -503,6 +575,8 @@ class R1SolverTests(unittest.TestCase):
         paused = draft_schedule(book, STORE)
         self.assertEqual(paused["soft_targets"]["inpatient_residents"], 0)
         self.assertEqual(paused["soft_results"]["missing_clusters"], 1)
+        stage = next(s for s in paused["optimisation_stages"] if s["priority"] == "missing_clusters")
+        self.assertEqual(stage["cluster_relaxation"]["lower_bound"], 1)
 
     def test_priority_scores_are_locked_instead_of_summed(self):
         model = cp_model.CpModel()

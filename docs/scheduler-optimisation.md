@@ -112,6 +112,19 @@ time, whichever is shorter. If the check cannot verify the bound, the full
 search continues. Later stages can change any assignments within the proven
 scores.
 
+For R1 and R2 cluster exposure, the same grouped search keeps the proven
+destination score and counts how many missing clusters each R1 path covers.
+A gap with no possible visit counts as one. The estimate omits any gap R2
+could fill. When overflow is zero, the groups also respect monthly inpatient
+places left after fixed occupants. With positive overflow the search omits
+these limits.
+
+This stage gets its own three seconds or half the remaining time, whichever
+is shorter. The check uses a fresh copy with the same restrictions as the
+destination check, except R2 sites and labels can change for each requirement
+and start. If no full timetable reaches the bound during the check, the
+unrestricted search continues with the bound.
+
 See `ratio_relaxation` in [r1_rules.py](../backend/rules/r1_rules.py) and
 `_posting_balance_relaxation`, `_posting_block_relaxation`, `_route_balance_relaxation`,
 `_allocation_relaxation`, `_destination_relaxation` and `_capacity_overflow_lower_bound` in [scheduler.py](../backend/scheduler.py).
