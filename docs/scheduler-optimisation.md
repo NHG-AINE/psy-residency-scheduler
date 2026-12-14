@@ -87,8 +87,10 @@ scheduler discards the trial and continues the full search.
 The scheduler tests the suggested R5 choices on a copy of the full timetable
 model. A valid timetable matching the proven lower bound completes posting
 balance. Later preferences can still change individual placements. The
-calculation and check together get up to 25 seconds or half the remaining
-search time, whichever is shorter.
+route calculation and check share a budget based on the time left when the
+posting-balance search begins. With up to 100 seconds left, they get up to
+25 seconds or half the remaining time, whichever is shorter. With more than
+100 seconds left, they get up to a quarter of that time.
 
 Institution allocation reuses the smaller models built for flexible or
 shared-credit R5 routes with fixed monthly totals and nonzero R5 demand.
