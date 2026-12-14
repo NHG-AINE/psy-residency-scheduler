@@ -1684,18 +1684,21 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             # A sum of year bounds matching the full optimum forces each year
             # to its own minimum. Otherwise only the total score is safe.
             allocation_cap = sum(diagnostics["inpatient_deviations"])
-        clusters = priority == "missing_clusters"
+        for_clusters = priority == "missing_clusters"
         places = {}
-        if clusters and scores["capacity_overflow"] == 0:
+        if for_clusters and scores["capacity_overflow"] == 0:
             places = {key: n for key, n in available_places.items() if key[1] == inpatient_id}
         reduced = _destination_relaxation(candidates, variables, active_intake, eligible_sites, inpatient_size,
-                                          scores, allocation_cap, cluster_visits if clusters else None, places, occupancy)
+                                          scores, allocation_cap, cluster_visits if for_clusters else None, places, occupancy)
         solver = _search_solver(min(DESTINATION_COUNT_SECONDS, deadline - monotonic()))
         status = _solve_model(solver, reduced, None, cancel, search)
-        if status not in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
+        if status in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
+            bound = max(0, floor(solver.best_objective_bound))
+        elif for_clusters:
             return None, None
-        bound = max(0, floor(solver.best_objective_bound))
-        pinned = (_destination_pins(best, candidates, variables, placements, clusters)
+        else:
+            bound = 0  # The destination check can still try a perfect placement.
+        pinned = (_destination_pins(best, candidates, variables, placements, allow_r2_sites=for_clusters)
                   if bound < diagnostics["objectives"][priority] and monotonic() < deadline else None)
         return bound, pinned
 
