@@ -121,7 +121,7 @@ class R5CombinedTests(unittest.TestCase):
         book["requests"] = [{"matched_resident_source": book["residents"][0]["source"],
             "posting_request": LABEL, "period": "Jul - Dec 2027", "source": {"sheet": "Request", "row": 2}}]
         before = deepcopy(book)
-        result = draft_schedule(book, STORE, max_seconds=10)
+        result = draft_schedule(book, STORE, max_seconds=20)
         self.assertIn(result["status"], {"optimal", "feasible"}, result)
         self.assertEqual(result["residents"][0]["requests"][0]["status"], "met")
         months = result["residents"][0]["months"]
@@ -129,16 +129,37 @@ class R5CombinedTests(unittest.TestCase):
         self.assertEqual(counts, {COMBINED: 6, "r5.elective": 6})
         self.assertEqual([m["label"] for m in months[:6]], [LABEL] * 6)
         self.assertEqual(sum(m["target"] is None for m in months), 0)
+        stage = next(s for s in result["optimisation_stages"] if s["priority"] == "posting_balance")
+        # Both the combined core and the elective cost four per month.
+        self.assertEqual(stage["score"], 48)
+        self.assertEqual(stage["posting_relaxation"]["block_lower_bound"], 48)
         self.assertEqual(book, before)
         # A preferred combined posting cannot override its capacity.
         book["postings"]["core"][-1]["max"] = "0"
-        result = draft_schedule(book, STORE, max_seconds=10)
+        result = draft_schedule(book, STORE, max_seconds=20)
         self.assertIn(result["status"], {"optimal", "feasible"}, result)
         counts = Counter(m["target"]["requirement_id"] for m in result["residents"][0]["months"])
         self.assertEqual(counts, {CHILD: 3, GERI: 3, "r5.elective": 6})
+        self.assertEqual(result["soft_results"]["capacity_overflow"], 0)
+        stage = next(s for s in result["optimisation_stages"] if s["priority"] == "posting_balance")
+        # Separate cores cost six per month and the elective still costs four.
+        self.assertEqual(stage["score"], 60)
+        self.assertEqual(stage["posting_relaxation"]["block_lower_bound"], 60)
         outcome = result["residents"][0]["requests"][0]
         self.assertEqual(outcome["status"], "not_met")
         self.assertEqual(len(outcome["assigned"]), 2)
+
+    def test_unrecognised_retained_posting_allows_full_balance_search(self):
+        book = combined_book()
+        add_history(book, [("2027-06", "IMH Forensic Psychiatry (Elective)")])
+        book["postings"]["core"].append({"residency_year": "R5", "posting": "IMH Other Work",
+            "duration_months": "3", "remarks": "not supported", "source": {"sheet": "Postings", "row": 975}})
+        book["residents"][0]["postings"][-1].update(status="posting", value="IMH Other Work")
+
+        result = draft_schedule(book, STORE, max_seconds=20)
+        self.assertEqual(result["status"], "optimal")
+        self.assertEqual(result["residents"][0]["months"][-1]["status"], "outside_draft_scope")
+        self.assertEqual(result["soft_results"]["posting_balance"], 120)
 
     def test_completed_combined_history_credits_both_without_repeating_cores(self):
         book = combined_book()

@@ -65,14 +65,25 @@ search returns no usable bound, the full search continues.
 | R1 Medicine and Neurology ratio | The smaller model keeps the proven R1 route-distribution score and considers the monthly Medicine and Neurology patterns. It can leave out unrelated choices, such as the inpatient destination. |
 | R2 and R4 posting balance | With 10 residents across four posting types, the most even possible split is 3/3/2/2. Four pairs differ by one, so the monthly penalty is at least 4. In general, if `r = total % posting_types`, the minimum from the counts alone is `r × (posting_types − r)`. Other restrictions can raise it. |
 | R5 posting balance | When the monthly R5 totals are fixed and each posting counts towards one requirement, a smaller model can compare weighted counts one month at a time. It leaves R5 out of this bound when routes can change those totals or a posting shares credit across requirements. The full timetable still scores R5 balance. |
-| Stronger posting-balance bound | Where the routes allow it, a second calculation keeps block starts, progression and the proven request score. It simplifies institution choices only when the requests treat them alike. The scheduler skips this calculation for shared-credit or flexible R5 routes, including split electives. |
+| Stronger posting-balance bound | A smaller model keeps block starts and progression. With shared-credit or flexible R5 routes and fixed monthly R5 totals, it can also keep the route choices and split electives. It works by training year when the separate capacity and request minima add up to the full scheduler's proven scores. |
 | Capacity overflow | For each requirement, compare unavoidable demand with the total places available over the planning year. If residents need at least 78 posting-months and the sites offer 72, at least 6 posting-months must exceed max. If an eligible site has no supplied max, this calculation claims no shortage for that requirement. It also leaves out optional R5 route demand. |
 
 R3 has no separate posting-balance bound. For institution allocation, OR-Tools
 calculates its own bounds during the full search.
 
+For flexible R5 routes, the smaller model can limit its search to low-cost
+monthly count combinations. Once it finds a solution within that limit, every
+better solution is also within the limit. If the trial finds no solution, the
+scheduler discards the trial and continues the full search.
+
+The scheduler tests the suggested R5 choices on a copy of the full timetable
+model. A valid timetable matching the proven lower bound completes posting
+balance. Later preferences can still change individual placements. The
+calculation and check together get up to 25 seconds or half the remaining
+search time, whichever is shorter.
+
 See `ratio_relaxation` in [r1_rules.py](../backend/rules/r1_rules.py) and
-`_posting_balance`, `_posting_balance_relaxation`, `_posting_block_relaxation`
+`_posting_balance_relaxation`, `_posting_block_relaxation`, `_route_balance_relaxation`
 and `_capacity_overflow_lower_bound` in [scheduler.py](../backend/scheduler.py).
 
 ## Group equivalent R1 choices

@@ -278,7 +278,7 @@ class RequestSchedulerTests(unittest.TestCase):
                                                   ("IMH General Psychiatry (East)", "Apr - Jun 2028"))]
         book["requests"].append(deepcopy(book["requests"][2]))
         before = deepcopy(book)
-        result = draft_schedule(book, STORE, max_seconds=10)
+        result = draft_schedule(book, STORE, max_seconds=20)
         self.assertIn(result["status"], {"optimal", "feasible"}, result)
         outcomes = result["residents"][0]["requests"]
         self.assertEqual([o["status"] for o in outcomes], ["met"] * 5)
@@ -291,6 +291,10 @@ class RequestSchedulerTests(unittest.TestCase):
         self.assertEqual([m["label"] for m in months[9:]], ["IMH General Psychiatry"] * 3)
         self.assertEqual(sum(m["target"]["requirement_id"] == "r5.elective" for m in months), 6)
         self.assertEqual(next(s["score"] for s in result["optimisation_stages"] if s["priority"] == "resident_requests"), 0)
+        stage = next(s for s in result["optimisation_stages"] if s["priority"] == "posting_balance")
+        # Each core month costs three and each elective month costs two.
+        self.assertEqual(stage["score"], 30)
+        self.assertEqual(stage["posting_relaxation"]["block_lower_bound"], 30)
         self.assertEqual(book, before)
         # One three-month request also permits a free choice of the remaining block.
         single = deepcopy(before)

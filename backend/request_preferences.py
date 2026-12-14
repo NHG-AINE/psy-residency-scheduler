@@ -210,14 +210,19 @@ def grouped_request_outcomes(rows):
     return result
 
 
-def add_request_objective(model, outcomes, placements, value=lambda variable: variable):
+def add_request_objective(model, outcomes, placements, value=lambda variable: variable, *, year=None):
     groups = []
     for i, rows in enumerate(outcomes):
         evaluable = [row for row in rows if row['status'] == 'evaluable' and 'duplicate_of' not in row]
         if not evaluable:
             continue
-        flags = []
-        for n, group in enumerate(request_groups(evaluable)):
+        resident_groups = request_groups(evaluable)
+        penalties = []
+        for n, group in enumerate(resident_groups):
+            # Alternatives share one requirement. Filter only the penalties
+            # so a resident's weight still uses their groups across all years.
+            if year is not None and not group[0]['requirement_id'].startswith(year + '.'):
+                continue
             candidates = [value(p['variable']) for p in placements[i]
                           if any(placement_fulfils_request(p, row) for row in group)]
             if model is None:
@@ -225,10 +230,10 @@ def add_request_objective(model, outcomes, placements, value=lambda variable: va
             else:
                 flag = model.new_bool_var(f'request_{i}_{n}')
                 model.add_max_equality(flag, candidates or [0])
-            flags.append(flag)
-        groups.append(flags)
-    scale = lcm(*(len(g) for g in groups)) if groups else 1
-    return sum((scale // len(g)) * (len(g) - sum(g)) for g in groups)
+            penalties.append(1 - flag)
+        groups.append((len(resident_groups), sum(penalties)))
+    scale = lcm(*(count for count, _ in groups))
+    return sum((scale // count) * score for count, score in groups)
 
 
 def unmet_request_reason(person, request, placements, options, stages, *, edited=False):
