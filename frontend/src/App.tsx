@@ -38,6 +38,7 @@ import GlassNavigation, { WorkspaceLink } from './components/GlassNavigation'
 import { useWorkspace } from './lib/use-workspace'
 import { primaryView, views } from './lib/navigation'
 import type { View } from './lib/navigation'
+import paperStack from './assets/paper-stack.svg'
 import './workspace.css'
 
 const show = (value: string | null | undefined) => value || '—'
@@ -737,7 +738,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
   </>
 }
 
-export default function App() {
+export default function App({ onLogout }: { onLogout?: () => void }) {
   const input = useRef<HTMLInputElement>(null)
   const browse = useRef<HTMLButtonElement>(null)
   const review = useRef<HTMLElement>(null)
@@ -994,6 +995,7 @@ export default function App() {
   }
   const fileSize = file && (file.size < 1024 * 1024 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / (1024 * 1024)).toFixed(1)} MB`)
   const workspace = !!workbook || openingWorkbook
+  const brand = <><img src={paperStack} alt="" className="h-9 w-10" /><span>Residency scheduler</span></>
   const timetableFilters = <>
     <label>Residency year<select value={openingWorkbook ? '' : selectedLevel} disabled={busy} onChange={event => setLevel(event.target.value)}>
       <option value="">All years</option>
@@ -1023,7 +1025,9 @@ export default function App() {
   return <>
     <a href="#main" className="skip-link">Skip to workspace</a>
     <header inert={openingWorkbook} className={workspace ? 'site-header workspace-header' : 'site-header'}>
-      <WorkspaceLink view="Timetable" visit={workbook ? visit : undefined} className="brand" aria-label="PSY Residency Scheduler home"><span className="brand-mark" aria-hidden="true">PSY</span><span>Residency scheduler</span></WorkspaceLink>
+      {onLogout
+        ? <button type="button" className="brand" onClick={onLogout} aria-label="Log out of Residency scheduler" title="Log out">{brand}</button>
+        : <WorkspaceLink view="Timetable" visit={workbook ? visit : undefined} className="brand" aria-label="PSY Residency Scheduler home">{brand}</WorkspaceLink>}
       {workspace && <>
         <div className="workspace-controls">
           <GlassNavigation current={openingWorkbook ? 'Timetable' : view} visit={visit} />
