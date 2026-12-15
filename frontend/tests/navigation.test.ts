@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { pageUrl, readView, workspaceNavigation } from '../src/lib/navigation.ts'
+import { pageUrl, primaryView, readView, workspaceNavigation } from '../src/lib/navigation.ts'
+
+test('history links select Residents and workbook issues leave the primary navigation unselected', () => {
+  for (const path of ['/history-review', '/?view=history-review']) {
+    assert.equal(primaryView(readView('https://example.org' + path)), 'Residents')
+  }
+  for (const path of ['/issues', '/?view=issues']) {
+    assert.equal(primaryView(readView('https://example.org' + path)), undefined)
+  }
+})
 
 test('workbook links open the requested view without leaking the previous anchor', () => {
   const address = 'https://example.org/scheduler/?lang=en&view=residents#main'

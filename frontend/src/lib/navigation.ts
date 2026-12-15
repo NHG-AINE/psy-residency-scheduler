@@ -1,5 +1,11 @@
-export const views = ['Timetable', 'Residents', 'Requests', 'Postings', 'History review', 'Issues'] as const
+export const primaryViews = ['Timetable', 'Residents', 'Requests', 'Postings'] as const
+export const views = [...primaryViews, 'History review', 'Issues'] as const
 export type View = typeof views[number]
+
+export function primaryView(view: View) {
+  if (view === 'Issues') return undefined
+  return view === 'History review' ? 'Residents' : view
+}
 
 const slug = (view: View) => view.toLowerCase().replaceAll(' ', '-')
 

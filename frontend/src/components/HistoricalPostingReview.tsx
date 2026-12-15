@@ -83,6 +83,11 @@ export default function HistoricalPostingReview({ workbook, initialQuery = '' }:
   const data = loaded?.workbook === workbook && loaded?.store === store && loaded?.retry === retry ? loaded.data : null
   const busy = !data && !error
 
+  function changeQuery(value: string) {
+    setQuery(value)
+    setPage(0)
+  }
+
   function persist(next: ReviewStore): boolean {
     if (storageBlocked) return false
     if (reviewSnapshot() !== raw) {
@@ -125,7 +130,11 @@ export default function HistoricalPostingReview({ workbook, initialQuery = '' }:
     {storageError && <div className="history-error" role="alert"><p>{storageError}</p>{storageBlocked ? raw !== undefined && <button className="button button-secondary" type="button" onClick={() => { setReplaceUnreadable(raw); setStorageError(''); setMessage('Unreadable data will be replaced when you next save a decision.'); }}>Start new review data</button> : <button className="button button-secondary" type="button" onClick={() => setStorageError('')}>Dismiss</button>}</div>}
     {actionError && <div className="history-error" role="alert"><p>{actionError}</p><button className="button button-secondary" type="button" onClick={() => setActionError('')}>Dismiss</button></div>}
     {error && <div className="history-error" role="alert"><p>{error}</p><button className="button button-secondary" type="button" onClick={() => { setError(''); setRetry((value) => value + 1) }}>Retry review</button></div>}
-    <div className="posting-filters"><SearchField id="history-review-search" label="Search history" placeholder="Resident, MCR or original label" value={query} disabled={busy} onChange={(value) => { setQuery(value); setPage(0) }} /><label>Review status<select value={filter} disabled={busy} onChange={(event) => { setFilter(event.target.value); setPage(0) }}><option value="open">Needs review</option><option value="all">All entries</option><option value="reviewed">Label and year confirmed</option></select></label></div>
+    <div className="posting-filters">
+      <SearchField id="history-review-search" label="Search history" placeholder="Resident, MCR or original label" value={query} disabled={busy} onChange={changeQuery} />
+      <label>Review status<select value={filter} disabled={busy} onChange={(event) => { setFilter(event.target.value); setPage(0) }}><option value="open">Needs review</option><option value="all">All entries</option><option value="reviewed">Label and year confirmed</option></select></label>
+      {query && <button className="clear-filters" disabled={busy} onClick={() => changeQuery('')}>Clear search</button>}
+    </div>
     <div aria-busy={busy} className={busy ? 'history-loading' : ''}>
       {busy && <p className="history-help" role="status">Checking history and saved decisions…</p>}
       {data && !error && (visible.length ? <div className="table-scroll"><table className="history-review-table"><caption className="sr-only">Historical posting labels, catalogue candidates and review decisions</caption><thead><tr><th scope="col">Resident / recorded year</th><th scope="col">Original posting / dates</th><th scope="col">Catalogue candidates</th><th scope="col">Review / reasons</th><th scope="col">Action</th></tr></thead><tbody>{visible.map((entry) => <Fragment key={entry.id}>
