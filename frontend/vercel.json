@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/:page(timetable|residents|requests|postings|history-review|issues)", "destination": "/index.html" },
+    { "source": "/:page(timetable|residents|requests|postings|history-review|issues)/", "destination": "/index.html" }
+  ]
+}

@@ -3,20 +3,33 @@ export type View = typeof views[number]
 
 const slug = (view: View) => view.toLowerCase().replaceAll(' ', '-')
 
+function pathView(url: URL) {
+  const segment = url.pathname.split('/').filter(Boolean).at(-1)
+  return views.find(view => slug(view) === segment)
+}
+
 export function pageUrl(view: View, address = window.location.href) {
   const url = new URL(address)
+  // A trailing slash on a view still denotes a page, not a new base directory.
+  if (pathView(url)) url.pathname = url.pathname.replace(/\/+$/, '')
+  url.pathname = new URL(slug(view), url).pathname
   url.hash = ''
-  url.searchParams.set('view', slug(view))
+  if (url.searchParams.has('view')) url.searchParams.delete('view')
   return url.href
 }
 
 export function readView(address = window.location.href) {
-  const key = new URL(address).searchParams.get('view')
-  return views.find(view => slug(view) === key) ?? 'Timetable'
+  const url = new URL(address)
+  const legacy = url.searchParams.get('view')
+  return pathView(url) ?? views.find(view => slug(view) === legacy) ?? 'Timetable'
 }
 
 export function workspaceNavigation(browser: Window) {
   const current = () => readView(browser.location.href)
+  const initial = new URL(browser.location.href)
+  if (initial.searchParams.has('view')) {
+    browser.history.replaceState(browser.history.state, '', pageUrl(current(), initial.href) + initial.hash)
+  }
   return {
     current,
     subscribe(changed: () => void) {
