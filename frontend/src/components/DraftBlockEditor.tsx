@@ -7,16 +7,15 @@ import type { Source } from '../lib/workbook'
 import { PostingStatus } from './TimetableGrid'
 import { draftWarningLines } from '../lib/draft-warning-copy'
 
-function positionPanel(panel: HTMLElement, anchor: HTMLElement, centered = false) {
+function positionPanel(panel: HTMLElement, anchor: HTMLElement) {
   const { clientWidth: width, clientHeight: height } = document.documentElement
   const rect = anchor.getBoundingClientRect()
   const box = panel.getBoundingClientRect()
   const below = height - rect.bottom
   const above = rect.top
-  const top = centered ? (height - box.height) / 2 : below >= box.height + 8 || below >= above ? rect.bottom + 8 : rect.top - box.height - 8
-  const left = centered ? (width - box.width) / 2 : rect.left
+  const top = below >= box.height + 8 || below >= above ? rect.bottom + 8 : rect.top - box.height - 8
   panel.style.top = `${Math.max(12, Math.min(top, height - box.height - 12))}px`
-  panel.style.left = `${Math.max(12, Math.min(left, width - box.width - 12))}px`
+  panel.style.left = `${Math.max(12, Math.min(rect.left, width - box.width - 12))}px`
 }
 
 function DraftIssueMessages({ issues }: { issues: DraftChangeIssue[] }) {
@@ -103,19 +102,8 @@ export default function DraftBlockEditor({ block, options, current, years, check
     if (!panel) return
     panel.showModal()
     postingSelect.current?.focus({ preventScroll: true })
-    const position = () => positionPanel(panel, block.anchor, window.matchMedia('(max-width: 640px)').matches)
-    position()
-    const observer = new ResizeObserver(position)
-    observer.observe(panel)
-    window.addEventListener('resize', position)
-    document.addEventListener('scroll', position, true)
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', position)
-      document.removeEventListener('scroll', position, true)
-      panel.close()
-    }
-  }, [block])
+    return () => panel.close()
+  }, [])
 
   return <dialog className="draft-block-editor" ref={dialog} aria-labelledby={`${id}-title`} aria-describedby={`${id}-context`}
     onCancel={(event) => { event.preventDefault(); onClose() }}
