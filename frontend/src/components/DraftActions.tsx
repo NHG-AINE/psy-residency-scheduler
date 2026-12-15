@@ -7,6 +7,16 @@ import DraftTimer from './DraftTimer'
 import ExportMenu from './ExportMenu'
 import type { ExcelExport } from './ExportMenu'
 
+export function LoadingDraftActions({ state }: { state: DraftState }) {
+  return <div className="draft-actions">
+    <button type="button" className="button button-secondary export-trigger">Export Excel
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+    </button>
+    <DraftSearchLimit value={state.searchSeconds} onChange={state.setSearchSeconds} disabled />
+    <button type="button" className="button">Generate draft</button>
+  </div>
+}
+
 export default function DraftActions({ state, workbook, yearLabel, exporting, checkingUndo, loading, onExport, onUndo, onDiscard, onFind }: {
   state: DraftState; workbook: Workbook; yearLabel: string; exporting: ExcelExport | null; checkingUndo: boolean; loading: boolean
   onUndo: () => void; onExport: (kind: ExcelExport) => void; onDiscard: () => void; onFind: (source: Source) => void

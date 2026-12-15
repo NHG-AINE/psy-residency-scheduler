@@ -66,7 +66,6 @@
   .upload-copy { @apply min-w-0; }
   .upload-copy h3 { @apply text-base font-medium; overflow-wrap: anywhere; }
   .upload-copy p { @apply mt-2 text-sm leading-relaxed text-body; }
-  .upload-copy .session-note { @apply mt-3 max-w-[70ch] text-xs text-muted; }
   .upload-actions { @apply flex shrink-0 flex-wrap gap-2; }
   .button-secondary { @apply border border-hairline-strong bg-surface text-primary hover:bg-surface-strong; }
   .import-feedback { @apply px-6; }
