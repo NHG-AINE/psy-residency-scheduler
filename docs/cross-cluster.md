@@ -39,8 +39,8 @@ A resident can take an eligible inpatient posting outside these preferences.
 
 When the draft includes R3 training, gaining a missing cluster takes higher
 priority. The scheduler considers institution allocation first, then R3 cluster
-exposure, then the R1 inpatient destination, then R1–R2 cluster exposure. Peer
-grouping comes last. See the full [draft priority order](constraints.md#draft-preference-priority).
+exposure, then the R1 inpatient destination, then R1–R2 cluster exposure.
+See the full [draft priority order](constraints.md#draft-preference-priority).
 
 ## By the end of R4
 

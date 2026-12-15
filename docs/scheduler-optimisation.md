@@ -35,7 +35,7 @@ See `_solve_priorities` in [scheduler.py](../backend/scheduler.py).
 
 Build each preference when its stage starts. For example, the capacity stage
 counts places over max. It has no need yet to calculate how evenly residents
-are spread across institutions or how many are posted alone.
+are spread across institutions.
 
 When a stage proves its best score, the scheduler keeps that score for the rest
 of the run. It can still move individual residents. For example, two residents
@@ -168,23 +168,6 @@ residents and shared constraints. Even with the same workbook and random seed,
 repeated runs can find different drafts before time runs out.
 
 See `_solve_priorities` and `SOLVER_WORKERS` in [scheduler.py](../backend/scheduler.py).
-
-## Improve peer grouping one posting requirement at a time
-
-The final stage ranks requirements by how many months have a resident alone
-and room for a peer after fixed occupants are counted. A blank maximum leaves
-room. This ranking guides the search only, since capacity is a preference.
-
-With at least two seconds left, the scheduler can try up to four requirements
-on separate copies of the full model. Each copy keeps earlier scores and fixes
-selected assignments that cover any other requirement. A better timetable
-becomes the starting point for the next attempt. Each attempt gets at most
-three seconds or a third of the remaining stage budget, whichever is shorter.
-Together they use at most half that budget.
-
-The unrestricted search can still move several requirements together. If time
-runs out, the draft keeps the best verified improvement. A restricted search
-can prove the final score only by reaching zero singleton months.
 
 ## Measure whether a change helps
 

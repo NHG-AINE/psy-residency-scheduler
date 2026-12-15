@@ -28,7 +28,7 @@ PREFERRED_INPATIENT_CLUSTERS = {
 SOFT_PRIORITIES = (
     "capacity_overflow",
     "incoming_route_distribution", "monthly_medicine_neurology_ratio",
-    "inpatient_allocation", "inpatient_destination", "missing_clusters", "singleton_months",
+    "inpatient_allocation", "inpatient_destination", "missing_clusters",
 )
 
 R1 = PROGRAMME_REQUIREMENTS["R1"]

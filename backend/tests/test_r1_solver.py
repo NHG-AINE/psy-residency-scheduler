@@ -146,7 +146,6 @@ class R1SolverTests(unittest.TestCase):
             self.assertTrue(all(m["label"] in labels for m in person["months"]))
         self.assertEqual(result["soft_results"]["ratio_deviation"], 0)
         self.assertEqual(result["soft_results"]["inpatient_counts"], {"IMH": 8, "TTSH": 4, "CGH": 4, "SGH": 4, "NUH": 4})
-        self.assertEqual(result["singletons"], [])
         for person in result["residents"]:
             preferred = {"TTSH/NNI": ("SHS", "NUHS"), "SGH": ("NHG", "NUHS"), "NUH": ("NHG", "SHS")}[person["route"]]
             self.assertTrue(any(person["months"][-1]["target"]["institution"] in CLUSTERS[cluster]
@@ -326,8 +325,6 @@ class R1SolverTests(unittest.TestCase):
             row["max"] = "2" if row["posting"] == "TTSH General Medicine" else "1" if row["posting"] == "NNI Neurology" else "0" if "Inpatient" not in row["posting"] else None
         result = draft_schedule(workbook, STORE)
         self.assertEqual(result["status"], "optimal")
-        self.assertEqual(len(result["singletons"]), 6)
-        self.assertTrue(all(item["label"] == "NNI Neurology" for item in result["singletons"]))
         for month in range(6):
             counts = Counter(p["months"][month]["label"] for p in result["residents"])
             self.assertEqual(counts, {"TTSH General Medicine": 2, "NNI Neurology": 1})
@@ -455,7 +452,7 @@ class R1SolverTests(unittest.TestCase):
             penalty = dict(objectives)["inpatient_destination"]()
 
             def seed(solver, current, callback):
-                if current is model and search.priority not in {"inpatient_destination", "missing_clusters", "singleton_months"}:
+                if current is model and search.priority not in {"inpatient_destination", "missing_clusters"}:
                     current = current.clone()
                     current.add(penalty == 3)
                 return solve(solver, current, callback)
@@ -555,11 +552,10 @@ class R1SolverTests(unittest.TestCase):
         self.assertEqual(scores["r3_missing_clusters"], 1)
         self.assertEqual(scores["inpatient_destination"], 1)
         self.assertEqual(scores["missing_clusters"], 1)
-        stage, peers = draft["optimisation_stages"][-2:]
+        stage = draft["optimisation_stages"][-1]
         self.assertEqual(stage["cluster_relaxation"]["lower_bound"], 0)
         self.assertFalse(stage["cluster_relaxation"]["verified"])
         self.assertEqual(stage["best_objective_bound"], 1)
-        self.assertEqual(peers["priority"], "singleton_months")
 
     def test_cluster_tiebreak_uses_history_and_only_actual_scheduled_months(self):
         book = r1_book()

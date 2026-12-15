@@ -203,8 +203,6 @@ class DraftEditTests(unittest.TestCase):
         person = draft["residents"][0]
         swap = {"kind": "swap", "resident": person["source"], "start": "2027-07", "destination": "2027-10"}
         changed = validate_draft_change(book, STORE, draft, swap)
-        self.assertTrue(any(issue["code"] == "singleton_months" for issue in changed["issues"]))
-        self.assertTrue(draft["singletons"])
 
         reverse = {**swap, "start": swap["destination"], "destination": swap["start"]}
         reversed_swap = validate_draft_change(book, STORE, json.loads(json.dumps(changed["draft"])), reverse)
