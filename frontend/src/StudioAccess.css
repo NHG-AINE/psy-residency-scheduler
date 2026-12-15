@@ -12,18 +12,49 @@
   box-shadow: 0 1px 2px #273a5030, 2px 6px 14px #253b5640;
 }
 .print-stack > div:first-child { color: white; }
+@media (width < 768px), (height < 540px) {
+  .studio-panel { max-width: 440px; grid-template-columns: minmax(0, 1fr); }
+  .studio-print { min-height: 174px; padding: 24px; }
+  .studio-print img { width: 64px; }
+  .studio-print h1 { margin: 14px 0 0; font-size: min(10vw, 36px); line-height: .96; }
+  .studio-form { padding: 24px; }
+  .studio-print .print-stack {
+    inset: 42% auto auto max(54%, 184px);
+    width: 96%;
+    height: 280px;
+    scale: .55;
+    transform-origin: top left;
+    user-select: none;
+  }
+  .print-stack > div { padding: 22px; }
+  .print-stack > div > div:first-child span:last-child { display: none; }
+  .print-stack > div:first-child { --fan: translate(-2%,4%) rotate(-5deg); }
+}
+@media (height < 440px) {
+  .studio-print { min-height: 116px; padding: 12px 24px; }
+  .studio-print img { width: 46px; }
+  .studio-print h1 { font-size: 28px; margin-top: 6px; }
+  .studio-print .print-stack { top: 32%; }
+  .studio-form { padding-block: 16px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .print-stack > div {
     animation: arrive-paper .8s cubic-bezier(.18,.78,.21,1) backwards;
     transition: transform .55s cubic-bezier(.2,.86,.26,1), box-shadow .5s;
   }
-  .print-stack:is(:hover,:active) > div:first-child { transform: translate(-10%,4%) rotate(-10deg); }
-  .print-stack:is(:hover,:active) > div:nth-child(2) { transform: translate(-5%,1%) rotate(-6deg); transition-delay: 35ms; }
-  .print-stack:is(:hover,:active) > div:nth-child(3) { transform: translate(14%,1%) rotate(9deg); transition-delay: 60ms; }
-  .print-stack:is(:hover,:active) > div:last-child {
+  .print-stack:is(:hover,[data-pressed]) > div:first-child { transform: var(--fan, translate(-10%,4%) rotate(-10deg)); }
+  .print-stack:is(:hover,[data-pressed]) > div:nth-child(2) { transform: translate(-5%,1%) rotate(-6deg); transition-delay: 35ms; }
+  .print-stack:is(:hover,[data-pressed]) > div:nth-child(3) { transform: translate(14%,1%) rotate(9deg); transition-delay: 60ms; }
+  .print-stack:is(:hover,[data-pressed]) > div:last-child {
     transform: translate(-3%,-9%) rotate(-9deg);
     box-shadow: 0 2px 3px #273a5030, 2px 14px 24px #253b5650;
     transition-delay: 85ms;
+  }
+  @media (hover: none) {
+    .print-stack:hover:not([data-pressed]) > div {
+      transform: none;
+      box-shadow: 0 1px 2px #273a5030, 2px 6px 14px #253b5640;
+    }
   }
 }
 @keyframes arrive-paper {
