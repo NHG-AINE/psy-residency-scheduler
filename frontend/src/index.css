@@ -47,7 +47,6 @@
   .skip-link { @apply fixed -top-20 left-4 z-20 rounded-lg bg-primary px-4 py-3 text-white focus:top-3; }
   .site-header { @apply flex min-h-[76px] items-center justify-between gap-4 border-b border-hairline px-9; }
   .brand { @apply flex items-center gap-3 text-sm no-underline; }
-  .brand-mark { @apply grid h-9 w-10 place-items-center rounded-lg border border-hairline-strong bg-surface text-xs font-semibold; }
   .site-main { @apply mx-auto max-w-[1440px] px-9 py-[38px]; }
   .page-heading { @apply mb-7; }
   .page-heading h1 { @apply font-display text-4xl font-normal leading-[1.1] tracking-[-0.02em]; }
