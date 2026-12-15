@@ -25,6 +25,20 @@ export type RecordedCompletion = { source: Source; months: string[] }
 export type HistoryReview = { entries: HistoryEntry[]; catalogue: CatalogueEntry[]; decisions: DecisionState[]; completed_months?: RecordedCompletion[] }
 export const REVIEW_CHANGED = 'psy-review-changed'
 export const STORAGE_KEY = 'psy-history-review-v1'
+
+export function subscribeToReviews(changed: () => void) {
+  const storageChanged = (event: StorageEvent) => { if (event.key === STORAGE_KEY || event.key === null) changed() }
+  window.addEventListener('storage', storageChanged)
+  window.addEventListener(REVIEW_CHANGED, changed)
+  return () => {
+    window.removeEventListener('storage', storageChanged)
+    window.removeEventListener(REVIEW_CHANGED, changed)
+  }
+}
+
+export function reviewSnapshot() {
+  try { return window.localStorage.getItem(STORAGE_KEY) } catch { return undefined }
+}
 export const emptyStore = (): ReviewStore => ({ version: 1, decisions: [] })
 const normalize = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase()
 const mcr = (value: string) => value.trim().replace(/\s+/g, ' ').toUpperCase()
