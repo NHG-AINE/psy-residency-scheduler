@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { pageScrollInset, scrollToPosition } from '../lib/scroll'
+import { revealElement } from '../lib/scroll'
 import type { Workbook } from '../lib/workbook'
 import { monthLabel } from '../lib/workbook'
 import type { DraftSchedule } from '../lib/draft-schedule'
@@ -19,12 +19,7 @@ export default function MonthlyBreakdown({ workbook, draft, entries, completions
   useEffect(() => {
     const target = openingGroup.current
     openingGroup.current = null
-    if (!target) return
-    const rect = target.getBoundingClientRect()
-    const inset = Math.max(16, pageScrollInset())
-    if (rect.top >= inset && rect.bottom <= window.innerHeight - 16) return
-    const offset = Math.max(inset, (window.innerHeight + inset - rect.height) / 2)
-    return scrollToPosition(window.scrollY + rect.top - offset)
+    if (target) return revealElement(target, true)
   }, [expanded, year])
   const years = ['R1', 'R2', 'R3', 'R4', 'R5']
   const selectedYear = years.includes(year) ? year : 'R1'

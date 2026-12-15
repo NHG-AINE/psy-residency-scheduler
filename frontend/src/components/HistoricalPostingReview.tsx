@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } 
 import type { Workbook } from '../lib/workbook'
 import { monthLabel, sourceLabel } from '../lib/workbook'
 import {
-  decisionKey, emptyStore, evaluateHistory, mergeReviewStores, parseReviewStore, readReviewStore,
+  decisionKey, evaluateHistory, mergeReviewStores, parseReviewStore, readReviewSnapshot,
   reasonLabel, writeReviewStore, historyStatusLabel, matchesHistoryFilter, subscribeToReviews, reviewSnapshot,
 } from '../lib/history-review'
 import type { CatalogueEntry, HistoryEntry, HistoryReview, ReviewDecision, ReviewStore } from '../lib/history-review'
@@ -57,9 +57,7 @@ function DecisionEditor({ entry, catalogue, store, onSave, onCancel }: {
 
 export default function HistoricalPostingReview({ workbook, initialQuery = '' }: { workbook: Workbook; initialQuery?: string }) {
   const raw = useSyncExternalStore(subscribeToReviews, reviewSnapshot)
-  const { store, error: readError } = useMemo(() => raw === undefined
-    ? { store: emptyStore(), error: 'Browser storage is unavailable. Enable it to save review decisions.' }
-    : readReviewStore({ getItem: () => raw }), [raw])
+  const { store, error: readError } = useMemo(() => readReviewSnapshot(raw), [raw])
   const [replaceUnreadable, setReplaceUnreadable] = useState<string | null>()
   const [writeError, setStorageError] = useState('')
   const storageBlocked = !!readError && (raw === undefined || raw !== replaceUnreadable)
@@ -122,7 +120,7 @@ export default function HistoricalPostingReview({ workbook, initialQuery = '' }:
     <div className="history-heading"><div><h2 ref={heading} tabIndex={-1}>Historical posting review</h2><p className="muted">All annual tabs are included, independently of the planning year. Needs review shows unresolved labels. All entries includes recognized labels and their year or credit status. Original records and resident R-years stay intact; no training credit is calculated.</p></div>
       <div className="history-actions"><button className="button button-secondary" type="button" onClick={exportDecisions} disabled={!store.decisions.length}>Export review JSON</button><button className="button button-secondary" type="button" onClick={() => input.current?.click()} disabled={busy || storageBlocked}>Import review JSON</button><input ref={input} type="file" accept=".json,application/json" aria-label="Review JSON file" hidden onChange={(event) => { const file = event.target.files?.[0]; if (file) void importDecisions(file); event.target.value = '' }} /></div>
     </div>
-    <p className="history-help">Decisions are saved in this browser and can be restored after refreshing and re-uploading the workbook. Export a JSON backup to move them to another browser. Workbooks are not saved.</p>
+    <p className="history-help">Review decisions are saved separately from the workbook. Export a JSON backup to move them to another browser.</p>
     <p role="status" className="history-feedback">{message}</p>
     {storageError && <div className="history-error" role="alert"><p>{storageError}</p>{storageBlocked ? raw !== undefined && <button className="button button-secondary" type="button" onClick={() => { setReplaceUnreadable(raw); setStorageError(''); setMessage('Unreadable data will be replaced when you next save a decision.'); }}>Start new review data</button> : <button className="button button-secondary" type="button" onClick={() => setStorageError('')}>Dismiss</button>}</div>}
     {actionError && <div className="history-error" role="alert"><p>{actionError}</p><button className="button button-secondary" type="button" onClick={() => setActionError('')}>Dismiss</button></div>}

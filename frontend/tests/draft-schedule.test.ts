@@ -3,10 +3,10 @@ import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
-import { canGenerateDraft, cancelDraft, startDraft, draftBlockerLabel, draftContinuation, draftDropEdges, draftInsertion, draftPostings, draftPostingChoices, draftPreviewIssuesForRow, draftResidentYear, draftSwapLayout, draftSwapOutcome, generateDraft, groupDraftResidents, groupedDraftWarnings, groupedCapacityRows, requestSummary, requestTotals, filterRequestResidents, settleDraftAttempt } from '../src/lib/draft-schedule.ts'
+import { canGenerateDraft, cancelDraft, startDraft, draftBlockerLabel, draftContinuation, draftDropEdges, draftInsertion, draftPostings, draftPostingChoices, draftPreviewIssuesForRow, draftResidentYear, draftSwapLayout, draftSwapOutcome, generateDraft, groupDraftResidents, groupedDraftWarnings, groupedCapacityRows, requestSummary, requestTotals, filterRequestRows, filterRequestResidents, settleDraftAttempt } from '../src/lib/draft-schedule.ts'
 import type { SavedDraft } from '../src/lib/workbook-session.ts'
 import type { HistoryEntry } from '../src/lib/history-review.ts'
-import type { DraftEditOption, DraftSchedule } from '../src/lib/draft-schedule.ts'
+import type { DraftEditOption, DraftSchedule, RequestOutcome } from '../src/lib/draft-schedule.ts'
 import { groupPostings, postingCategory, postingDisplay } from '../src/lib/posting-blocks.ts'
 import { monthlyBreakdown } from '../src/lib/monthly-breakdown.ts'
 import type { Resident, Workbook } from '../src/lib/workbook.ts'
@@ -522,6 +522,28 @@ test('drag narrows the adjacent no-op edge for equal training lengths, including
   assert.deepEqual(draftDropEdges(months, july, july), [0.3, 0.3])
   months[3].status = 'outside_draft_scope'
   assert.deepEqual(draftDropEdges(months, july, november), [0.3, 0.3])
+})
+
+test('Requests filters both alternatives by their shared outcome and identifies the selected row', () => {
+  const request = (row: number, posting_request: string) => ({
+    name: 'Example', mcr: null, email: null, intake: null, residency_year: null, remarks: null,
+    posting_request, period: null, source: { sheet: 'Requests', row },
+  })
+  const first = request(2, 'Option A')
+  const second = request(3, 'Option B')
+  const separate = request(4, 'Separate request')
+  const requests = [first, second, separate]
+  const outcomes = [
+    { request: second, status: 'met', alternatives: [
+      { request: first, status: 'not_met', reason: 'Unavailable' },
+      { request: second, status: 'met' },
+    ] },
+    { request: separate, status: 'not_met' },
+  ] satisfies RequestOutcome[]
+  const met = filterRequestRows(requests, outcomes, 'met')
+  assert.deepEqual(met.map(({ request, outcome, selected }) => [request.source.row, outcome?.status, selected]),
+    [[2, 'met', false], [3, 'met', true]])
+  assert.deepEqual(filterRequestRows(requests, outcomes, 'not_met').map(row => row.request.source.row), [4])
 })
 
 test('request totals count distinct requests across the draft while filters combine with resident search', () => {
