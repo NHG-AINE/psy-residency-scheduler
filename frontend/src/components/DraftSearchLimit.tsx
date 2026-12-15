@@ -6,11 +6,10 @@ export default function DraftSearchLimit({ value, onChange, invalid, disabled }:
 }) {
   const errorId = useId()
   return <div>
-    <label className="draft-search-limit">Search limit
+    <label className="draft-search-limit">Search limit (seconds)
       <input type="number" inputMode="numeric" min={1} max={MAX_SEARCH_SECONDS} step={1} required
         value={value} onChange={event => onChange(event.target.value)} disabled={disabled}
         aria-invalid={invalid} aria-describedby={invalid ? errorId : undefined} />
-      seconds
     </label>
     {invalid && <p id={errorId} className="draft-limit-error" role="alert">Enter 1 to {MAX_SEARCH_SECONDS} whole seconds.</p>}
   </div>
