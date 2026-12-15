@@ -386,7 +386,27 @@
 @media (prefers-reduced-motion: reduce) { .request-popover:popover-open { animation: none; } .request-indicator:active, .request-close:active { transform: none; } }
 
 .draft-overflow svg { fill: currentColor; stroke: none; }
-.draft-menu { position: fixed; inset: auto; width: 11rem; margin: 0; padding: .375rem; border: 1px solid var(--color-hairline); border-radius: .75rem; background: var(--color-surface); box-shadow: 0 8px 24px #29252426; }
+.draft-menu { position: fixed; inset: auto; overflow: auto; margin: 0; padding: .375rem; border: 1px solid var(--color-hairline); border-radius: .75rem; background: var(--color-surface); box-shadow: 0 8px 24px #29252426; }
+.draft-menu:not(.export-menu) {
+  width: min(11rem, 100% - 16px);
+  padding: 0;
+  overflow: visible;
+}
+.draft-menu-content { max-height: var(--menu-height); overflow: auto; padding: .375rem; border-radius: inherit; }
+.draft-menu[data-side]::before {
+  content: '';
+  position: absolute;
+  left: var(--pointer-x);
+  top: -1px;
+  width: 10px;
+  height: 10px;
+  background: var(--color-surface);
+  border: solid var(--color-hairline);
+  border-width: 1px 0 0 1px;
+  transform: translate(-50%, -50%) rotate(45deg);
+  pointer-events: none;
+}
+.draft-menu[data-side=above]::before { top: calc(100% + 1px); transform: translate(-50%, -50%) rotate(225deg); }
 .draft-menu button { display: block; width: 100%; min-height: 40px; padding: .5rem .75rem; border-radius: .5rem; text-align: left; font-size: .8125rem; cursor: pointer; }
 .draft-menu button:hover { background: var(--color-surface-strong); }
 .draft-menu:not(.export-menu) button:last-child { color: #9f352e; }

@@ -24,6 +24,7 @@ export default function DraftActions({ state, workbook, yearLabel, exporting, ch
   const actions = useRef<HTMLDivElement>(null)
   const primary = useRef<HTMLButtonElement>(null)
   const exportButton = useRef<HTMLButtonElement>(null)
+  const menuButton = useRef<HTMLButtonElement>(null)
   const menu = useRef<HTMLDivElement>(null)
   const menuId = useId()
   const focusAction = useRef(false)
@@ -39,6 +40,39 @@ export default function DraftActions({ state, workbook, yearLabel, exporting, ch
     }
     if (!state.busy) focusAction.current = false
   }, [state.busy, state.draft])
+
+  useLayoutEffect(() => {
+    const panel = menu.current
+    const trigger = menuButton.current
+    if (!panel || !trigger) return
+    const content = panel.firstElementChild!
+    function position() {
+      if (!panel?.matches(':popover-open') || !trigger) return
+      const { left, width, top, bottom } = trigger.getBoundingClientRect()
+      const center = left + width / 2
+      const maxLeft = document.documentElement.clientWidth - panel.offsetWidth - 8
+      const x = Math.max(8, Math.min(center - panel.offsetWidth / 2, maxLeft))
+      const below = window.innerHeight - bottom
+      const above = below < content.scrollHeight + 20 && top > below
+      panel.style.left = `${x}px`
+      panel.style.setProperty('--pointer-x', `${center - x - panel.clientLeft}px`)
+      panel.style.top = above ? 'auto' : `${bottom + 10}px`
+      panel.style.bottom = above ? `${window.innerHeight - top + 10}px` : 'auto'
+      panel.style.setProperty('--menu-height', `${Math.max(0, (above ? top : below) - 20)}px`)
+      panel.dataset.side = above ? 'above' : 'below'
+    }
+    // Measure the visible popover when it opens or changes size.
+    const observer = new ResizeObserver(position)
+    observer.observe(content)
+    const dismiss = () => panel.hidePopover()
+    window.addEventListener('scroll', dismiss)
+    window.addEventListener('resize', dismiss)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('scroll', dismiss)
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [state.draft, state.busy, state.canGenerate])
 
   function generate() {
     focusAction.current = true
@@ -81,21 +115,15 @@ export default function DraftActions({ state, workbook, yearLabel, exporting, ch
         data-draft-undo onClick={onUndo}>Undo last change</button>}
       <DraftReview key={workbook.target_year} draft={state.draft} workbook={workbook} yearLabel={yearLabel} onFind={onFind} />
       {exportMenu}
-      <button type="button" className="button button-secondary year-arrow draft-overflow" aria-label="Draft actions" title="Draft actions"
-        disabled={unavailable} popoverTarget={menuId} onClick={(event) => {
-          const panel = menu.current
-          if (!panel) return
-          const { right, top, bottom } = event.currentTarget.getBoundingClientRect()
-          const below = window.innerHeight - bottom
-          panel.style.right = `${Math.max(8, window.innerWidth - right)}px`
-          panel.style.top = below >= 110 || top < 110 ? `${bottom + 6}px` : 'auto'
-          panel.style.bottom = below < 110 && top >= 110 ? `${window.innerHeight - top + 6}px` : 'auto'
-        }}>
+      <button ref={menuButton} type="button" className="button button-secondary year-arrow draft-overflow" aria-label="Draft actions" title="Draft actions"
+        disabled={unavailable} popoverTarget={menuId}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3" cy="8" r="1.2" /><circle cx="8" cy="8" r="1.2" /><circle cx="13" cy="8" r="1.2" /></svg>
       </button>
       <div className="draft-menu" id={menuId} ref={menu} popover="auto">
-        <button type="button" onClick={() => { menu.current?.hidePopover(); generate() }}>Regenerate draft</button>
-        <button type="button" onClick={() => { menu.current?.hidePopover(); focusAction.current = true; onDiscard() }}>Discard draft</button>
+        <div className="draft-menu-content">
+          <button type="button" onClick={() => { menu.current?.hidePopover(); generate() }}>Regenerate draft</button>
+          <button type="button" onClick={() => { menu.current?.hidePopover(); focusAction.current = true; onDiscard() }}>Discard draft</button>
+        </div>
       </div>
     </> : <>
       {exportMenu}
