@@ -1026,7 +1026,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     <a href="#main" className="skip-link">Skip to workspace</a>
     <header inert={openingWorkbook} className={workspace ? 'site-header workspace-header' : 'site-header'}>
       {onLogout
-        ? <button type="button" className="brand" onClick={onLogout} aria-label="Log out of Residency scheduler" title="Log out">{brand}</button>
+        ? <button type="button" className="brand" disabled={!!exporting} onClick={onLogout} aria-label="Log out of Residency scheduler" title="Log out">{brand}</button>
         : <WorkspaceLink view="Timetable" visit={workbook ? visit : undefined} className="brand" aria-label="PSY Residency Scheduler home">{brand}</WorkspaceLink>}
       {workspace && <>
         <div className="workspace-controls">
