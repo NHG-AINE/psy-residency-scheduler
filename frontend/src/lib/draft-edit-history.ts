@@ -1,6 +1,6 @@
 import { draftContinuation, draftInsertion, draftSwapLayout, draftSwapOutcome } from './draft-schedule.ts'
 import type { DraftCarryforward, DraftChange, DraftChangeResult, DraftSchedule } from './draft-schedule.ts'
-import { sameSource } from './workbook.ts'
+import { monthLabel, sameSource } from './workbook.ts'
 import type { Source } from './workbook.ts'
 import type { SavedDraft } from './workbook-session.ts'
 
@@ -350,6 +350,51 @@ export function draftBlockUndoTargets(saved: SavedDraft | null) {
 
 export function draftBlockUndoTarget(saved: SavedDraft | null, resident: Source, start: string) {
   return draftBlockUndoTargets(saved)(resident, start)
+}
+
+export type DraftUndoEntry = {
+  name: string
+  detail: string
+  target?: { source: Source; start: string; change: DraftChange }
+}
+
+function describeChange(before: DraftSchedule, after: DraftSchedule, change: DraftChange) {
+  const months = residentMonths(before, change.resident)
+  const initial = months.find((month) => month?.month === change.start)
+  const from = monthLabel(change.start)
+  if (change.kind === 'swap') return `Swap · ${from} ↔ ${monthLabel(change.destination)}`
+  if (change.kind === 'insert') return `Move · ${from} ${change.side} ${monthLabel(change.destination)}`
+  const previous = initial?.target?.institution
+  const current = residentMonths(after, change.resident).find((month) => month?.month === change.start)
+  if (previous && previous !== change.institution && initial?.target?.requirement_id &&
+      initial.target.requirement_id === current?.target?.requirement_id) {
+    return `${previous} → ${change.institution} · ${change.posting}`
+  }
+  return `${initial?.label || from} → ${current?.label || change.posting}`
+}
+
+export function draftUndoHistory(saved: SavedDraft | null): DraftUndoEntry[] {
+  if (!saved?.undo?.length) return []
+  // A move can change block starts. Only offer Undo on a block that still targets this exact step.
+  const lookup = draftBlockUndoTargets(saved)
+  const targets = new Map<number, DraftUndoEntry['target']>()
+  for (const person of saved.data.residents) {
+    if (!person?.source || !Array.isArray(person.months)) continue
+    for (const month of person.months) {
+      const start = month?.block_start
+      if (!start || month.month !== start) continue
+      const entry = lookup(person.source, start)
+      if (entry) targets.set(entry.index, { source: person.source, start, change: entry.change })
+    }
+  }
+  return saved.undo.map((before, index) => {
+    const after = saved.undo?.[index + 1] ?? saved.data
+    const target = targets.get(index)
+    const change = target?.change ?? saved.undoChanges?.[index] ?? inferChange(before, after)
+    if (!change) return { name: 'Draft change', detail: 'Saved change ' + (index + 1) }
+    const person = before.residents.find((row) => row?.source && sameSource(row.source, change.resident))
+    return { name: person?.name || person?.mcr || 'Resident', detail: describeChange(before, after, change), target }
+  }).reverse()
 }
 
 function changedBlockStarts(before: DraftSchedule, after: DraftSchedule, change: DraftChange) {
