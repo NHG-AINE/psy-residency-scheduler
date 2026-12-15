@@ -1,5 +1,9 @@
 let stopCurrent: (() => void) | undefined
 
+export function pageScrollInset() {
+  return parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
+}
+
 export function scrollToPosition(top: number, onComplete?: () => void) {
   const end = clamp(top, document.documentElement.scrollHeight - window.innerHeight)
   return scrollTogether([{ start: window.scrollY, end, apply: (top) => window.scrollTo({ top, behavior: 'instant' }) }], onComplete)
@@ -65,12 +69,14 @@ export function revealTimetableCells(row: HTMLTableRowElement, cells: Element[],
     resident.getBoundingClientRect().right, bounds.left + grid.clientWidth), grid.scrollWidth - grid.clientWidth)
   const finalTop = rowBounds.top - (top - grid.scrollTop)
   const finalBottom = finalTop + rowBounds.height
-  const pageOffset = revealOffset(finalTop, finalBottom, 0, window.innerHeight)
+  const pageInset = pageScrollInset()
+  const stickyHeight = getComputedStyle(grid).overflowY === 'visible' ? header.getBoundingClientRect().height : 0
+  const pageOffset = revealOffset(finalTop, finalBottom, pageInset + stickyHeight, window.innerHeight)
   if (Math.abs(top - grid.scrollTop) < 1 && Math.abs(left - grid.scrollLeft) < 1 && !pageOffset) {
     onComplete()
     return () => {}
   }
-  const pageTop = clamp(window.scrollY + (pageOffset ? revealOffset(finalTop, finalBottom, 8, window.innerHeight - 8) : 0),
+  const pageTop = clamp(window.scrollY + (pageOffset ? revealOffset(finalTop, finalBottom, pageInset + stickyHeight + 8, window.innerHeight - 8) : 0),
     document.documentElement.scrollHeight - window.innerHeight)
   const positions = [
     { start: grid.scrollTop, end: top, apply: (top: number) => { grid.scrollTop = top } },

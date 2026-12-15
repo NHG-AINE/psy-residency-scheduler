@@ -1,9 +1,9 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Workbook } from '../lib/workbook'
 import { monthLabel, sourceLabel } from '../lib/workbook'
 import {
   decisionKey, emptyStore, evaluateHistory, mergeReviewStores, parseReviewStore, readReviewStore,
-  reasonLabel, writeReviewStore, historyStatusLabel, matchesHistoryFilter,
+  reasonLabel, writeReviewStore, historyStatusLabel, matchesHistoryFilter, subscribeToReviews, reviewSnapshot,
 } from '../lib/history-review'
 import type { CatalogueEntry, HistoryEntry, HistoryReview, ReviewDecision, ReviewStore } from '../lib/history-review'
 import SearchField from './SearchField'
@@ -56,10 +56,14 @@ function DecisionEditor({ entry, catalogue, store, onSave, onCancel }: {
 }
 
 export default function HistoricalPostingReview({ workbook, initialQuery = '' }: { workbook: Workbook; initialQuery?: string }) {
-  const [initial] = useState(() => { try { return readReviewStore(window.localStorage) } catch { return { store: emptyStore(), error: 'Browser storage is unavailable. Enable it to save review decisions.' } } })
-  const [store, setStore] = useState<ReviewStore>(initial.store)
-  const [storageError, setStorageError] = useState(initial.error)
-  const [storageBlocked, setStorageBlocked] = useState(!!initial.error)
+  const raw = useSyncExternalStore(subscribeToReviews, reviewSnapshot)
+  const { store, error: readError } = useMemo(() => raw === undefined
+    ? { store: emptyStore(), error: 'Browser storage is unavailable. Enable it to save review decisions.' }
+    : readReviewStore({ getItem: () => raw }), [raw])
+  const [replaceUnreadable, setReplaceUnreadable] = useState<string | null>()
+  const [writeError, setStorageError] = useState('')
+  const storageBlocked = !!readError && (raw === undefined || raw !== replaceUnreadable)
+  const storageError = storageBlocked ? readError : writeError
   const [loaded, setLoaded] = useState<{ workbook: Workbook; store: ReviewStore; retry: number; data: HistoryReview } | null>(null)
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
@@ -82,11 +86,15 @@ export default function HistoricalPostingReview({ workbook, initialQuery = '' }:
   const busy = !data && !error
 
   function persist(next: ReviewStore): boolean {
-    if (storageBlocked) { setStorageError('Resolve the unreadable saved review data below before saving or importing decisions.'); return false }
+    if (storageBlocked) return false
+    if (reviewSnapshot() !== raw) {
+      setStorageError('Saved decisions changed in another tab. Check the updated review before trying again.')
+      return false
+    }
     setMessage('')
     try {
       writeReviewStore(window.localStorage, next)
-      setStore(next); setStorageError(''); setError(''); setMessage('Review decisions saved in this browser.')
+      setReplaceUnreadable(undefined); setStorageError(''); setError(''); setMessage('Review decisions saved in this browser.')
       return true
     } catch (problem) { setStorageError(errorText(problem)); return false }
   }
@@ -116,7 +124,7 @@ export default function HistoricalPostingReview({ workbook, initialQuery = '' }:
     </div>
     <p className="history-help">Decisions are saved in this browser and can be restored after refreshing and re-uploading the workbook. Export a JSON backup to move them to another browser. Workbooks are not saved.</p>
     <p role="status" className="history-feedback">{message}</p>
-    {storageError && <div className="history-error" role="alert"><p>{storageError}</p>{storageBlocked ? <button className="button button-secondary" type="button" onClick={() => { setStorageBlocked(false); setStorageError(''); setMessage('Unreadable data will be replaced when you next save a decision.'); }}>Start new review data</button> : <button className="button button-secondary" type="button" onClick={() => setStorageError('')}>Dismiss</button>}</div>}
+    {storageError && <div className="history-error" role="alert"><p>{storageError}</p>{storageBlocked ? raw !== undefined && <button className="button button-secondary" type="button" onClick={() => { setReplaceUnreadable(raw); setStorageError(''); setMessage('Unreadable data will be replaced when you next save a decision.'); }}>Start new review data</button> : <button className="button button-secondary" type="button" onClick={() => setStorageError('')}>Dismiss</button>}</div>}
     {actionError && <div className="history-error" role="alert"><p>{actionError}</p><button className="button button-secondary" type="button" onClick={() => setActionError('')}>Dismiss</button></div>}
     {error && <div className="history-error" role="alert"><p>{error}</p><button className="button button-secondary" type="button" onClick={() => { setError(''); setRetry((value) => value + 1) }}>Retry review</button></div>}
     <div className="posting-filters"><SearchField id="history-review-search" label="Search history" placeholder="Resident, MCR or original label" value={query} disabled={busy} onChange={(value) => { setQuery(value); setPage(0) }} /><label>Review status<select value={filter} disabled={busy} onChange={(event) => { setFilter(event.target.value); setPage(0) }}><option value="open">Needs review</option><option value="all">All entries</option><option value="reviewed">Label and year confirmed</option></select></label></div>
