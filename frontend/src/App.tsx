@@ -15,7 +15,7 @@ import type { DraftBlock, DraftCell, DraftDestination } from './lib/use-draft-bl
 import DraftBlockEditor, { DraftBlockFlagIcon, DraftBlockReasons, DraftMoveFeedback } from './components/DraftBlockEditor'
 import Skeleton from './components/Skeleton'
 import DraftTimer from './components/DraftTimer'
-import DraftActions from './components/DraftActions'
+import DraftActions, { LoadingDraftActions } from './components/DraftActions'
 import type { ExcelExport } from './components/ExportMenu'
 import MonthlyBreakdown, { type BreakdownFilters } from './components/MonthlyBreakdown'
 import ScrollToTop from './components/ScrollToTop'
@@ -280,6 +280,21 @@ function readTimetableReviews(raw: ReturnType<typeof reviewSnapshot>) {
   if (raw === undefined) return { store: emptyStore(), signature: '', error: 'Browser storage is unavailable.' }
   const saved = readReviewStore({ getItem: () => raw })
   return { ...saved, signature: reviewSignature(saved.store) }
+}
+
+function PlanningYear({ year, years = [], disabled = true, onYearChange, draft }: {
+  year?: number; years?: number[]; disabled?: boolean; onYearChange?: (year: number) => void; draft?: boolean
+}) {
+  const availableYears = [...years].sort((a, b) => a - b)
+  const yearIndex = year === undefined ? -1 : availableYears.indexOf(year)
+  return <div className="year-navigation" role="group" aria-label="Timetable planning year">
+    <h1 className="year-range">{year === undefined
+      ? <span className="flex h-[1lh] items-center"><span className="skeleton w-[6.23em] h-[.8em]" /></span>
+      : <>Jul {year} – Jun {year + 1}</>}</h1>
+    <button type="button" className="button button-secondary year-arrow" aria-label="Previous planning year" disabled={disabled || yearIndex <= 0} onClick={() => onYearChange?.(availableYears[yearIndex - 1])}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5" /></svg></button>
+    <button type="button" className="button button-secondary year-arrow" aria-label="Next planning year" disabled={disabled || yearIndex < 0 || yearIndex >= availableYears.length - 1} onClick={() => onYearChange?.(availableYears[yearIndex + 1])}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
+    {draft && <span className="muted">Draft</span>}
+  </div>
 }
 
 function Timetable({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, onExport, onDiscard, onFind, exportError, focusSource, labels, onLabels }: {
@@ -561,19 +576,12 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
     })
     return () => { cancelAnimationFrame(frame); stop?.() }
   }, [timetableBusy, onReady, workbook, resolution])
-  const availableYears = [...years].sort((a, b) => a - b)
-  const yearIndex = availableYears.indexOf(year)
   const words = (value: string) => value.split(/(\s+)/).map((word, index) => /\s/.test(word) ? word : <span className="posting-word" key={index}>{word}</span>)
   const range = (block: PostingBlock) => block.length === 1 ? monthLabel(block[0].month) : `${monthLabel(block[0].month)} – ${monthLabel(block[block.length - 1].month)}`
   return <>
     <div className="timetable-toolbar">
       <div>
-        <div className="year-navigation" role="group" aria-label="Timetable planning year">
-          <h1 className="year-range">Jul {year} – Jun {year + 1}</h1>
-          <button type="button" className="button button-secondary year-arrow" aria-label="Previous planning year" disabled={importLoading || yearIndex <= 0} onClick={() => onYearChange(availableYears[yearIndex - 1])}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m10 3-5 5 5 5" /></svg></button>
-          <button type="button" className="button button-secondary year-arrow" aria-label="Next planning year" disabled={importLoading || yearIndex < 0 || yearIndex >= availableYears.length - 1} onClick={() => onYearChange(availableYears[yearIndex + 1])}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" /></svg></button>
-          <span className="muted">{draft ? 'Draft' : 'Imported'}</span>
-        </div>
+        <PlanningYear year={year} years={years} disabled={importLoading} onYearChange={onYearChange} draft={!!draft} />
         {draft && !draftState.busy && <div className="timetable-draft-status">
           {draft.status === 'edited' ? <span className="draft-edited-label">Edited draft</span>
             : <DraftTimer draft={draft} startedAt={null} elapsedSeconds={draftState.elapsedSeconds} />}
@@ -741,8 +749,10 @@ export default function App() {
   const [file, setFile] = useState<File | null>(null)
   const [workbook, setWorkbook] = useState<Workbook | null>(null)
   const [year, setYear] = useState<number>()
-  const [busy, setBusy] = useState(false)
-  const [restoring, setRestoring] = useState(true)
+  const [loading, setLoading] = useState<'restore' | 'file' | 'year' | null>('restore')
+  const busy = loading !== null
+  const restoring = loading === 'restore'
+  const openingWorkbook = restoring || loading === 'file'
   const [exporting, setExporting] = useState<ExcelExport | null>(null)
   const [exportError, setExportError] = useState<{ file: File; draft: DraftSchedule | null; message: string } | null>(null)
   const [storageError, setStorageError] = useState('')
@@ -774,7 +784,6 @@ export default function App() {
       window.scrollTo(0, 0)
     }
   }, [error, workbook])
-  const [status, setStatus] = useState('')
   const [dragging, setDragging] = useState(false)
   const { view, page, visit } = useWorkspace(file)
   const [query, setQuery] = useState('')
@@ -784,7 +793,7 @@ export default function App() {
   if (view !== 'Timetable' && focusSource) setFocusSource(null)
   const [historyResident, setHistoryResident] = useState({ query: '', visit: 0 })
   const [breakdownFilters, setBreakdownFilters] = useState<BreakdownFilters>({ year: 'R1', expanded: [] })
-  const draftMemory = useDraftSchedule(workbook, busy || restoring, year)
+  const draftMemory = useDraftSchedule(workbook, busy, year)
   const { getSavedResult, restore: restoreDraft } = draftMemory
   const persistCurrent = useCallback(() => {
     const current = currentSession.current
@@ -805,7 +814,7 @@ export default function App() {
       if (saved.draft) restoreDraft(saved.draft)
     }).catch((problem: unknown) => {
       if (!cancelled) setStorageError(problem instanceof Error ? problem.message : 'The saved workbook could not be restored.')
-    }).finally(() => { if (!cancelled) setRestoring(false) })
+    }).finally(() => { if (!cancelled) setLoading(null) })
     return () => { cancelled = true }
   }, [restoreDraft])
   useEffect(() => () => { activeImport.current?.abort(); clearYearCache() }, [clearYearCache])
@@ -923,8 +932,9 @@ export default function App() {
     if (activeImport.current) return
     const controller = new AbortController()
     activeImport.current = controller
-    setLoadingHeight(review.current?.getBoundingClientRect().height)
-    setBusy(true); setError(''); setStatus(''); setFocusSource(null)
+    if (nextYear === undefined) window.scrollTo(0, 0)
+    else setLoadingHeight(review.current?.getBoundingClientRect().height)
+    setLoading(nextYear === undefined ? 'file' : 'year'); setError(''); setFocusSource(null)
     try {
       const session = currentSession.current
       const result = nextYear !== undefined && session?.file === nextFile && session.workbook.annual_sheets?.length
@@ -938,7 +948,6 @@ export default function App() {
         setSessionId(id => id + 1)
         setQuery(''); setLevel(''); setHistoryResident({ query: '', visit: 0 })
         visit('Timetable')
-        document.getElementById('workbook-menu')?.hidePopover()
       }
       selectWorkbook(nextFile, result)
     } catch (problem: unknown) {
@@ -947,22 +956,21 @@ export default function App() {
       setError(problem instanceof Error ? problem.message : 'Workbook import failed. Please try again.')
     } finally {
       if (activeImport.current === controller) activeImport.current = null
-      if (!controller.signal.aborted) setBusy(false)
+      if (!controller.signal.aborted) setLoading(null)
     }
   }
   function choose(files: File[]) {
-    if (busy || restoring || exporting || !files.length) return
-    setStatus('')
+    if (busy || exporting || !files.length) return
     const problem = workbookError(files)
     if (problem) { setError(problem); return }
     void load(files[0])
   }
   function selectYear(nextYear: number) {
-    if (!file || activeImport.current || busy || restoring) return
+    if (!file || activeImport.current || busy) return
     warmAfterPaint.current = false
     const cached = currentSession.current?.file === file ? workbookYears.current.get(nextYear) : undefined
     if (cached) {
-      setError(''); setStatus(''); setFocusSource(null)
+      setError(''); setFocusSource(null)
       selectWorkbook(file, cached)
     } else {
       setYear(nextYear); void load(file, nextYear)
@@ -974,75 +982,83 @@ export default function App() {
     setSelectedLabels(undefined)
     discardSavedDraft()
     setFile(null); setWorkbook(null); setYear(undefined); setError(''); setQuery('')
-    setStatus('Import removed. Choose or drop another workbook.')
     visit('Timetable')
     requestAnimationFrame(() => browse.current?.focus())
   }
   const years = [...new Set(workbook?.available_years.map((item) => item.year) || [])].sort((a, b) => b - a)
   const issueCount = workbook ? (workbook.issues?.length || 0) + workbook.warnings.length : 0
   const fileSize = file && (file.size < 1024 * 1024 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / (1024 * 1024)).toFixed(1)} MB`)
+  const workspace = !!workbook || openingWorkbook
   const timetableFilters = <>
-    <label>Residency year<select value={selectedLevel} disabled={busy} onChange={event => setLevel(event.target.value)}>
+    <label>Residency year<select value={openingWorkbook ? '' : selectedLevel} disabled={busy} onChange={event => setLevel(event.target.value)}>
       <option value="">All years</option>
-      {levels.map(item => <option key={item}>{item}</option>)}
+      {!openingWorkbook && levels.map(item => <option key={item}>{item}</option>)}
     </select></label>
-    <RequestOutcomeFilter draft={draftState.draft} selected={requestFilter} onChange={selectRequestFilter} disabled={busy} />
+    {!openingWorkbook && <RequestOutcomeFilter draft={draftState.draft} selected={requestFilter} onChange={selectRequestFilter} disabled={busy} />}
   </>
+  const filters = <div className="search-toolbar timetable-filters">
+      <SearchField id="resident-search" label="Search residents" placeholder="Name or MCR" value={openingWorkbook ? '' : query} disabled={busy} onChange={setQuery} />
+      <div className="wide-filters">{timetableFilters}</div>
+      <button className="button button-secondary filter-toggle" popoverTarget="mobile-filters">
+        {!openingWorkbook && (selectedLevel || requestFilter) ? 'Filters active' : 'Filters'}
+      </button>
+      <div id="mobile-filters" popover="auto">
+        {timetableFilters}
+        <button className="button" popoverTarget="mobile-filters" popoverTargetAction="hide">Done</button>
+      </div>
+      <div className="resident-count" role="status">
+        {filtered && !openingWorkbook && <>
+          <button type="button" className="clear-filters" onClick={() => { setQuery(''); setLevel(''); setRequestSelection(null) }}>Clear filters</button>
+          {timetableResidents.length} of{' '}
+        </>}
+        {openingWorkbook || !workbook ? <span className="skeleton w-20" />
+          : <>{workbook.residents.length} {workbook.residents.length === 1 ? 'resident' : 'residents'}</>}
+      </div>
+    </div>
   return <>
     <a href="#main" className="skip-link">Skip to workspace</a>
-    <header className={workbook ? 'site-header workspace-header' : 'site-header'}>
+    <header inert={openingWorkbook} className={workspace ? 'site-header workspace-header' : 'site-header'}>
       <a href="/" className="brand" aria-label="PSY Residency Scheduler home"><span className="brand-mark" aria-hidden="true">PSY</span><span>Residency scheduler</span></a>
-      {workbook && <>
-        <GlassNavigation current={view} issueCount={issueCount} visit={visit} />
+      {workspace && <>
+        <GlassNavigation current={openingWorkbook ? 'Timetable' : view} issueCount={openingWorkbook ? 0 : issueCount} visit={visit} />
         <button className="button button-secondary" aria-label="Workbook" popoverTarget="workbook-menu" onClick={() => setError('')}>
           <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.3" fill="none" aria-hidden="true"><rect x="2" y="1.5" width="12" height="13" rx="2"/><path d="M2 6h12M2 10h12M6 6v8"/></svg>
           <span>Workbook</span>
         </button>
       </>}
     </header>
-    <main id="main" ref={page} className={workbook ? 'workspace-main' : 'site-main'} aria-label={workbook ? view : undefined} tabIndex={-1}>
-      {!workbook && <div className="page-heading"><h1>Posting timetable</h1><p>NHG Psychiatry Residency Programme</p></div>}
-      <section id={workbook ? 'workbook-menu' : undefined} popover={workbook ? 'auto' : undefined} className="workspace-panel" aria-labelledby="import-title">
-        <div className="panel-heading"><h2 id="import-title">Workbook import</h2><span className="badge">Local browser storage</span></div>
+    <main id="main" ref={page} className={workspace ? 'workspace-main' : 'site-main'} aria-label={openingWorkbook ? 'Timetable' : workbook ? view : undefined} tabIndex={-1}>
+      {!workspace && <div className="page-heading"><h1>Posting timetable</h1><p>NHG Psychiatry Residency Programme</p></div>}
+      {!openingWorkbook && <section id={workbook ? 'workbook-menu' : undefined} popover={workbook ? 'auto' : undefined} className="workspace-panel" aria-labelledby="import-title">
+        <div className="panel-heading"><h2 id="import-title">Workbook import</h2></div>
         <div className={`workbook-chooser ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); if (!busy) setDragging(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }} onDrop={(event) => { event.preventDefault(); setDragging(false); choose(Array.from(event.dataTransfer.files)) }}>
-          <div className="upload-copy">{file ? <><h3 className="filename">{file.name}</h3><p>{fileSize} · Imported for {workbook?.target_year}–{workbook && workbook.target_year + 1}</p></> : <><h3>Start with your programme workbook</h3><p>Choose or drop one .xlsx workbook, up to 10 MB.</p></>}<p className="session-note">Your latest successful import and completed draft are kept in this browser. Remove clears the import and draft. Historical review decisions are saved separately.</p></div>
-          <div className="upload-actions"><input ref={input} type="file" accept=".xlsx" hidden disabled={busy || restoring || !!exporting} aria-label="Programme workbook" onChange={(event) => { choose(Array.from(event.target.files || [])); event.target.value = '' }} /><button ref={browse} className="button" type="button" disabled={busy || restoring || !!exporting} aria-describedby={error ? 'import-error' : undefined} onClick={() => input.current?.click()}>{restoring ? 'Restoring workbook...' : busy ? 'Reading workbook…' : file ? 'Replace workbook' : 'Choose workbook'}</button>{file && <button className="button button-secondary" type="button" disabled={busy || !!exporting} onClick={removeWorkbook}>Remove</button>}</div>
+          <div className="upload-copy">{file ? <><h3 className="filename">{file.name}</h3><p>{fileSize} · Imported for {workbook?.target_year}–{workbook && workbook.target_year + 1}</p><p>Remove clears the workbook and draft. History review decisions are kept.</p></> : <><h3>Start with your programme workbook</h3><p>Choose or drop one .xlsx workbook, up to 10 MB.</p></>}</div>
+          <div className="upload-actions"><input ref={input} type="file" accept=".xlsx" hidden disabled={busy || !!exporting} aria-label="Programme workbook" onChange={(event) => { choose(Array.from(event.target.files || [])); event.target.value = '' }} /><button ref={browse} className="button" type="button" disabled={busy || !!exporting} aria-describedby={error ? 'import-error' : undefined} onClick={() => input.current?.click()}>{file ? 'Replace workbook' : 'Choose workbook'}</button>{file && <button className="button button-secondary" type="button" disabled={busy || !!exporting} onClick={removeWorkbook}>Remove</button>}</div>
         </div>
-      </section>
+      </section>}
       <div className="import-feedback">
-        <p role="status">{restoring ? 'Restoring saved workbook...' : draftMemory.notice || status}</p>
+        <p role="status" className={openingWorkbook ? 'sr-only' : undefined}>{openingWorkbook ? 'Loading timetable' : draftMemory.notice}</p>
         <span className="sr-only" role="status">{file && !busy && !error && `Loaded ${file.name}, ${fileSize}.`}</span>
         {storageError && <p role="status" className="error-message">{storageError}</p>}
         {error && <p id="import-error" role="alert" className="error-message">{error}{file && ` Still using ${file.name} (${fileSize}).`}</p>}
       </div>
-      {(workbook || busy) && <section ref={review} key={sessionId} style={{ minHeight: busy ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
-        {workbook && view !== 'Timetable' && <div className="timetable-toolbar">
+      {(workbook || busy) && <section ref={review} key={sessionId} style={{ minHeight: loading === 'year' ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
+        {workbook && !openingWorkbook && view !== 'Timetable' && <div className="timetable-toolbar">
           <h1 className="year-range">{view}</h1><span className="muted">Jul {year} – Jun {(year ?? workbook.target_year) + 1}</span>
         </div>}
-        {workbook && view === 'Timetable' ? <Timetable residents={timetableResidents} workbook={workbook} year={year ?? workbook.target_year} years={years}
+        {openingWorkbook ? <>
+          <div className="timetable-toolbar" inert>
+            <PlanningYear />
+            <LoadingDraftActions state={draftState} />
+          </div>
+          <div className="workspace-panel timetable-panel" inert>{filters}<Skeleton /></div>
+        </> : workbook && view === 'Timetable' ? <Timetable residents={timetableResidents} workbook={workbook} year={year ?? workbook.target_year} years={years}
           onYearChange={selectYear} draftState={draftState} breakdownFilters={{ filters: breakdownFilters, onChange: setBreakdownFilters }}
-          onReady={warmPreviousYear} importLoading={busy || restoring} exporting={exporting}
+          onReady={warmPreviousYear} importLoading={busy} exporting={exporting}
           labels={selectedLabels} onLabels={saveLabels}
           focusSource={focusSource} exportError={exportError && exportError.file === file && exportError.draft === (draftState.savedResult?.data ?? null) ? exportError.message : undefined}
           onExport={(kind) => void downloadExcel(kind)} onDiscard={discardSavedDraft} onFind={findInTimetable}
-          filters={<div className="search-toolbar timetable-filters">
-            <SearchField id="resident-search" label="Search residents" placeholder="Name or MCR" value={query} disabled={busy} onChange={setQuery} />
-            <div className="wide-filters">{timetableFilters}</div>
-            <button className="button button-secondary filter-toggle" popoverTarget="mobile-filters">
-              {selectedLevel || requestFilter ? 'Filters active' : 'Filters'}
-            </button>
-            <div id="mobile-filters" popover="auto">
-              {timetableFilters}
-              <button className="button" popoverTarget="mobile-filters" popoverTargetAction="hide">Done</button>
-            </div>
-            <div className="resident-count" role="status">
-              {filtered && <>
-                <button type="button" className="clear-filters" onClick={() => { setQuery(''); setLevel(''); setRequestSelection(null) }}>Clear filters</button>
-                {timetableResidents.length} of{' '}
-              </>}
-              {workbook.residents.length} {workbook.residents.length === 1 ? 'resident' : 'residents'}
-            </div>
-          </div>}
+          filters={filters}
         /> : busy && <><span className="sr-only" role="status">Loading workbook data</span><Skeleton /></>}
         {workbook && views.filter(item => item !== 'Timetable').map(item =>
           <ReviewPage key={item} active={!busy && view === item}>
