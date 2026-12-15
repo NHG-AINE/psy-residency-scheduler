@@ -947,7 +947,7 @@ export default function App() {
         draftMemory.discard()
         setSessionId(id => id + 1)
         setQuery(''); setLevel(''); setHistoryResident({ query: '', visit: 0 })
-        visit('Timetable')
+        if (session) visit('Timetable')
       }
       selectWorkbook(nextFile, result)
     } catch (problem: unknown) {
