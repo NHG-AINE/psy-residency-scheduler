@@ -38,7 +38,6 @@ import GlassNavigation, { WorkspaceLink } from './components/GlassNavigation'
 import { useWorkspace } from './lib/use-workspace'
 import { primaryView, views } from './lib/navigation'
 import type { View } from './lib/navigation'
-import paperStack from './assets/paper-stack.svg'
 import './workspace.css'
 
 const show = (value: string | null | undefined) => value || '—'
@@ -995,7 +994,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   }
   const fileSize = file && (file.size < 1024 * 1024 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / (1024 * 1024)).toFixed(1)} MB`)
   const workspace = !!workbook || openingWorkbook
-  const brand = <><img src={paperStack} alt="" className="h-9 w-10" /><span>Residency scheduler</span></>
+  const brand = <><img src="/paper-stack.svg" alt="" className="h-9 w-10" /><span>Residency scheduler</span></>
   const timetableFilters = <>
     <label>Residency year<select value={openingWorkbook ? '' : selectedLevel} disabled={busy} onChange={event => setLevel(event.target.value)}>
       <option value="">All years</option>

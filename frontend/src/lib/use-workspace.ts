@@ -23,7 +23,7 @@ export function useWorkspace(file: File | null) {
     const original = history.scrollRestoration
     history.scrollRestoration = 'manual'
     const title = document.title
-    document.title = view + ' – PSY Residency Scheduler'
+    document.title = view + ' · ' + title
     const direction = Math.sign(views.indexOf(view) - views.indexOf(previous.current))
     previous.current = view
     const top = positions.current.get(view) ?? 0
