@@ -1019,13 +1019,13 @@ export default function App() {
     <a href="#main" className="skip-link">Skip to workspace</a>
     <header inert={openingWorkbook} className={workspace ? 'site-header workspace-header' : 'site-header'}>
       <a href="/" className="brand" aria-label="PSY Residency Scheduler home"><span className="brand-mark" aria-hidden="true">PSY</span><span>Residency scheduler</span></a>
-      {workspace && <>
+      {workspace && <div className="workspace-controls">
         <GlassNavigation current={openingWorkbook ? 'Timetable' : view} issueCount={openingWorkbook ? 0 : issueCount} visit={visit} />
         <button className="button button-secondary" aria-label="Workbook" popoverTarget="workbook-menu" onClick={() => setError('')}>
           <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.3" fill="none" aria-hidden="true"><rect x="2" y="1.5" width="12" height="13" rx="2"/><path d="M2 6h12M2 10h12M6 6v8"/></svg>
           <span>Workbook</span>
         </button>
-      </>}
+      </div>}
     </header>
     <main id="main" ref={page} className={workspace ? 'workspace-main' : 'site-main'} aria-label={openingWorkbook ? 'Timetable' : workbook ? view : undefined} tabIndex={-1}>
       {!workspace && <div className="page-heading"><h1>Posting timetable</h1><p>NHG Psychiatry Residency Programme</p></div>}
