@@ -12,7 +12,7 @@ export function LoadingDraftActions({ state }: { state: DraftState }) {
     <button type="button" className="button button-secondary export-trigger">Export Excel
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
     </button>
-    <DraftSearchLimit value={state.searchSeconds} onChange={state.setSearchSeconds} disabled />
+    <DraftSearchLimit {...state.searchLimit} disabled />
     <button type="button" className="button">Generate draft</button>
   </div>
 }
@@ -61,7 +61,7 @@ export default function DraftActions({ state, workbook, yearLabel, exporting, ch
       panel.style.setProperty('--menu-height', `${Math.max(0, (above ? top : below) - 20)}px`)
       panel.dataset.side = above ? 'above' : 'below'
     }
-    // Measure the visible popover when it opens or changes size.
+    // Opening the popover and showing validation feedback both change its size.
     const observer = new ResizeObserver(position)
     observer.observe(content)
     const dismiss = () => panel.hidePopover()
@@ -121,14 +121,15 @@ export default function DraftActions({ state, workbook, yearLabel, exporting, ch
       </button>
       <div className="draft-menu" id={menuId} ref={menu} popover="auto">
         <div className="draft-menu-content">
-          <button type="button" onClick={() => { menu.current?.hidePopover(); generate() }}>Regenerate draft</button>
+          <DraftSearchLimit {...state.searchLimit} disabled={unavailable} />
+          <button type="button" disabled={unavailable || state.searchLimit.invalid} onClick={() => { menu.current?.hidePopover(); generate() }}>Regenerate draft</button>
           <button type="button" onClick={() => { menu.current?.hidePopover(); focusAction.current = true; onDiscard() }}>Discard draft</button>
         </div>
       </div>
     </> : <>
       {exportMenu}
-      <DraftSearchLimit value={state.searchSeconds} onChange={state.setSearchSeconds} disabled={unavailable} />
-      <button ref={primary} type="button" className="button" disabled={unavailable} onClick={generate}>Generate draft</button>
+      <DraftSearchLimit {...state.searchLimit} disabled={unavailable} />
+      <button ref={primary} type="button" className="button" disabled={unavailable || state.searchLimit.invalid} onClick={generate}>Generate draft</button>
     </>}
   </div>
 }

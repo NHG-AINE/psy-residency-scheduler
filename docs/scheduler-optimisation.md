@@ -1,8 +1,9 @@
 # Scheduler optimisation techniques
 
-The scheduler uses one time budget to find a valid draft and improve it. Finishing
-an early stage sooner gives the next preference more time. A two-minute run can
-still take two minutes and return a better timetable.
+The scheduler uses one time budget to find a valid draft and improve it. The
+default is 600 seconds. You can enter a whole number from 1 to 600 seconds before
+generating or regenerating a draft. Finishing an early stage sooner gives the
+next preference more time.
 
 For the scheduling rules and the order of preferences, see [constraints.md](constraints.md).
 
