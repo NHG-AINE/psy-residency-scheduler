@@ -687,7 +687,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
               <div className={`draft-posting-cell${issueStyle ? ` ${issueStyle}` : ''}${picked ? ' picked' : ''}${aimed ? ' aimed' : ''}${swapping ? ' swap-target' : ''}`}>
                 <button type="button" id={blockId} className={`posting-value ${category} draft-block-button`} aria-label={blockLabel}
                   aria-describedby={warning ? `${blockId}-reasons` : undefined} aria-busy={aimed && editing.checking ? true : undefined}
-                  aria-haspopup="dialog" disabled={!canEdit || checkingUndo}
+                  aria-haspopup="dialog" aria-expanded={editor?.id === blockId} disabled={!canEdit || checkingUndo}
                   data-posting-tooltip={`${hoverName} · ${hoverRange}`} data-draft-start={start} draggable={canEdit && !checkingUndo}
                   onClick={(event) => editing.openEditor(makeBlock(event.currentTarget))}
                   onKeyDown={(event) => { if (draftRow) keyboardMove(event, makeBlock(event.currentTarget), draftRow) }}
