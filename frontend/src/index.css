@@ -555,6 +555,13 @@
 @media (max-width: 520px) { .draft-timing-trigger, .timetable-draft-status { min-height: 44px; } .draft-timing { padding: 20px; transform-origin: bottom center; } }
 @media (prefers-reduced-motion: reduce) { .draft-timing, .draft-timing-trigger { transition: none; transform: none; } .draft-timing:popover-open .timing-bar > span { animation: none; } }
 
+.draft-actions:has(> .draft-limit-field) { align-items: flex-end; }
+.draft-actions > .draft-limit-field { display: contents; }
+.draft-actions > .draft-limit-field > .draft-limit-error { order: 1; grid-column: 1 / -1; flex-basis: 100%; margin-top: 0; text-align: center; }
+@media (min-width: 521px) {
+  .draft-actions:has(> .draft-limit-field) { display: grid; grid-template-columns: auto auto auto; }
+}
+@media (pointer: coarse) { .draft-actions:has(> .draft-limit-field) > .button { min-height: 44px; } }
 .draft-search-limit { display: grid; gap: 4px; }
 .draft-search-limit input { width: 100%; min-width: 0; height: 40px; padding-inline: 12px; border: 1px solid var(--color-hairline-strong); border-radius: 8px; background: var(--color-surface); color: var(--color-primary); font-size: 13px; font-variant-numeric: tabular-nums; }
 .draft-search-limit input[aria-invalid=true] { border-color: #9f352e; }
