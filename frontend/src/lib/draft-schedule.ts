@@ -211,6 +211,18 @@ export function requestTotals(draft: DraftSchedule | null) {
   return counts
 }
 
+export function filterRequestRows(requests: Workbook['requests'], outcomes: RequestOutcome[], status: string) {
+  // Each workbook row keeps its own source, but an OR group earns a single outcome.
+  const rows = outcomes.flatMap(outcome => (outcome.alternatives ?? [outcome]).map(option => ({
+    source: option.request.source, outcome,
+    selected: outcome.alternatives ? option.status === 'met' : undefined,
+  })))
+  return requests.map(request => {
+    const row = rows.find(item => sameSource(item.source, request.source))
+    return { request, outcome: row?.outcome, selected: row?.selected }
+  }).filter(({ outcome }) => !status || outcome?.status === status)
+}
+
 export function filterRequestResidents(residents: Resident[], draft: DraftSchedule | null, status: RequestStatus | null) {
   if (!status || !isUsableDraft(draft)) return residents
   return residents.filter((resident) => requestSummary(resident, draft).counts[status] > 0)

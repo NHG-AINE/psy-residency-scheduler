@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import Skeleton from './Skeleton'
 import { monthLabel, sameSource, sourceLabel } from '../lib/workbook'
 import type { Resident, Workbook } from '../lib/workbook'
-import { readReviewStore, reasonLabel, STORAGE_KEY } from '../lib/history-review'
+import { readReviewSnapshot, reasonLabel, reviewSnapshot, subscribeToReviews } from '../lib/history-review'
 import { evaluateRequirements, visibleRequirements } from '../lib/requirement-ledger'
 import type { LedgerMonth, RequirementLedger, ResidentLedger, RequirementFilter, HistoricalNote } from '../lib/requirement-ledger'
 
@@ -71,26 +71,25 @@ export function RequirementContent({ ledger, cutoff, planningStart, onHistoryRev
 
 export default function ResidentRequirements({ resident, workbook, onHistoryReview }: { resident: Resident; workbook: Workbook; onHistoryReview: () => void }) {
   const [attempt, setAttempt] = useState(0)
-  const [loaded, setLoaded] = useState<{ workbook: Workbook; attempt: number; data: RequirementLedger } | null>(null)
-  const [failure, setFailure] = useState<{ workbook: Workbook; attempt: number; message: string } | null>(null)
+  const raw = useSyncExternalStore(subscribeToReviews, reviewSnapshot, () => null)
+  const [result, setResult] = useState<{
+    workbook: Workbook; attempt: number; raw: typeof raw; data?: RequirementLedger; error?: string
+  }>()
   useEffect(() => {
     const controller = new AbortController()
-    const changed = (event: StorageEvent) => { if (event.key === STORAGE_KEY || event.key === null) setAttempt((value) => value + 1) }
-    window.addEventListener('storage', changed)
     void (async () => {
       try {
-        const saved = readReviewStore(window.localStorage)
+        const saved = readReviewSnapshot(raw)
         if (saved.error) throw new Error(saved.error)
         const data = await evaluateRequirements(workbook, saved.store, controller.signal)
-        if (!controller.signal.aborted) setLoaded({ workbook, attempt, data })
+        if (!controller.signal.aborted) setResult({ workbook, attempt, raw, data })
       } catch (problem) {
-        if (!controller.signal.aborted) setFailure({ workbook, attempt, message: problem instanceof Error ? problem.message : 'Requirements could not be loaded.' })
+        if (!controller.signal.aborted) setResult({ workbook, attempt, raw, error: problem instanceof Error ? problem.message : 'Requirements could not be loaded.' })
       }
     })()
-    return () => { controller.abort(); window.removeEventListener('storage', changed) }
-  }, [workbook, attempt])
-  const data = loaded?.workbook === workbook && loaded.attempt === attempt ? loaded.data : null
-  const error = failure?.workbook === workbook && failure.attempt === attempt ? failure.message : ''
+    return () => controller.abort()
+  }, [workbook, attempt, raw])
+  const { data, error } = result?.workbook === workbook && result.attempt === attempt && result.raw === raw ? result : {}
   const selected = data?.residents.find((person) => sameSource(person.source, resident.source))
   return <div aria-busy={!data && !error}>
     {error ? <div role="alert"><p>{error}</p><button type="button" className="button button-secondary" onClick={() => setAttempt((value) => value + 1)}>Retry requirements</button></div>

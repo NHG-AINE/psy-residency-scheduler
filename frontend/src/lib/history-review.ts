@@ -111,6 +111,12 @@ export function mergeReviewStores(current: ReviewStore, incoming: ReviewStore): 
   return { version: 1, decisions }
 }
 
+export function readReviewSnapshot(raw: ReturnType<typeof reviewSnapshot>) {
+  return raw === undefined
+    ? { store: emptyStore(), error: 'Browser storage is unavailable. Enable it to save review decisions.' }
+    : readReviewStore({ getItem: () => raw })
+}
+
 export function readReviewStore(storage: Pick<Storage, 'getItem'>): { store: ReviewStore; error: string } {
   try {
     const raw = storage.getItem(STORAGE_KEY)

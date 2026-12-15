@@ -9,7 +9,7 @@ import type { DraftState } from './lib/use-draft-schedule'
 import RequestDetails, { RequestOutcomeDetails } from './components/RequestDetails'
 import RequestOutcomeFilter from './components/RequestOutcomeFilter'
 import type { DraftChange, DraftChangeIssue, DraftSchedule, RequestStatus } from './lib/draft-schedule'
-import { draftBlockerLabel, draftContinuation, draftInsertion, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
+import { draftBlockerLabel, draftContinuation, draftInsertion, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestRows, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
 import { draftDestinationError, issuesForCell, useDraftBlockEditing } from './lib/use-draft-block-editing'
 import type { DraftBlock, DraftCell, DraftDestination } from './lib/use-draft-block-editing'
 import DraftBlockEditor, { DraftBlockFlagIcon, DraftBlockReasons, DraftMoveFeedback } from './components/DraftBlockEditor'
@@ -19,7 +19,7 @@ import DraftActions, { LoadingDraftActions } from './components/DraftActions'
 import type { ExcelExport } from './components/ExportMenu'
 import MonthlyBreakdown, { type BreakdownFilters } from './components/MonthlyBreakdown'
 import ScrollToTop from './components/ScrollToTop'
-import { pageScrollInset, revealTimetableCells, scrollToPosition } from './lib/scroll'
+import { revealElement, revealTimetableCells } from './lib/scroll'
 import ResidentRequirements from './components/ResidentRequirements'
 import ImportIssues from './components/ImportIssues'
 import PostingReference from './components/PostingReference'
@@ -29,11 +29,11 @@ import TimetableGrid, { PostingStatus } from './components/TimetableGrid'
 import { importWorkbook, monthLabel, sameSource, sourceLabel, workbookError } from './lib/workbook'
 import type { Resident, Source, Workbook } from './lib/workbook'
 import { groupPostings, postingCategory, postingDisplay } from './lib/posting-blocks'
-import { emptyStore, evaluateHistory, prepareYear, readReviewStore, reviewSignature, reviewSnapshot, subscribeToReviews } from './lib/history-review'
+import { evaluateHistory, prepareYear, readReviewSnapshot, readReviewStore, reviewSignature, reviewSnapshot, subscribeToReviews } from './lib/history-review'
 import type { HistoryReview } from './lib/history-review'
 import type { PostingBlock } from './lib/posting-blocks'
 
-import GlassNavigation from './components/GlassNavigation'
+import GlassNavigation, { WorkspaceLink } from './components/GlassNavigation'
 import { useWorkspace } from './lib/use-workspace'
 import { views } from './lib/navigation'
 import type { View } from './lib/navigation'
@@ -144,13 +144,6 @@ function DraftPreviewCard({ style, category, issueStyle, placeholder, request, l
   </>
 }
 
-function revealElement(target: HTMLElement) {
-  const rect = target.getBoundingClientRect()
-  const inset = Math.max(16, pageScrollInset())
-  const offset = Math.max(inset, (window.innerHeight + inset - rect.height) / 2)
-  return scrollToPosition(window.scrollY + rect.top - offset)
-}
-
 function ResidentDetail({ resident, workbook, onHistoryReview, onFind }: {
   resident: Resident; workbook: Workbook; onHistoryReview: () => void; onFind: (source: Source) => void
 }) {
@@ -218,7 +211,7 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
   if (view === 'Postings') return <PostingReference workbook={workbook} />
   const requestsPage = view === 'Requests'
   const outcomes = requestsPage && isUsableDraft(draft)
-    ? draft.residents.flatMap(person => person.requests ?? []).flatMap(row => row.alternatives ?? [row]) : []
+    ? draft.residents.flatMap(person => person.requests ?? []) : []
   const labels = { met: 'Met', not_met: 'Not met', pending: 'Pending' }
   const levels = [...new Set(workbook.residents.map(person => person.residency_year).filter(Boolean))].sort()
   const selected = (requestsPage ? outcomes.length > 0 : levels.includes(filter)) ? filter : ''
@@ -236,15 +229,14 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
     <p className="sheet-label">Source: {workbook.target_sheet}</p>
   </div>
   if (requestsPage) {
-    const requests = workbook.requests.filter(request => request.posting_request?.trim() && matchesResident(query, request.name, request.mcr))
-      .map(request => ({ request, outcome: outcomes.find(row => sameSource(row.request.source, request.source)) }))
-      .filter(({ outcome }) => !selected || outcome?.status === selected)
+    const matching = workbook.requests.filter(request => request.posting_request?.trim() && matchesResident(query, request.name, request.mcr))
+    const requests = filterRequestRows(matching, outcomes, selected)
     return <>{toolbar}
       <p className="table-note">Requests are not assigned to a planning year. The selected year changes resident links, not request dates or the recorded request rows.</p>
       {requests.length ? <div className="table-scroll"><table>
         <caption className="sr-only">Workbook posting requests</caption>
         <thead><tr><th>Resident</th><th>Request</th><th>Period</th><th>Remarks / source</th></tr></thead>
-        <tbody>{requests.map(({ request, outcome }, index) => {
+        <tbody>{requests.map(({ request, outcome, selected }, index) => {
           const resident = request.match_status === 'matched' && workbook.residents.find(person => linked(person.source, request.matched_resident_source))
           return <tr key={index}>
             <th scope="row">{show(request.name)}<small>{show(request.mcr)}</small>
@@ -252,7 +244,9 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
             </th>
             <td>{show(request.posting_request)}</td><td>{show(request.period)}</td>
             <td>{show(request.remarks)}{source(request.source)}<small>Identity: {request.match_status || 'Unresolved'}</small>
-              {outcome && <small>Draft outcome: {labels[outcome.status]}{outcome.reason && ' - ' + outcome.reason}</small>}
+              {outcome && <small>{outcome.alternatives ? 'Group outcome' : 'Draft outcome'}: {labels[outcome.status]}
+                {outcome.reason && ' - ' + outcome.reason}</small>}
+              {selected !== undefined && <small>{selected ? 'Selected alternative' : 'Alternative not selected'}</small>}
             </td>
           </tr>
         })}</tbody>
@@ -277,8 +271,7 @@ function residentRowId(source: Source) {
 type TimetableLabels = { signature: string; data: HistoryReview }
 
 function readTimetableReviews(raw: ReturnType<typeof reviewSnapshot>) {
-  if (raw === undefined) return { store: emptyStore(), signature: '', error: 'Browser storage is unavailable.' }
-  const saved = readReviewStore({ getItem: () => raw })
+  const saved = readReviewSnapshot(raw)
   return { ...saved, signature: reviewSignature(saved.store) }
 }
 
@@ -1018,7 +1011,7 @@ export default function App() {
   return <>
     <a href="#main" className="skip-link">Skip to workspace</a>
     <header inert={openingWorkbook} className={workspace ? 'site-header workspace-header' : 'site-header'}>
-      <a href="/" className="brand" aria-label="PSY Residency Scheduler home"><span className="brand-mark" aria-hidden="true">PSY</span><span>Residency scheduler</span></a>
+      <WorkspaceLink view="Timetable" visit={workbook ? visit : undefined} className="brand" aria-label="PSY Residency Scheduler home"><span className="brand-mark" aria-hidden="true">PSY</span><span>Residency scheduler</span></WorkspaceLink>
       {workspace && <div className="workspace-controls">
         <GlassNavigation current={openingWorkbook ? 'Timetable' : view} issueCount={openingWorkbook ? 0 : issueCount} visit={visit} />
         <button className="button button-secondary" aria-label="Workbook" popoverTarget="workbook-menu" onClick={() => setError('')}>

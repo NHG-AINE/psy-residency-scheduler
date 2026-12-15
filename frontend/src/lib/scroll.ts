@@ -4,6 +4,14 @@ export function pageScrollInset() {
   return parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
 }
 
+export function revealElement(target: HTMLElement, onlyIfClipped = false) {
+  const rect = target.getBoundingClientRect()
+  const inset = Math.max(16, pageScrollInset())
+  if (onlyIfClipped && rect.top >= inset && rect.bottom <= window.innerHeight - 16) return
+  const offset = Math.max(inset, (window.innerHeight + inset - rect.height) / 2)
+  return scrollToPosition(window.scrollY + rect.top - offset)
+}
+
 export function scrollToPosition(top: number, onComplete?: () => void) {
   const end = clamp(top, document.documentElement.scrollHeight - window.innerHeight)
   return scrollTogether([{ start: window.scrollY, end, apply: (top) => window.scrollTo({ top, behavior: 'instant' }) }], onComplete)

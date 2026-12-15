@@ -1,4 +1,4 @@
-﻿import { useLayoutEffect, useRef } from 'react'
+﻿import { useLayoutEffect, useRef, type ComponentProps } from 'react'
 import { pageUrl, views } from '../lib/navigation'
 import type { View } from '../lib/navigation'
 
@@ -8,6 +8,16 @@ const rim = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w
     <stop stop-color="#80ff80"/><stop offset=".2" stop-color="#808080"/>
     <stop offset=".8" stop-color="#808080"/><stop offset="1" stop-color="#800080"/>
   </linearGradient><rect width="100%" height="100%" fill="url(#edge)"/></svg>`)
+
+export function WorkspaceLink({ view, visit, ...props }: ComponentProps<'a'> & {
+  view: View; visit?: (page: View) => void
+}) {
+  return <a {...props} href={visit ? pageUrl(view) : '/'} onClick={event => {
+    if (!visit || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    visit(view)
+  }} />
+}
 
 export default function GlassNavigation({ issueCount, current, visit }: {
   issueCount: number; current: View; visit: (page: View) => void
@@ -82,11 +92,8 @@ export default function GlassNavigation({ issueCount, current, visit }: {
       </filter>
     </svg>
     <span className="nav-lens" aria-hidden="true" />
-    {views.map(view => <a key={view} href={pageUrl(view)} aria-current={current === view ? 'page' : undefined}
-      onClick={event => {
-        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
-        event.preventDefault()
-        visit(view)
-      }}>{view}{view === 'Issues' && issueCount > 0 ? ` (${issueCount})` : ''}</a>)}
+    {views.map(view => <WorkspaceLink key={view} view={view} visit={visit} aria-current={current === view ? 'page' : undefined}>
+      {view}{view === 'Issues' && issueCount > 0 ? ` (${issueCount})` : ''}
+    </WorkspaceLink>)}
   </nav>
 }
