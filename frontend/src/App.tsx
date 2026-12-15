@@ -1,7 +1,7 @@
 import { Activity, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { DragEvent, KeyboardEvent, ReactNode } from 'react'
 import { exportCurrentWorkbook, downloadWorkbook, prepareNextWorkbook } from './lib/draft-export'
-import { draftBaseline, draftBlockUndoTargets, draftUndoPreview, undoDraftBlock, undoDraftEdit } from './lib/draft-edit-history'
+import { draftBaseline, draftUndoHistory, type DraftUndoEntry, draftUndoPreview, undoDraftBlock, undoDraftEdit } from './lib/draft-edit-history'
 import { restoreSession, saveSession } from './lib/workbook-session'
 import type { SavedDraft } from './lib/workbook-session'
 import { useDraftSchedule } from './lib/use-draft-schedule'
@@ -14,6 +14,7 @@ import { draftDestinationError, issuesForCell, useDraftBlockEditing } from './li
 import type { DraftBlock, DraftCell, DraftDestination } from './lib/use-draft-block-editing'
 import DraftBlockEditor, { DraftBlockFlagIcon, DraftBlockReasons, DraftMoveFeedback } from './components/DraftBlockEditor'
 import Skeleton from './components/Skeleton'
+import DraftUndoHistory from './components/DraftUndoHistory'
 import DraftTimer from './components/DraftTimer'
 import DraftActions, { LoadingDraftActions } from './components/DraftActions'
 import type { ExcelExport } from './components/ExportMenu'
@@ -346,7 +347,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
   const hiddenUndo = undoNotice?.draft === draft ? undoNotice.name : null
   const undoOperation = useRef<{ row: HTMLTableRowElement; draft: DraftSchedule; finish: (mounted?: boolean) => void } | null>(null)
   const visibleSaved = draftState.savedResult?.data === draft ? draftState.savedResult : null
-  const blockUndo = useMemo(() => draftBlockUndoTargets(visibleSaved), [visibleSaved])
+  const history = useMemo(() => draftUndoHistory(visibleSaved), [visibleSaved])
   const cancelHiddenMove = useEffectEvent(() => {
     if (editing.released && !editing.released.anchor.isConnected) editing.dismissDrop(false)
     if (editing.returning && !editing.returning.anchor.isConnected) editing.finishReturn(editing.returning)
@@ -369,21 +370,22 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
     animateUndo(saved, restored)
   }
 
-  async function undoPostingBlock(cell: DraftCell, trigger: HTMLButtonElement) {
+  async function undoHistoryEntry(entry: DraftUndoEntry) {
+    if (entry === history[0]) return undoLastChange()
     if (!canEdit || undoOperation.current || undoValidation.current || editing.moving.current || editing.released) return
     const saved = draftState.getSavedResult()
-    const target = blockUndo(cell.source, cell.start)
+    const target = entry.target
     if (!saved || saved !== visibleSaved || !target) return
     setUndoNotice(null)
     setUndoError(null)
     const controller = new AbortController()
     undoValidation.current = controller
-    if (target.index !== (saved.undo?.length ?? 0) - 1) setCheckingUndo(true)
+    setCheckingUndo(true)
     try {
-      const restored = await undoDraftBlock(saved, cell.source, cell.start, (base, change) =>
+      const restored = await undoDraftBlock(saved, target.source, target.start, (base, change) =>
         validateDraftChange(workbook, savedReviews.store, base, change, controller.signal, draftBaseline(saved)))
       if (restored && !controller.signal.aborted && draftState.getSavedResult() === saved) {
-        animateUndo(saved, restored, { cell, change: target.change, trigger })
+        animateUndo(saved, restored, target.change)
       }
     } catch (error) {
       if (!controller.signal.aborted && draftState.getSavedResult() === saved) {
@@ -399,11 +401,11 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
     }
   }
 
-  function animateUndo(saved: SavedDraft, restored: SavedDraft, selected?: { cell: DraftCell; change: DraftChange; trigger: HTMLButtonElement }) {
+  function animateUndo(saved: SavedDraft, restored: SavedDraft, selected?: DraftChange) {
     setUndoNotice(null)
     setUndoError(null)
     editing.cancelForUndo()
-    const preview = draftUndoPreview(saved, restored.data, selected?.change)
+    const preview = draftUndoPreview(saved, restored.data, selected)
     const row = preview && document.getElementById(residentRowId(preview.resident))?.closest('tr')
     const months = workbook.months.map(({ month }) => month)
     const cells = row && [...row.querySelectorAll<HTMLTableCellElement>('[data-posting-month]')].filter((cell) => {
@@ -416,13 +418,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
       const filtered = preview && workbook.residents.some((resident) => sameSource(resident.source, preview.resident))
         && !residents.some((resident) => sameSource(resident.source, preview.resident))
       if (filtered) setUndoNotice({ draft: restored.data, name: show(preview.name) })
-      else editing.announceUndo(preview?.name, selected?.change.kind)
-      if (selected && (document.activeElement === selected.trigger || document.activeElement === document.body)) {
-        const index = preview?.positions?.indexOf(selected.cell.start) ?? -1
-        const month = months[index] ?? selected.cell.start
-        requestAnimationFrame(() => (document.getElementById(`${residentRowId(selected.cell.source)}-${month}`)
-          ?? document.getElementById('resident-search'))?.focus({ preventScroll: true }))
-      }
+      else editing.announceUndo(preview?.name, selected?.kind)
     }
     if (!row || !preview || !cells?.length || !timetable.current?.contains(row)) { restore(); return }
     const events = ['pointerdown', 'click', 'keydown', 'wheel', 'touchstart', 'resize'] as const
@@ -680,8 +676,6 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
             </PostingStatus>
             const blockLabel = `${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
             const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, name, label: value, id: blockId, anchor })
-            const latestChange = start && blockUndo(resident.source, start)?.change
-            const undoLabel = latestChange && `Undo this ${latestChange.kind === 'insert' ? 'move' : latestChange.kind}`
             if (start) return <td key={block[0].month} colSpan={block.length} className="draft-block-slot" data-posting-month={block[0].month}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}>
               <div className={`draft-posting-cell${issueStyle ? ` ${issueStyle}` : ''}${picked ? ' picked' : ''}${aimed ? ' aimed' : ''}${swapping ? ' swap-target' : ''}`}>
@@ -699,10 +693,6 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
                   <span className="posting-name">{value}</span>
                 </button>
                 {warning}
-                {undoLabel && <PostingStatus className="draft-block-undo" label={`${undoLabel} for ${name}, ${range(block)}`}
-                  details={undoLabel} onSelect={(button) => void undoPostingBlock(cell, button)} disabled={!canEdit || checkingUndo}>
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3 2.5 6.5 6 10m-3.5-3.5h6.75a3.25 3.25 0 0 1 0 6.5H8.5" /></svg>
-                </PostingStatus>}
                 {request}
               </div>
               {(held || proposed || returning || undoing) && draftMonths[previewAnchor]?.month === block[0].month &&
@@ -736,6 +726,10 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
       onApply={() => void editing.apply(editor)} onClose={editing.closeEditor} />}
     {!timetableBusy && <ul className="posting-legend" aria-label="Posting colour legend">{Object.entries(postingCategoryLabels).map(([kind, label]) => <li key={kind}><span aria-hidden="true" className={`legend-marker legend-${kind}`} />{label}</li>)}</ul>}
     </div>
+    {hasEditOptions && history.length > 0 && <DraftUndoHistory entries={history} onUndo={undoHistoryEntry}
+      hidden={!!(editor || editing.move || editing.released || editing.returning)}
+      disabled={!canEdit || checkingUndo || !!undo}
+      status={checkingUndo ? 'Checking which later changes can be kept…' : undoError?.draft === draft ? undoError.message : undefined} />}
     <div ref={breakdown} hidden={draftState.busy}>
       {!loading && <MonthlyBreakdown key={year} workbook={workbook} draft={draft} {...breakdownFilters}
         entries={resolution?.entries || []} completions={resolution?.completed_months} />}

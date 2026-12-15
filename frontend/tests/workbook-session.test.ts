@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { draftBaseline, draftBlockUndoTarget, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit } from '../src/lib/draft-edit-history.ts'
+import { draftBaseline, draftBlockUndoTarget, draftUndoHistory, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit } from '../src/lib/draft-edit-history.ts'
 import { parseSession, sessionWriter } from '../src/lib/workbook-session.ts'
 import type { WorkbookSession } from '../src/lib/workbook-session.ts'
 import type { DraftChange, DraftChangeIssue, DraftSchedule } from '../src/lib/draft-schedule.ts'
@@ -163,6 +163,24 @@ function draftHistoryFixture(other?: { sheet: string; row: number }) {
   return { saved, planned }
 }
 
+test('history protects superseded edits and targets the remaining block of a swap', () => {
+  const { saved, planned } = draftHistoryFixture()
+  const swapped = planned([2, 1, 3, 4])
+  const edited = planned([5, 1, 3, 4])
+  const latest = planned([6, 1, 3, 4])
+  swapped.residents[0].months[0].label = 'Original'
+  edited.residents[0].months[0].label = 'First choice'
+  latest.residents[0].months[0].label = 'Second choice'
+  const draft = { ...saved.draft!, data: latest, undo: [saved.draft!.data, swapped, edited],
+    undoChanges: [swapA, postingEdit(july, 5), postingEdit(july, 6)] }
+  const entries = draftUndoHistory(draft)
+  assert.deepEqual(entries.map((entry) => entry.target?.start), [july, undefined, august])
+  assert.equal(entries[0].detail, 'First choice → Second choice')
+  assert.equal(entries[1].detail, 'Original → First choice')
+  assert.match(entries[2].detail, /Swap.*Jul.*Aug/)
+  assert.equal(draftUndoHistory(undoDraftEdit(draft))[0].target?.start, july)
+})
+
 test('undo previews a reopened swap with identical labels and preserves the preceding history', async () => {
   const { saved, planned } = draftHistoryFixture()
   const first = await prepareDraftEdit(saved.draft!, swapA, planned([2, 1, 3, 4]), withoutReplay)
@@ -239,6 +257,9 @@ test('selective undo after reopening restores a block moved wholly past June and
   const move = { kind: 'insert', resident, start: june, destination: march, side: 'before' } as const
   saved.draft = { ...saved.draft!, data: later, undo: [original, inserted], undoChanges: [move, otherEdit] }
   const reopened = parseSession(structuredClone(saved))!.draft!
+  const moveEntry = draftUndoHistory(reopened).at(-1)!
+  assert.equal(moveEntry.target?.start, march)
+  assert.match(moveEntry.detail, /Move.*Jun.*before.*Mar/)
   const reverted = await undoDraftBlock(reopened, resident, march, async (base, change) => {
     assert.deepEqual(change, otherEdit)
     assert.deepEqual(base.residents[0], first)
