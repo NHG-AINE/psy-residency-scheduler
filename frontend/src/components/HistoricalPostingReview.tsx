@@ -92,7 +92,7 @@ export default function HistoricalPostingReview({ workbook, initialQuery = '' }:
     setMessage('')
     try {
       writeReviewStore(window.localStorage, next)
-      setReplaceUnreadable(undefined); setStorageError(''); setError(''); setMessage('Review decisions saved in this browser.')
+      setReplaceUnreadable(undefined); setStorageError(''); setError(''); setMessage('Review decisions saved.')
       return true
     } catch (problem) { setStorageError(errorText(problem)); return false }
   }
