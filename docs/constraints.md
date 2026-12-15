@@ -133,10 +133,6 @@ See [programme-structure.md](programme-structure.md) for the programme overview.
   no suitable later posting remains; completion by the end of R4 is mandatory.
   Repeat clusters remain allowed while completion is still feasible. See
   [cross-cluster.md](cross-cluster.md) for the urgency and review rules.
-- **Prefer posting peers together.** Where possible, place at least two
-  residents in the same posting at the same institution in the same month.
-  A group of three meets the preference. Highlight a resident posted alone
-  for review. Peer grouping ranks last.
 
 - **Balance posting types within R2, R4 and R5 separately each month.** Aim for
   an even spread in R2 and R4. In R5, weight the spread by the remaining
@@ -175,6 +171,5 @@ the best valid draft found so far, provided it has found one.
 8. Preferred route-to-inpatient destination, as described in
    [cross-cluster.md](cross-cluster.md).
 9. Additional R1-R2 cluster exposure.
-10. Avoid singleton months for the same posting and institution.
 
 This order applies across the R1-R5 draft. It does not replace the hard R4 completion requirement.

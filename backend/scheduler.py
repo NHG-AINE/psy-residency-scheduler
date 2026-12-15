@@ -800,7 +800,7 @@ def _verify_bound(model, objective, bound, pinned, deadline, cancel, search):
     return solver if status in {cp_model.OPTIMAL, cp_model.FEASIBLE} else None
 
 
-def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1_ratio_data=None, posting_balance_data=None, posting_block_data=None, initial_feasibility=False, score_values=None, *, search=None, singleton_search=None, r1_ratio_capacity=None, r1_ratio_pins=None, posting_route_bound=None, allocation_bound=None, destination_bound=None):
+def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1_ratio_data=None, posting_balance_data=None, posting_block_data=None, initial_feasibility=False, score_values=None, *, search=None, r1_ratio_capacity=None, r1_ratio_pins=None, posting_route_bound=None, allocation_bound=None, destination_bound=None):
     """Find a fallback, then lock only proven preference scores within one budget."""
     started = monotonic()
     deadline = started + max_seconds
@@ -865,15 +865,6 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             remaining = deadline - monotonic()
             if remaining <= 0:
                 break
-        if name == "singleton_months" and singleton_search and remaining >= 2:
-            model.minimize(objective)
-            best, status, stage = singleton_search(best, best_scores, variables, stage_started, deadline)
-            stages.append(stage)
-            pending_stage = None
-            stopping()
-            if status == cp_model.OPTIMAL:
-                completed += 1
-            break
         relaxation = None
         verified = None
         verified_score = None
@@ -1489,7 +1480,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         nonlocal capacity_bound, mandatory_blocks
         # Numeric mode uses only original choices, so an early fallback never
         # reads auxiliary variables introduced by a later preference stage.
-        objectives, preferences, singletons = {}, {}, {}
+        objectives, preferences = {}, {}
         site_allocations = []
         overflows, balance = [], []
         allocation, r3_allocation, r4_allocation, r5_allocation = [], [], [], []
@@ -1563,25 +1554,14 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
                         model.add(count >= 1).only_enforce_if(missing.Not())
                     penalties.append(missing)
                 objectives[name] = sum(penalties)
-        if priority in (None, "singleton_months"):
-            for key, values in occupancy.items():
-                count = sum(value(v) for v in values)
-                if model is None:
-                    flag = int(count == 1)
-                else:
-                    flag = model.new_bool_var(f"singleton_{key}")
-                    model.add(count == 1).only_enforce_if(flag)
-                    model.add(count != 1).only_enforce_if(flag.Not())
-                singletons[key] = flag
-            objectives["singleton_months"] = sum(singletons.values())
-        return {"objectives": objectives, "preferences": preferences, "singletons": singletons, "site_allocations": site_allocations,
+        return {"objectives": objectives, "preferences": preferences, "site_allocations": site_allocations,
                 "capacity_bound": capacity_bound, "inpatient_deviations": inpatient_deviations,
                 "cluster_penalties": cluster_penalties, "r3_cluster_penalties": r3_cluster_penalties,
                 "balance": balance, "allocation": allocation, "r3_allocation": r3_allocation,
                 "r4_allocation": r4_allocation, "r5_allocation": r5_allocation}
 
     priorities = ["capacity_overflow", "incoming_route_distribution", "monthly_medicine_neurology_ratio",
-                  "posting_balance", "inpatient_allocation", "inpatient_destination", "missing_clusters", "singleton_months"]
+                  "posting_balance", "inpatient_allocation", "inpatient_destination", "missing_clusters"]
     if any(row['status'] == 'evaluable' and 'duplicate_of' not in row for rows in request_outcomes for row in rows):
         priorities.insert(3, "resident_requests")
     if r3_cluster_visits:
@@ -1592,74 +1572,6 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         diagnostics = build_preferences(None, solver.value)
         scored[solver] = diagnostics
         return tuple(diagnostics["objectives"][name] for name in priorities)
-
-    def singleton_search(best, scores, choices, started, deadline):
-        # Only the unrestricted solve can raise the global lower bound.
-        *locked_scores, score = scores
-        bound = 0
-        best_time = None
-        remaining = deadline - monotonic()
-        local_deadline = deadline - remaining / 2
-        trial_limit = min(3, remaining / 3)
-        ranked = Counter()
-        if score:
-            for key, alone in scored[best]["singletons"].items():
-                if alone and (key not in available_places or available_places[key] > 1):
-                    ranked[key[1]] += 1
-
-        def improve(current, limit, unrestricted=False):
-            nonlocal best, score, best_time, bound
-            solver = _search_solver(limit)
-            callback = _BestScoreTime()
-            offset = monotonic() - started
-            status = _solve_model(solver, current, callback, cancel, search)
-            if status not in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
-                return status
-            *earlier, candidate = score_values(solver)
-            if earlier != locked_scores:
-                return cp_model.UNKNOWN
-            found = offset + (solver.wall_time if callback.best_time is None else callback.best_time)
-            if unrestricted:
-                bound = candidate if status == cp_model.OPTIMAL else floor(solver.best_objective_bound)
-            # The full search retains its usual tie-break. Trials must improve.
-            if candidate < score or (unrestricted and candidate == score):
-                if candidate < score or best_time is None:
-                    best_time = found
-                best, score = solver, candidate
-                if not unrestricted:
-                    _hint_solution(model, choices, best)
-            return status
-
-        # Empty paths and future-only decisions cannot move a peer this year.
-        active = {v.index: v for values in occupancy.values() for v in values} if ranked else {}
-        for requirement, _ in ranked.most_common(4):
-            if not score or monotonic() >= local_deadline or (search and search.observe_finish()):
-                break
-            # Pin each selected decision once, including routes spanning requirements.
-            chosen = {i for i, v in active.items() if best.value(v)}
-            pins = {v.index: v for key, values in occupancy.items() if key[1] != requirement
-                    for v in values if v.index in chosen}
-            if not pins or len(pins) == len(chosen):
-                continue
-            trial = model.clone()
-            trial.add(sum(pins.values()) == len(pins))
-            limit = min(trial_limit, local_deadline - monotonic())
-            if limit > 0:
-                improve(trial, limit)
-        status = cp_model.UNKNOWN
-        if score and monotonic() < deadline:
-            status = improve(model, deadline - monotonic(), unrestricted=True)
-        if score == bound:
-            status = cp_model.OPTIMAL
-        elif best_time is not None:
-            status = cp_model.FEASIBLE
-        stage = {"priority": "singleton_months", "status": best.status_name(status).lower(),
-                 "wall_time_seconds": monotonic() - started}
-        if status in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
-            stage.update(score=score, best_objective_bound=bound)
-        if best_time is not None:
-            stage["best_score_time_seconds"] = best_time
-        return best, status, stage
 
     def ratio_capacity(capacity_score):
         places = {key: count for key, count in available_places.items() if key[1] in r1_rules.MEDICINE_NEUROLOGY_IDS}
@@ -1726,7 +1638,6 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
             r1_ratio_data=(candidates, active_intake, prepared["planning_months"])
             if any(o and o["requirement_id"] in {r1_rules.R1["General Medicine"]["id"], r1_rules.R1["Neurology"]["id"]}
                    for choices in candidates for choice in choices for o in choice["schedule"]) else None,
-            singleton_search=singleton_search if len(selected) > 1 else None,
             r1_ratio_capacity=ratio_capacity, r1_ratio_pins=ratio_pins,
             posting_balance_data=([(len(r2_ids), r2_monthly_totals), (len(r4_ids), r4_monthly_totals)],
                                   [] if shared_r5 or variable_r5_totals else r5_monthly_totals,
@@ -1751,7 +1662,6 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         result["historical_cluster_warnings"] = historical_cluster_warnings
     diagnostics = scored[solver]
     preferences = diagnostics["preferences"]
-    singletons = diagnostics["singletons"]
     result["preference_scores"] = {name: diagnostics["objectives"][name] for name in priorities}
     result["edit_options"] = [{key: option[key] for key in ("posting", "institution", "residency_year", "label", "source", "category", "requirement_id")}
                               for option in prepared["catalogue_options"] if option["valid"]]
@@ -1889,15 +1799,4 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         "r4_allocation_deviation": solver.value(sum(diagnostics["r4_allocation"])),
         "r5_allocation_deviation": solver.value(sum(diagnostics["r5_allocation"])),
     }
-    result["singletons"] = [
-        {"month": prepared["planning_months"][month]["month"],
-         "requirement_id": requirement, "institution": institution,
-         "label": by_key[(requirement, institution, label)]["label"],
-         "resident_source": deepcopy(person["source"])}
-        for (month, requirement, institution, label), flag in singletons.items() if solver.value(flag)
-        for person in result["residents"]
-        if person["months"][month]["target"] is not None
-        and (person["months"][month]["target"]["requirement_id"],
-             person["months"][month]["target"]["institution"]) == (requirement, institution) and person["months"][month]["label"] == label]
-    result["soft_results"]["singleton_months"] = len(result["singletons"])
     return result

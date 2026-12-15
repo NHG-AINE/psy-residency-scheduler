@@ -40,7 +40,9 @@ export function focusBlock(block: DraftBlock) {
 }
 
 export function issuesForCell(issues: DraftChangeIssue[], source: Source, months: string[]) {
-  return issues.filter((issue) => issue.affected.some((cell) => sameSource(cell.source, source) && months.includes(cell.month)))
+  // Saved drafts and Undo entries can still contain the retired warning.
+  return issues.filter((issue) => issue.code !== 'singleton_months'
+    && issue.affected.some((cell) => sameSource(cell.source, source) && months.includes(cell.month)))
 }
 
 export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, draft: DraftSchedule | null, disabled: boolean,

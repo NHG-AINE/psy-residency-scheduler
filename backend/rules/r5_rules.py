@@ -221,6 +221,12 @@ def _fit_history(template, runs, options):
                 continue
             if key == R5_ELECTIVE and duration not in durations:
                 return None
+            # A later posting closes a completed three-month flexible elective.
+            # The split template still allows another block at the same site.
+            if (key == R5_ELECTIVE and not credit and duration == 6 and offering.get("label")
+                    and 3 in durations and credited + left == elective_months[run["identity"]] == 3
+                    and run is not runs[-1]):
+                return None
             # Four/five same-site months of a flexible elective establish a
             # six-month block. A three-only offering can start a second block.
             if key == R5_ELECTIVE and duration == 3 and 3 < elective_months[run["identity"]] < 6 and 6 in durations:

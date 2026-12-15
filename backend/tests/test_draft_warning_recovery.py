@@ -32,7 +32,7 @@ class DraftWarningRecoveryTests(TestCase):
         self.assertIn("inpatient_allocation", {issue["code"] for issue in expected["issues"]})
         self.assertIn("capacity_overflow", {issue["code"] for issue in expected["issues"]})
         for missing in ("soft_results.site_allocations", "soft_results.route_counts", "soft_results.monthly_ratios",
-                        "capacity_overflows", "singletons", "preference_scores", "preference_scores.posting_balance"):
+                        "capacity_overflows", "preference_scores", "preference_scores.posting_balance"):
             with self.subTest(missing=missing):
                 saved = deepcopy(self.draft)
                 parent, _, field = missing.rpartition(".")

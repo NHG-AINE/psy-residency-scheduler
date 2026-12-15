@@ -118,7 +118,7 @@ class RequestSchedulerTests(unittest.TestCase):
         self.assertEqual([row["status"] for row in planned["requests"]], ["met" if matches else "not_met"] * 2)
         self.assertTrue(all("_flag" not in row for row in planned["requests"]))
         for field, priority in (("capacity_overflow", "capacity_overflow"), ("posting_balance", "posting_balance"),
-                                ("ratio_deviation", "monthly_medicine_neurology_ratio"), ("singleton_months", "singleton_months")):
+                                ("ratio_deviation", "monthly_medicine_neurology_ratio")):
             self.assertEqual(result["soft_results"][field], full_scores[priority])
         self.assertEqual(book, before)
 

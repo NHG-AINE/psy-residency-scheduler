@@ -99,7 +99,7 @@ class DraftWarningBaselineRequired(ValueError):
 
 
 def _warning_diagnostics(draft):
-    return {key: draft[key] for key in ("preference_scores", "capacity_overflows", "singletons", "soft_results")}
+    return {key: draft[key] for key in ("preference_scores", "capacity_overflows", "soft_results")}
 
 
 def _has_warning_diagnostics(draft, scores, months):
@@ -116,10 +116,7 @@ def _has_warning_diagnostics(draft, scores, months):
                         for row in soft["site_allocations"])
                 and isinstance(draft["capacity_overflows"], list)
                 and all({"month", "requirement_id", "institution", "label", "assigned"} <= row.keys()
-                        for row in draft["capacity_overflows"])
-                and isinstance(draft["singletons"], list)
-                and all({"month", "requirement_id", "institution", "label", "resident_source"} <= row.keys()
-                        for row in draft["singletons"]))
+                        for row in draft["capacity_overflows"]))
     except (AttributeError, KeyError, TypeError):
         return False
 
@@ -256,18 +253,6 @@ def _soft_issues(before, after):
         if row["deviation"] > previous_ratios[(row["month"], row["route"])]:
             anchors = [a for a in changed if a["month"] == row["month"]]
             warn("monthly_medicine_neurology_ratio", anchors, f"In {_month(row['month'])}, the {row['route']} route would have {row['medicine']} in Medicine and {row['neurology']} in Neurology. The usual split is 2 to 1.")
-    def peer_key(row):
-        return (_capacity_key(row), draft_source_key(row["resident_source"]))
-    old_peers = {peer_key(row) for row in before["singletons"]}
-    people = {draft_source_key(p["source"]): p for p in after["residents"]}
-    new_peers = [r for r in after["singletons"] if peer_key(r) not in old_peers]
-    for run in _periods(new_peers, lambda r: (_capacity_key(r)[1:], str(draft_source_key(r["resident_source"])))):
-        row = run[0]
-        source = row["resident_source"]
-        name = people[draft_source_key(source)]["name"] or "This resident"
-        when = ("in " if len(run) == 1 else "from ") + _period(run)
-        warn("singleton_months", [{"month": part["month"], "source": source} for part in run],
-             f"{name} would be the only resident in {row['label']} {when}.")
     order = after["soft_priority"]
     issues.sort(key=lambda issue: order.index(issue["code"]) if issue["code"] in order else len(order))
     return issues
@@ -406,6 +391,7 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
             blocks.insert(position, picked)
     prepared = prepare_scheduler_inputs(workbook, store)
     warning_scores = {"posting_balance", *r1_rules.SOFT_PRIORITIES, *draft.get("soft_priority", [])}
+    warning_scores.discard("singleton_months")  # Older drafts include this retired priority.
     warning_months = [month["month"] for month in prepared["planning_months"]]
     baseline = draft.get("edit_baseline")
     recover_current = not _has_warning_diagnostics(draft, warning_scores, warning_months)

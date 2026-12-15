@@ -54,9 +54,6 @@ function warningLine(issue: DraftChangeIssue): WarningLine {
         m = message.match(/^The resident would have fewer opportunities to train in a new cluster during (.+)\.$/)
         if (m) return line('Fewer cluster opportunities', `The resident has fewer chances to train in a new cluster during ${m[1]}.`)
         break
-      case 'singleton_months':
-        m = message.match(/^(.+) would be the only resident in (.+) (?:in|from) (\w+)(?: to (\w+))?\.$/)
-        if (m) return line('Only resident', `${m[1]} is the only resident in ${m[2]} during ${period(m[3], m[4])}.`)
     }
   }
   return { severity, description: message }
