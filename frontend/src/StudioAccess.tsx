@@ -8,17 +8,23 @@ const blocks = ['#aed6c7', '#edccbb', '#b4cde0', '#e8e5e1']
 const rows = [[3, 3, 2, 4], [2, 4, 3, 3], [4, 2, 4, 2], [3, 2, 3, 4], [2, 3, 6, 1]]
 
 function TimetablePrint() {
-  return <div className="relative overflow-hidden bg-surface-strong p-6 sm:min-h-[490px] sm:p-9">
-    <img src={nhg} alt="NHG Health" className="w-16 sm:w-20" />
-    <h1 className="mt-4 mb-36 font-display text-[44px] leading-[.91] tracking-tight sm:mt-7 sm:mb-40 sm:text-[66px]">Psychiatry<br />Residency</h1>
-    <div className="print-stack" aria-hidden="true">
+  return <div className="studio-print relative min-h-[490px] overflow-hidden bg-surface-strong p-9">
+    <img src={nhg} alt="NHG Health" className="w-20" />
+    <h1 className="mt-7 mb-40 font-display text-[66px] leading-[.91] tracking-tight">Psychiatry<br />Residency</h1>
+    <div className="print-stack" aria-hidden="true"
+      onPointerDown={event => {
+        if (event.pointerType !== 'touch') return
+        event.currentTarget.setPointerCapture(event.pointerId)
+        event.currentTarget.dataset.pressed = ''
+      }}
+      onLostPointerCapture={event => { delete event.currentTarget.dataset.pressed }}>
       {sheets.map((color, i) =>
         <div key={color} style={{ backgroundColor: color, rotate: (i * 10 - 19) + 'deg', animationDelay: i * 110 + 'ms' }}>
           <div className="mb-2 flex items-end justify-between border-b border-current pb-1">
-            <span className="font-display text-xl sm:text-2xl">Posting timetable</span>
+            <span className="font-display text-2xl">Posting timetable</span>
             <span className="text-[10px]">July – June</span>
           </div>
-          {rows.map((row, j) => <div key={j} className="mb-1 grid h-3 grid-cols-12 gap-1 sm:h-5">
+          {rows.map((row, j) => <div key={j} className="mb-1 grid h-5 grid-cols-12 gap-1">
             {row.map((size, k) => <span key={k} style={{ gridColumn: 'span ' + size, backgroundColor: blocks[(j + k) % blocks.length] }} />)}
           </div>)}
         </div>)}
@@ -75,10 +81,10 @@ export default function StudioAccess() {
 
   if (unlocked) return <App onLogout={logout} />
 
-  return <main className="site-main grid min-h-svh place-items-center py-6">
-    <section className="workspace-panel grid w-full max-w-[880px] sm:grid-cols-2">
+  return <main className="site-main grid min-h-svh place-items-center py-6" aria-label="Psychiatry Residency Scheduler access">
+    <section className="workspace-panel studio-panel grid w-full max-w-[880px] grid-cols-2">
       <TimetablePrint />
-      <div className="self-center p-6 sm:p-10">
+      <div className="studio-form self-center p-10">
         <PasswordForm unlock={() => setUnlocked(true)} />
       </div>
     </section>
