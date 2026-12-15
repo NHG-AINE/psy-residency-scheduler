@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { canGenerateDraft, cancelDraft, checkDraftStatus, finishDraft, generateDraft, settleDraftAttempt, startDraft } from './draft-schedule'
+import { DEFAULT_SEARCH_SECONDS, MAX_SEARCH_SECONDS, canGenerateDraft, cancelDraft, checkDraftStatus, finishDraft, generateDraft, settleDraftAttempt, startDraft } from './draft-schedule'
 import type { DraftResult } from './draft-schedule'
 import { draftPhase } from './draft-timing'
 import type { SavedDraft } from './workbook-session'
@@ -8,7 +8,12 @@ import type { Workbook } from './workbook'
 
 export function useDraftSchedule(workbook: Workbook | null, importing: boolean, selectedYear: number | undefined) {
   const [result, setResult] = useState<DraftResult>({ saved: null, failure: null })
-  const [searchSeconds, setSearchSeconds] = useState(120)
+  const [limit, setLimit] = useState(String(DEFAULT_SEARCH_SECONDS))
+  const searchSeconds = Number(limit)
+  const searchLimit = {
+    value: limit, onChange: setLimit,
+    invalid: !/^\d+$/.test(limit) || searchSeconds < 1 || searchSeconds > MAX_SEARCH_SECONDS,
+  }
   const [busy, setBusy] = useState(false)
   const [originYear, setOriginYear] = useState<number | null>(null)
   const [startedAt, setStartedAt] = useState<number | null>(null)
@@ -101,7 +106,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
   }, [updateResult])
   const canGenerate = canGenerateDraft(workbook, selectedYear, importing)
   async function generate() {
-    if (!workbook || !canGenerate || importing || active.current) return
+    if (!workbook || !canGenerate || importing || active.current || searchLimit.invalid) return
     const operation = {
       token: startDraft(), controller: new AbortController(), cancelled: false, invalidated: false,
       ready: false, finishing: false, reviewSignature: null as string | null,
@@ -150,7 +155,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
   }
   const visible = canGenerate && result.saved?.year === workbook?.target_year ? result.saved : null
   const onOriginYear = canGenerate && originYear === selectedYear
-  return { savedResult: result.saved, getSavedResult, restore, notice, searchSeconds, setSearchSeconds, draft: visible?.data ?? null, busy: busy && onOriginYear, pending: busy, cancelling: cancelling && onOriginYear, ready: ready && onOriginYear, phase, finishing: finishing && onOriginYear, error: onOriginYear ? error : '', failedAttempt: onOriginYear ? result.failure : null, canGenerate, generate, discard, cancelGeneration, finishGeneration, startedAt: onOriginYear ? startedAt : null, applyChange, canUndo: !!visible?.undo?.length,
+  return { savedResult: result.saved, getSavedResult, restore, notice, searchLimit, draft: visible?.data ?? null, busy: busy && onOriginYear, pending: busy, cancelling: cancelling && onOriginYear, ready: ready && onOriginYear, phase, finishing: finishing && onOriginYear, error: onOriginYear ? error : '', failedAttempt: onOriginYear ? result.failure : null, canGenerate, generate, discard, cancelGeneration, finishGeneration, startedAt: onOriginYear ? startedAt : null, applyChange, canUndo: !!visible?.undo?.length,
     cancelled: cancelled && onOriginYear, elapsedSeconds: visible?.elapsedSeconds ?? null }
 }
 export type DraftState = ReturnType<typeof useDraftSchedule>

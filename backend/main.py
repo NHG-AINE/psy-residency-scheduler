@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 if __package__:
     from .workbook_export import export_workbook
     from .workbook_rollover import prepare_next_workbook
-    from .scheduler import DraftCancelled, DraftSearch, draft_schedule
+    from .scheduler import DEFAULT_SOLVE_SECONDS, DraftCancelled, DraftSearch, draft_schedule
     from .draft_edits import DraftWarningBaselineRequired, validate_draft_change
     from .requirement_ledger import build_requirement_ledger, recorded_completion_months
     from .history_review import ReviewStore, evaluate_review
@@ -22,7 +22,7 @@ if __package__:
 else:
     from workbook_export import export_workbook
     from workbook_rollover import prepare_next_workbook
-    from scheduler import DraftCancelled, DraftSearch, draft_schedule
+    from scheduler import DEFAULT_SOLVE_SECONDS, DraftCancelled, DraftSearch, draft_schedule
     from draft_edits import DraftWarningBaselineRequired, validate_draft_change
     from requirement_ledger import build_requirement_ledger, recorded_completion_months
     from history_review import ReviewStore, evaluate_review
@@ -159,7 +159,7 @@ async def cancel_draft(token: str):
 
 
 class DraftRequest(RequirementLedgerRequest):
-    max_seconds: Literal[60, 120, 300, 600] = 120
+    max_seconds: int = Field(default=DEFAULT_SOLVE_SECONDS, strict=True, ge=1, le=600)
 
 
 class DraftBlockChange(BaseModel):
