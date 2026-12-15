@@ -40,6 +40,7 @@
   backdrop-filter: blur(12px);
 }
 .workspace-header > .button { anchor-name: --workbook; gap: 8px; }
+.workspace-header .issue-badge { padding: 1px 7px; min-width: 22px; }
 #workbook-menu, #mobile-filters {
   position: fixed;
   width: min(340px, calc(100vw - 32px));
@@ -143,6 +144,10 @@
 .workspace-main .year-range { font-size: 36px; margin-right: 10px; }
 .workspace-main .year-navigation { flex-wrap: wrap; }
 .workspace-main .year-navigation .muted { margin-left: 6px; }
+.resident-views { display: flex; gap: 4px; }
+.resident-views a { display: grid; place-items: center; min-height: 40px; padding-inline: 12px; border-radius: 999px; font-size: 13px; }
+.resident-views a[aria-current] { background: var(--color-primary); color: white; }
+.resident-views a:not([aria-current]):hover { background: var(--color-hairline); }
 .workspace-main .search-toolbar { gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--color-hairline); }
 .workspace-main .search-toolbar :is(input[type=search], select) { font-size: 13px; margin-top: 5px; border-color: var(--color-hairline-strong); }
 .workspace-main .search-field { max-width: 320px; }
@@ -175,15 +180,15 @@
 }
 @media (max-width: 980px) {
   .glass-nav a { min-height: 44px; padding-inline: 10px; }
-  .workspace-header > .button { width: 44px; height: 44px; padding: 0; }
-  .workspace-header > .button span { display: none; }
+  .workspace-header > .button { min-height: 44px; padding-inline: 14px; }
+}
+@media (min-width: 801px) and (max-width: 980px) {
+  .workspace-header > .button span:first-of-type { display: none; }
 }
 @media (max-width: 800px) {
   :root:has(.workspace-header) { --header-height: 118px; --gutter: 20px; }
   .workspace-header { min-height: 44px; }
   .workspace-controls { padding-top: calc(44px + 10px); }
-  .workspace-header > .button { width: auto; padding-inline: 14px; }
-  .workspace-header > .button span { display: inline; }
   .workspace-main { padding-top: calc(var(--header-height) + 16px); }
   .workspace-main .timetable-toolbar { margin-bottom: 16px; }
   .workspace-main .year-range { font-size: 30px; margin-right: 0; }
@@ -199,8 +204,9 @@
   .workspace-main .search-toolbar :is(input[type=search], select) { width: 100%; min-height: 44px; }
   .resident-count { min-height: 24px; }
 }
-@media (max-width: 380px) {
+@media (max-width: 440px) {
   .workspace-header .brand span + span { display: none; }
+  .glass-nav a { padding-inline: clamp(2px, 12.5vw - 38px, 10px); }
 }
 
 .wide-filters { display: contents; }
@@ -220,5 +226,5 @@
   .workspace-main .timetable-toolbar .button:not(.year-arrow) { padding-inline: 12px; }
 }
 @media (pointer: coarse), (max-width: 800px) {
-  .clear-filters, .glass-nav a { min-height: 44px; }
+  .clear-filters, .glass-nav a, .resident-views a { min-height: 44px; }
 }

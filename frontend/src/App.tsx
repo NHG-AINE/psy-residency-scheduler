@@ -35,7 +35,7 @@ import type { PostingBlock } from './lib/posting-blocks'
 
 import GlassNavigation, { WorkspaceLink } from './components/GlassNavigation'
 import { useWorkspace } from './lib/use-workspace'
-import { views } from './lib/navigation'
+import { primaryView, views } from './lib/navigation'
 import type { View } from './lib/navigation'
 import './workspace.css'
 
@@ -191,6 +191,14 @@ function matchesResident(query: string, name: string | null, mcr: string | null)
   return `${name || ''} ${mcr || ''}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
 }
 
+function importIssueCount(workbook: Workbook) {
+  return (workbook.issues?.length ?? 0) + workbook.warnings.length
+}
+
+function IssueBadge({ count }: { count: number }) {
+  return count > 0 ? <span className="badge issue-badge issue-badge-warning">{count}</span> : null
+}
+
 function ReviewPage({ active, children }: { active: boolean; children: ReactNode }) {
   const [visited, setVisited] = useState(false)
   if (!visited && !active) return null
@@ -204,7 +212,7 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
-  if (view === 'Issues') return <div className="review-content"><h2 className="issues-heading">Import issues <span className={`badge issue-badge ${(workbook.issues?.length || 0) + workbook.warnings.length > 0 ? 'issue-badge-warning' : 'issue-badge-neutral'}`} aria-label={`${(workbook.issues?.length || 0) + workbook.warnings.length} import issues`}>{(workbook.issues?.length || 0) + workbook.warnings.length}</span></h2>
+  if (view === 'Issues') return <div className="review-content"><h2 className="issues-heading">Import issues <IssueBadge count={importIssueCount(workbook)} /></h2>
     <ImportIssues issues={workbook.issues || []} warnings={workbook.warnings} />
   </div>
   if (view === 'History review') return <HistoricalPostingReview key={historyResident.visit} workbook={workbook} initialQuery={historyResident.query} />
@@ -779,6 +787,8 @@ export default function App() {
   }, [error, workbook])
   const [dragging, setDragging] = useState(false)
   const { view, page, visit } = useWorkspace(file)
+  const [importNoticeView, setImportNoticeView] = useState<View | null>(null)
+  if (importNoticeView && view !== importNoticeView) setImportNoticeView(null)
   const [query, setQuery] = useState('')
   const [level, setLevel] = useState('')
   const [sessionId, setSessionId] = useState(0)
@@ -939,6 +949,7 @@ export default function App() {
         warmAfterPaint.current = true
         draftMemory.discard()
         setSessionId(id => id + 1)
+        setImportNoticeView(importIssueCount(result) ? (session ? 'Timetable' : view) : null)
         setQuery(''); setLevel(''); setHistoryResident({ query: '', visit: 0 })
         if (session) visit('Timetable')
       }
@@ -960,6 +971,7 @@ export default function App() {
   }
   function selectYear(nextYear: number) {
     if (!file || activeImport.current || busy) return
+    setImportNoticeView(null)
     warmAfterPaint.current = false
     const cached = currentSession.current?.file === file ? workbookYears.current.get(nextYear) : undefined
     if (cached) {
@@ -979,7 +991,13 @@ export default function App() {
     requestAnimationFrame(() => browse.current?.focus())
   }
   const years = [...new Set(workbook?.available_years.map((item) => item.year) || [])].sort((a, b) => b - a)
-  const issueCount = workbook ? (workbook.issues?.length || 0) + workbook.warnings.length : 0
+  const issueCount = workbook && !openingWorkbook ? importIssueCount(workbook) : 0
+  const issueLabel = `${issueCount} import ${issueCount === 1 ? 'issue' : 'issues'}`
+  function reviewIssues() {
+    document.getElementById('workbook-menu')?.hidePopover()
+    visit('Issues', true)
+    page.current?.focus({ preventScroll: true })
+  }
   const fileSize = file && (file.size < 1024 * 1024 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / (1024 * 1024)).toFixed(1)} MB`)
   const workspace = !!workbook || openingWorkbook
   const timetableFilters = <>
@@ -1014,11 +1032,12 @@ export default function App() {
       <WorkspaceLink view="Timetable" visit={workbook ? visit : undefined} className="brand" aria-label="PSY Residency Scheduler home"><span className="brand-mark" aria-hidden="true">PSY</span><span>Residency scheduler</span></WorkspaceLink>
       {workspace && <>
         <div className="workspace-controls">
-          <GlassNavigation current={openingWorkbook ? 'Timetable' : view} issueCount={openingWorkbook ? 0 : issueCount} visit={visit} />
+          <GlassNavigation current={openingWorkbook ? 'Timetable' : view} visit={visit} />
         </div>
-        <button className="button button-secondary" aria-label="Workbook" popoverTarget="workbook-menu" onClick={() => setError('')}>
+        <button className="button button-secondary" aria-label={issueCount ? `Workbook, ${issueLabel}` : 'Workbook'} popoverTarget="workbook-menu" onClick={() => setError('')}>
           <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.3" fill="none" aria-hidden="true"><rect x="2" y="1.5" width="12" height="13" rx="2"/><path d="M2 6h12M2 10h12M6 6v8"/></svg>
           <span>Workbook</span>
+          <IssueBadge count={issueCount} />
         </button>
       </>}
     </header>
@@ -1028,6 +1047,9 @@ export default function App() {
         <div className="panel-heading"><h2 id="import-title">Workbook import</h2></div>
         <div className={`workbook-chooser ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); if (!busy) setDragging(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }} onDrop={(event) => { event.preventDefault(); setDragging(false); choose(Array.from(event.dataTransfer.files)) }}>
           <div className="upload-copy">{file ? <><h3 className="filename">{file.name}</h3><p>{fileSize} · Imported for {workbook?.target_year}–{workbook && workbook.target_year + 1}</p><p>Remove clears the workbook and draft. History review decisions are kept.</p></> : <><h3>Start with your programme workbook</h3><p>Choose or drop one .xlsx workbook, up to 10 MB.</p></>}</div>
+          {workbook && <WorkspaceLink view="Issues" visit={reviewIssues} className="flex min-h-11 items-center justify-between text-[13px] font-medium hover:underline">
+            Review import issues <IssueBadge count={issueCount} />
+          </WorkspaceLink>}
           <div className="upload-actions"><input ref={input} type="file" accept=".xlsx" hidden disabled={busy || !!exporting} aria-label="Programme workbook" onChange={(event) => { choose(Array.from(event.target.files || [])); event.target.value = '' }} /><button ref={browse} className="button" type="button" disabled={busy || !!exporting} aria-describedby={error ? 'import-error' : undefined} onClick={() => input.current?.click()}>{file ? 'Replace workbook' : 'Choose workbook'}</button>{file && <button className="button button-secondary" type="button" disabled={busy || !!exporting} onClick={removeWorkbook}>Remove</button>}</div>
         </div>
       </section>}
@@ -1037,9 +1059,22 @@ export default function App() {
         {storageError && <p role="status" className="error-message">{storageError}</p>}
         {error && <p id="import-error" role="alert" className="error-message">{error}{file && ` Still using ${file.name} (${fileSize}).`}</p>}
       </div>
+      <div role="status">
+        {importNoticeView && issueCount > 0 && view !== 'Issues' && !error && <div className="mb-4 flex w-fit items-center gap-2 rounded-lg bg-[#fff1dc] px-3 py-2 text-[13px] text-warning">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M8 4v5m0 1.5V12"/></svg>
+          <WorkspaceLink view="Issues" visit={reviewIssues} className="font-medium underline">Review {issueLabel}</WorkspaceLink>
+        </div>}
+      </div>
       {(workbook || busy) && <section ref={review} key={sessionId} style={{ minHeight: loading === 'year' ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
         {workbook && !openingWorkbook && view !== 'Timetable' && <div className="timetable-toolbar">
-          <h1 className="year-range">{view}</h1><span className="muted">Jul {year} – Jun {(year ?? workbook.target_year) + 1}</span>
+          <div className="year-navigation">
+            <h1 className="year-range">{primaryView(view) ?? view}</h1>
+            {primaryView(view) === 'Residents' && <nav className="resident-views" aria-label="Resident views">
+              <WorkspaceLink view="Residents" visit={visit} aria-current={view === 'Residents' ? 'page' : undefined}>Directory</WorkspaceLink>
+              <WorkspaceLink view="History review" visit={visit} aria-current={view === 'History review' ? 'page' : undefined}>History review</WorkspaceLink>
+            </nav>}
+          </div>
+          <span className="muted">{view === 'History review' ? 'All planning years' : `Jul ${year} – Jun ${(year ?? workbook.target_year) + 1}`}</span>
         </div>}
         {openingWorkbook ? <>
           <div className="timetable-toolbar" inert>

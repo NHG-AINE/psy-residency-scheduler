@@ -1,5 +1,5 @@
 ﻿import { useLayoutEffect, useRef, type ComponentProps } from 'react'
-import { pageUrl, views } from '../lib/navigation'
+import { pageUrl, primaryView, primaryViews } from '../lib/navigation'
 import type { View } from '../lib/navigation'
 
 // Displace the scrolling backdrop near the rim. The text sits above the filter.
@@ -19,13 +19,15 @@ export function WorkspaceLink({ view, visit, ...props }: ComponentProps<'a'> & {
   }} />
 }
 
-export default function GlassNavigation({ issueCount, current, visit }: {
-  issueCount: number; current: View; visit: (page: View) => void
+export default function GlassNavigation({ current, visit }: {
+  current: View; visit: (page: View) => void
 }) {
+  const active = primaryView(current)
   const nav = useRef<HTMLElement>(null)
   // Keep the live centre and velocity when another link is clicked mid-flight.
   const motion = useRef({ x: 0, velocity: 0, width: 0 })
   useLayoutEffect(() => {
+    if (!active) return
     const track = nav.current!
     const lens = track.querySelector<HTMLElement>('.nav-lens')!
     const link = track.querySelector<HTMLElement>('[aria-current]')!
@@ -68,7 +70,7 @@ export default function GlassNavigation({ issueCount, current, visit }: {
     observer.observe(link)
     move()
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
-  }, [current])
+  }, [active])
   return <nav className="view-nav glass-nav" ref={nav} aria-label="Workbook views"
     onPointerMove={event => {
       const track = event.currentTarget
@@ -91,9 +93,9 @@ export default function GlassNavigation({ issueCount, current, visit }: {
         <feDisplacementMap in="SourceGraphic" in2="edge" scale="24" xChannelSelector="R" yChannelSelector="G" />
       </filter>
     </svg>
-    <span className="nav-lens" aria-hidden="true" />
-    {views.map(view => <WorkspaceLink key={view} view={view} visit={visit} aria-current={current === view ? 'page' : undefined}>
-      {view}{view === 'Issues' && issueCount > 0 ? ` (${issueCount})` : ''}
+    {active && <span className="nav-lens" aria-hidden="true" />}
+    {primaryViews.map(view => <WorkspaceLink key={view} view={view} visit={visit} aria-current={current === view ? 'page' : active === view ? 'true' : undefined}>
+      {view}
     </WorkspaceLink>)}
   </nav>
 }

@@ -173,7 +173,6 @@
   .issues-heading { @apply flex items-center gap-2; }
   .issue-badge { @apply inline-flex min-w-7 items-center justify-center font-medium; }
   .issue-badge-warning { background: #fff4d6; color: #805510; border-color: #ead49b; }
-  .issue-badge-neutral { background: #efeeec; color: #625e59; border-color: #dedbd7; }
   .workbook-warning { @apply py-4; }
   .posting-tabs { @apply border-t-0 px-0; }
   .posting-filters { @apply flex flex-wrap items-end gap-4 py-5; }
