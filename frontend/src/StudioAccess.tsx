@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import App from './App'
+import { pageUrl, readView } from './lib/navigation'
 import nhg from './assets/nhg-health.png'
 import './StudioAccess.css'
 
@@ -68,14 +69,21 @@ function showAccessUrl() {
 // Development-only interaction. The workspace restores its session when mounted.
 export default function StudioAccess() {
   const [unlocked, setUnlocked] = useState(false)
-  useEffect(() => {
+  const [destination, setDestination] = useState(() => pageUrl(readView()) + window.location.hash)
+  useLayoutEffect(() => {
     if (unlocked) return
+    showAccessUrl()
     window.addEventListener('popstate', showAccessUrl)
     return () => window.removeEventListener('popstate', showAccessUrl)
   }, [unlocked])
 
+  function unlock() {
+    window.history.replaceState(null, '', destination)
+    setUnlocked(true)
+  }
+
   function logout() {
-    showAccessUrl()
+    setDestination('/schedule')
     setUnlocked(false)
   }
 
@@ -85,7 +93,7 @@ export default function StudioAccess() {
     <section className="workspace-panel studio-panel grid w-full max-w-[880px] grid-cols-2">
       <SchedulePrint />
       <div className="studio-form self-center p-10">
-        <PasswordForm unlock={() => setUnlocked(true)} />
+        <PasswordForm unlock={unlock} />
       </div>
     </section>
   </main>
