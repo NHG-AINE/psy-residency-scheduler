@@ -17,7 +17,7 @@ test('uploads the file and target year as multipart without overriding its bound
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     assert.equal(url, '/api/import')
     assert.equal(init.method, 'POST')
-    assert.equal(init.headers, undefined)
+    assert.equal(new Headers(init.headers).has('Content-Type'), false)
     assert.ok(init.signal instanceof AbortSignal)
     assert.equal(init.signal.aborted, false)
     const body = init.body as FormData

@@ -1,3 +1,7 @@
+#access::-ms-reveal {
+  display: none;
+}
+
 .print-stack {
   position: absolute;
   inset: 65% 12% 0;

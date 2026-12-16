@@ -1,3 +1,4 @@
+import { apiFetch } from './auth.ts'
 import { isWorkbook } from './workbook.ts'
 import type { Source, Workbook } from './workbook'
 
@@ -136,7 +137,7 @@ export function writeReviewStore(storage: Pick<Storage, 'setItem'>, store: Revie
 
 export async function evaluateHistory(workbook: Workbook, store: ReviewStore, signal?: AbortSignal, scope: 'history' | 'schedule' = 'history'): Promise<HistoryReview> {
   let response: Response
-  try { response = await fetch('/api/history-review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workbook, store, scope }), signal }) } catch {
+  try { response = await apiFetch('/api/history-review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workbook, store, scope }), signal }) } catch {
     throw new Error('Could not reach the backend for history review. Check the connection and retry.')
   }
   const data = await response.json().catch(() => null)
@@ -157,7 +158,7 @@ export async function prepareYear(workbook: Workbook, target_year: number, store
   const { annual_sheets, requests, postings } = workbook
   let response: Response
   try {
-    response = await fetch('/api/prepare-year', {
+    response = await apiFetch('/api/prepare-year', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ target_year, annual_sheets, requests, postings, store },
         (key, value) => computedImportFields.has(key) ? undefined : value),

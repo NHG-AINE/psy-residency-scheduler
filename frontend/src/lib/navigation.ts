@@ -31,11 +31,15 @@ export function readView(address = window.location.href) {
   return pathView(url) ?? views.find(view => slug(view) === legacy) ?? 'Schedule'
 }
 
+export function workspaceDestination(address = window.location.href) {
+  return pageUrl(readView(address), address) + new URL(address).hash
+}
+
 export function workspaceNavigation(browser: Window) {
   const current = () => readView(browser.location.href)
   const initial = new URL(browser.location.href)
   if (initial.searchParams.has('view') || /\/timetable\/*$/.test(initial.pathname)) {
-    browser.history.replaceState(browser.history.state, '', pageUrl(current(), initial.href) + initial.hash)
+    browser.history.replaceState(browser.history.state, '', workspaceDestination(initial.href))
   }
   return {
     current,

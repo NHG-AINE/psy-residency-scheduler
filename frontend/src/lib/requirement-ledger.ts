@@ -1,3 +1,4 @@
+import { apiFetch } from './auth.ts'
 import type { Source, Workbook, WorkbookSource } from './workbook'
 import type { CatalogueEntry, ReviewStore } from './history-review'
 
@@ -29,7 +30,7 @@ export type RequirementLedger = {
 export async function evaluateRequirements(workbook: Workbook, store: ReviewStore, signal?: AbortSignal): Promise<RequirementLedger> {
   let response: Response
   try {
-    response = await fetch('/api/requirement-ledger', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workbook, store }), signal })
+    response = await apiFetch('/api/requirement-ledger', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workbook, store }), signal })
   } catch {
     throw new Error('Could not reach the backend for requirements. Check the connection and retry.')
   }
