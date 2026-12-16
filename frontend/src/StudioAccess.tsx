@@ -1,6 +1,7 @@
-import { useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { authEvents, endSession, login, watchSession } from './lib/auth'
 import App from './App'
-import { pageUrl, readView } from './lib/navigation'
+import { workspaceDestination } from './lib/navigation'
 import nhg from './assets/nhg-health.png'
 import './StudioAccess.css'
 
@@ -11,7 +12,7 @@ const rows = [[3, 3, 2, 4], [2, 4, 3, 3], [4, 2, 4, 2], [3, 2, 3, 4], [2, 3, 6, 
 function SchedulePrint() {
   return <div className="studio-print relative min-h-[490px] overflow-hidden bg-surface-strong p-9">
     <img src={nhg} alt="NHG Health" className="w-20" />
-    <h1 className="mt-7 mb-40 font-display text-[66px] leading-[.91] tracking-tight">Psychiatry<br />Residency</h1>
+    <h1 className="mt-7 mb-40 font-display text-[66px] leading-[.91] tracking-tight">Residency<br />Scheduler</h1>
     <div className="print-stack" aria-hidden="true"
       onPointerDown={event => {
         if (event.pointerType !== 'touch') return
@@ -33,67 +34,128 @@ function SchedulePrint() {
   </div>
 }
 
-function PasswordForm({ unlock }: { unlock: () => void }) {
+function PasswordForm({ unlock }: { unlock: (deadline: number) => void }) {
   const [visible, setVisible] = useState(false)
-  const [invalid, setInvalid] = useState(false)
-  return <form autoComplete="off" onSubmit={event => {
+  const [error, setError] = useState<'credentials' | 'unavailable'>()
+  const [pending, setPending] = useState(false)
+  return <form onSubmit={async event => {
     event.preventDefault()
-    if (new FormData(event.currentTarget).get('password') === 'demo') unlock()
-    else setInvalid(true)
+    if (pending) return
+    const password = String(new FormData(event.currentTarget).get('password'))
+    setPending(true)
+    setError(undefined)
+    try {
+      const deadline = await login(password)
+      if (deadline) unlock(deadline)
+      else setError('credentials')
+    } catch {
+      setError('unavailable')
+    } finally {
+      setPending(false)
+    }
   }}>
     <label htmlFor="access">Password</label>
     <div className="mt-2 grid gap-5">
       <div className="relative">
         <input id="access" type={visible ? 'text' : 'password'} required name="password"
           className="h-11 w-full rounded-lg border border-[#938c84] bg-surface pl-3 pr-16"
-          aria-invalid={invalid} aria-describedby={invalid ? 'access-error' : undefined} onChange={() => setInvalid(false)} />
+          autoComplete="current-password" disabled={pending}
+          aria-invalid={error === 'credentials'} aria-describedby={error ? 'access-error' : undefined} onChange={() => setError(undefined)} />
         <button type="button" className="absolute inset-y-0 right-0 px-3 text-[13px] font-medium text-body hover:underline"
           onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>
       </div>
-      <button className="button min-h-11">Continue</button>
+      <button className="button min-h-11" disabled={pending}>{pending ? 'Signing in…' : 'Continue'}</button>
     </div>
-    {invalid && <p id="access-error" role="alert" className="mt-3 flex items-start gap-2 rounded-lg bg-[#fff0ee] px-3 py-2 text-[13px] text-[#9f352e]">
-      <svg aria-hidden="true" className="mt-0.5 size-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-        <circle cx="8" cy="8" r="7" />
-        <path d="M8 4v5m0 1.5V12" />
-      </svg>
-      Incorrect password. Try again.
-    </p>}
+    {error && <AccessError message={error === 'credentials'
+      ? 'Incorrect password. Try again.'
+      : 'Sign-in is temporarily unavailable. Check your connection and try again.'} />}
   </form>
+}
+
+function AccessError({ message }: { message: string }) {
+  return <p id="access-error" role="alert" className="mt-3 flex items-start gap-2 rounded-lg bg-[#fff0ee] px-3 py-2 text-[13px] text-[#9f352e]">
+    <svg aria-hidden="true" className="mt-0.5 size-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <circle cx="8" cy="8" r="7" />
+      <path d="M8 4v5m0 1.5V12" />
+    </svg>
+    {message}
+  </p>
 }
 
 function showAccessUrl() {
   window.history.replaceState(null, '', '/')
 }
 
-// Development-only interaction. The workspace restores its session when mounted.
 export default function StudioAccess() {
-  const [unlocked, setUnlocked] = useState(false)
-  const [destination, setDestination] = useState(() => pageUrl(readView()) + window.location.hash)
+  const [deadline, setDeadline] = useState<number>()
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [logoutFailed, setLogoutFailed] = useState(false)
+  const destination = useRef(workspaceDestination())
+
+  useEffect(() => watchSession(unlock, lock), [])
+
   useLayoutEffect(() => {
-    if (unlocked) return
+    if (deadline !== 0) return
     showAccessUrl()
     window.addEventListener('popstate', showAccessUrl)
     return () => window.removeEventListener('popstate', showAccessUrl)
-  }, [unlocked])
+  }, [deadline])
 
-  function unlock() {
-    window.history.replaceState(null, '', destination)
-    setUnlocked(true)
+  function unlock(expiry: number) {
+    if (expiry) window.history.replaceState(null, '', destination.current)
+    setDeadline(expiry)
   }
 
-  function logout() {
-    setDestination('/schedule')
-    setUnlocked(false)
+  function lock(next = '/schedule') {
+    destination.current = next
+    setDeadline(0)
   }
 
-  if (unlocked) return <App onLogout={logout} />
+  useEffect(() => {
+    if (!deadline) return
+    const expire = () => lock(workspaceDestination())
+    const timer = window.setTimeout(expire, deadline - Date.now())
+    const checkExpiry = () => { if (Date.now() >= deadline) expire() }
+    window.addEventListener('pageshow', checkExpiry)
+    document.addEventListener('visibilitychange', checkExpiry)
+    authEvents.addEventListener('expired', expire)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('pageshow', checkExpiry)
+      document.removeEventListener('visibilitychange', checkExpiry)
+      authEvents.removeEventListener('expired', expire)
+    }
+  }, [deadline])
 
-  return <main className="site-main grid min-h-svh place-items-center py-6" aria-label="Psychiatry Residency Scheduler access">
+  async function logout() {
+    setLoggingOut(true)
+    lock()
+    try {
+      await endSession()
+      const channel = new BroadcastChannel('scheduler-access')
+      channel.postMessage('logout')
+      channel.close()
+      setLogoutFailed(false)
+    } catch {
+      setLogoutFailed(true)
+    } finally {
+      setLoggingOut(false)
+    }
+  }
+
+  if (deadline === undefined || loggingOut) return <main className="grid min-h-svh place-items-center" role="status">
+    {loggingOut ? 'Signing out…' : 'Checking access…'}
+  </main>
+  if (deadline) return <App onLogout={logout} />
+
+  return <main className="site-main grid min-h-svh place-items-center py-6" aria-label="Residency Scheduler access">
     <section className="workspace-panel studio-panel grid w-full max-w-[880px] grid-cols-2">
       <SchedulePrint />
       <div className="studio-form self-center p-10">
-        <PasswordForm unlock={unlock} />
+        {logoutFailed ? <div>
+          <AccessError message="Sign out failed. Your session may still be active." />
+          <button className="button mt-5 min-h-11" onClick={logout}>Retry sign out</button>
+        </div> : <PasswordForm unlock={unlock} />}
       </div>
     </section>
   </main>

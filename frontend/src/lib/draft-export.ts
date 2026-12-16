@@ -1,3 +1,4 @@
+import { apiFetch } from './auth.ts'
 import type { DraftSchedule } from './draft-schedule'
 import type { ReviewStore } from './history-review'
 
@@ -5,7 +6,7 @@ async function requestExport(path: string, form: FormData, signal?: AbortSignal)
   let response: Response
   try {
     const timeout = AbortSignal.timeout(60_000)
-    response = await fetch(path, { method: 'POST', body: form, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    response = await apiFetch(path, { method: 'POST', body: form, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
   } catch {
     throw new Error('Could not export Excel. Check the connection and retry.')
   }

@@ -1,3 +1,4 @@
+import { apiFetch } from './auth.ts'
 export type WorkbookSource = { sheet: string; row: number; column?: string; kind?: never; slot_id?: never }
 export type Source = WorkbookSource | { kind: 'intake_placeholder'; slot_id: string; sheet?: never; row?: never; column?: never }
 export type Month = { month: string; date_range_text: string | null; source: Source }
@@ -55,7 +56,7 @@ export async function importWorkbook(file: File, year?: number, signal?: AbortSi
   let response: Response
   try {
     const timeout = AbortSignal.timeout(30_000)
-    response = await fetch('/api/import', { method: 'POST', body, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+    response = await apiFetch('/api/import', { method: 'POST', body, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
   } catch (error: unknown) {
     signal?.throwIfAborted()
     if (error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
