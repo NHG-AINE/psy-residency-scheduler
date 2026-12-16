@@ -2,6 +2,39 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { apiFetch, authEvents, checkSession, endSession, login, watchSession } from '../src/lib/auth.ts'
 import { workspaceDestination } from '../src/lib/navigation.ts'
+import { evaluateHistory } from '../src/lib/history-review.ts'
+import type { Workbook } from '../src/lib/workbook.ts'
+
+test('history review explains hosting size errors and preserves backend guidance', async t => {
+  const responses = [
+    new Response('Payload Too Large', { status: 413 }),
+    Response.json({ error: { code: 'FUNCTION_PAYLOAD_TOO_LARGE' } }, { status: 413 }),
+    Response.json({ detail: 'Workbook exceeds the decoded limit.' }, { status: 413 }),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  const review = () => evaluateHistory({} as Workbook, { version: 1, decisions: [] })
+  await assert.rejects(review, /too large.*smaller/i)
+  await assert.rejects(review, /too large.*smaller/i)
+  await assert.rejects(review, /decoded limit/i)
+})
+
+test('large workbook requests fit the hosting limit, preserve history and forward the abort signal', async t => {
+  const signal = new AbortController().signal
+  const body = JSON.stringify({ workbook: { histories: Array(100000).fill({ month: '2025-06', value: 'Community Psychiatry' }) } })
+  assert.ok(body.length > 4_500_000)
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const headers = new Headers(init.headers)
+    assert.equal(headers.get('Content-Encoding'), 'gzip')
+    assert.equal(headers.get('X-Scheduler'), '1')
+    assert.equal(init.signal, signal)
+    const bytes = await new Response(init.body).blob()
+    assert.ok(bytes.size < 4_500_000)
+    const decoded = await new Response(bytes.stream().pipeThrough(new DecompressionStream('gzip'))).text()
+    assert.ok(decoded === body)
+    return new Response(null, { status: 200 })
+  })
+  await apiFetch('/api/history-review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, signal })
+})
 
 test('login sends password only in the same-origin POST and measures expiry from request start', async t => {
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {

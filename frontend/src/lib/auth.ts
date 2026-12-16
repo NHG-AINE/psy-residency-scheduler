@@ -3,7 +3,19 @@ export const authEvents = new EventTarget()
 export async function apiFetch(path: string, options: RequestInit) {
   const headers = new Headers(options.headers)
   headers.set('X-Scheduler', '1')
-  const response = await fetch(path, { ...options, headers, mode: 'same-origin' })
+  let { body } = options
+  if (typeof body === 'string' && body.length >= 256 * 1024 && headers.get('Content-Type') === 'application/json'
+    && typeof CompressionStream !== 'undefined') {
+    const compressed = new Blob([body]).stream().pipeThrough(new CompressionStream('gzip'), { signal: options.signal ?? undefined })
+    body = await new Response(compressed).blob()
+    headers.set('Content-Encoding', 'gzip')
+  }
+  const response = await fetch(path, { ...options, body, headers, mode: 'same-origin' })
+  if (response.status === 413) {
+    const error = await response.clone().json().catch(() => null)
+    if (typeof error?.detail === 'string' && error.detail.trim()) return response
+    return Response.json({ detail: 'Workbook data is too large for this server. Try a smaller workbook.' }, { status: 413 })
+  }
   if (response.status === 401 && path !== '/api/auth/login') {
     authEvents.dispatchEvent(new Event('expired'))
   }

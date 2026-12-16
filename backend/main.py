@@ -1,4 +1,5 @@
 import json
+import zlib
 from urllib.parse import quote
 from fastapi.responses import JSONResponse, Response
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -10,6 +11,7 @@ from time import monotonic
 from uuid import uuid4
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
 
 if __package__:
     from . import auth
@@ -30,9 +32,42 @@ else:
     from history_review import ReviewStore, evaluate_review
     from workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, prepare_year
 
+MAX_JSON_BYTES = 32 * 1024 * 1024
+
+
+def decode_workbook_json(content: bytes) -> bytes:
+    decoder = zlib.decompressobj(wbits=16 + zlib.MAX_WBITS)
+    try:
+        body = decoder.decompress(content, MAX_JSON_BYTES + 1)
+    except zlib.error as exc:
+        raise HTTPException(400, "Invalid gzip workbook data.") from exc
+    if len(body) > MAX_JSON_BYTES:
+        raise HTTPException(413, "Workbook data is too large after decompression. Try a smaller workbook.")
+    if not decoder.eof or decoder.unused_data:
+        raise HTTPException(400, "Invalid gzip workbook data.")
+    return body
+
+
+class GzipJsonRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            if request.headers.get("content-encoding", "").lower() == "gzip" and (
+                request.headers.get("content-type", "").partition(";")[0].strip().lower() == "application/json"
+            ):
+                # Replace the cached body before FastAPI parses JSON and validates the request model.
+                request._body = await run_in_threadpool(decode_workbook_json, await request.body())
+            return await handler(request)
+
+        return handle
+
+
 app = FastAPI(title="PSY Residency Scheduler API")
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=3)
 app.middleware("http")(auth.protect)
 app.include_router(auth.router)
+app.router.route_class = GzipJsonRoute
 
 
 @app.get("/api/health")
