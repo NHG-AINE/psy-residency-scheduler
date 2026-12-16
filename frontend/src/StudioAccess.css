@@ -2,6 +2,23 @@
   display: none;
 }
 
+.studio-print h1[data-font="loading"] { opacity: 0; }
+.studio-print h1[data-font="fallback"] { font-family: Georgia, serif; }
+
+.access-loader {
+  position: relative;
+  display: grid;
+  justify-items: center;
+}
+.access-loader > div {
+  position: absolute;
+  top: calc(100% + 14px);
+  white-space: nowrap;
+  font-size: 32px;
+  line-height: 1;
+  letter-spacing: -.025em;
+}
+
 .print-stack {
   position: absolute;
   inset: 65% 12% 0;
@@ -42,6 +59,20 @@
   .studio-form { padding-block: 16px; }
 }
 @media (prefers-reduced-motion: no-preference) {
+  .access-loader { animation: access-show .3s ease-in-out; }
+  .access-loader[data-stage="fading"] { animation: access-hide .3s ease-in-out forwards; }
+  .access-loader > div { animation: access-show .5s ease-in-out; }
+  .access-loader svg > g {
+    transform-origin: 18px 31px;
+    animation: gather-paper 2.6s cubic-bezier(.45,0,.2,1) infinite;
+  }
+  .access-loader svg > g:first-child { --gather: 21deg; --fan: -8deg; }
+  .access-loader svg > g:last-child { --gather: -20deg; --fan: 8deg; }
+  .access-arrival { animation: access-show .25s ease-out; }
+  .studio-print h1:not([data-font="loading"]) > span {
+    animation: arrive-heading .8s cubic-bezier(.18,.78,.21,1) backwards, fade-heading .8s ease-in-out backwards;
+  }
+  .studio-print h1:not([data-font="loading"]) > span:last-child { animation-delay: 110ms; }
   .print-stack > div {
     animation: arrive-paper .8s cubic-bezier(.18,.78,.21,1) backwards;
     transition: transform .55s cubic-bezier(.2,.86,.26,1), box-shadow .5s;
@@ -60,6 +91,18 @@
       box-shadow: 0 1px 2px #273a5030, 2px 6px 14px #253b5640;
     }
   }
+}
+@keyframes access-show { from { opacity: 0; } }
+@keyframes access-hide { to { opacity: 0; } }
+@keyframes gather-paper {
+  0%, 100% { transform: rotate(var(--gather)); }
+  50% { transform: rotate(var(--fan)); }
+}
+@keyframes arrive-heading {
+  from { transform: translateY(.15em); }
+}
+@keyframes fade-heading {
+  from { opacity: 0; }
 }
 @keyframes arrive-paper {
   from { transform: translateY(210px) rotate(-15deg); }
