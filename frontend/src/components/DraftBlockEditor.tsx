@@ -4,7 +4,7 @@ import type { DraftChangeIssue, DraftChangeResult, DraftEditOption } from '../li
 import type { DraftBlock } from '../lib/use-draft-block-editing'
 import { sameSource } from '../lib/workbook'
 import type { Source } from '../lib/workbook'
-import { PostingStatus } from './TimetableGrid'
+import { PostingStatus } from './ScheduleGrid'
 import { draftWarningLines } from '../lib/draft-warning-copy'
 
 function positionPanel(panel: HTMLElement, anchor: HTMLElement) {

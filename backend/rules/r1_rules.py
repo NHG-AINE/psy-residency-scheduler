@@ -207,7 +207,7 @@ def grouped_preferences(model, groups, distribution_score, planning_months=()):
 def ratio_relaxation(candidates, active_intake, planning_months, distribution_score, capacity=None):
     """A superset of full-model choices: omit destinations and later-year constraints.
 
-    Every full timetable projects to a choice here, so this model's proven
+    Every full schedule projects to a choice here, so this model's proven
     ratio bound is safe for the full model. Never use its assignments there.
     Identical projected choice sets use counts instead of individual assignments.
     """

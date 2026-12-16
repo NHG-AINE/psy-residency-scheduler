@@ -18,8 +18,8 @@ test('workbook links open the requested view without leaking the previous anchor
   assert.equal(readView(link), 'History review')
   assert.equal(pageUrl('Requests', 'https://example.org/scheduler/history-review/?lang=en#main'), 'https://example.org/scheduler/requests?lang=en')
   assert.equal(readView('https://example.org/residents/'), 'Residents')
-  assert.equal(readView('https://example.org/'), 'Timetable')
-  assert.equal(readView('https://example.org/?view=unknown'), 'Timetable')
+  assert.equal(readView('https://example.org/'), 'Schedule')
+  assert.equal(readView('https://example.org/?view=unknown'), 'Schedule')
 })
 
 test('legacy links are replaced in place, then Back and Forward restore each distinct page', () => {

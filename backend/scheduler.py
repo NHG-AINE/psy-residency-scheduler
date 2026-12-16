@@ -216,9 +216,9 @@ def _weighted_posting_balance(model, counts, weights, maximum, name):
 
 
 def _posting_balance_relaxation(year_totals, r5_totals, weights):
-    """Project full timetables to monthly counts, omitting all coupling rules.
+    """Project full schedules to monthly counts, omitting all coupling rules.
 
-    Each full timetable has these fixed active-month totals. Omitting block,
+    Each full schedule has these fixed active-month totals. Omitting block,
     request and institution rules can only lower its optimum. Repeated totals
     use the cheapest monthly distribution, which can only lower their sum.
     Only the certified objective bound is used; assignments are discarded.
@@ -571,7 +571,7 @@ def _allocation_relaxation(projections, scores, deadline, *, candidates, active_
     """Bound allocation in each training year and propose choices for a full check."""
     if sum(projections.posting_balance_minima.values()) != scores["posting_balance"]:
         return None, []
-    # Leave time to check the proposed choices on the full timetable.
+    # Leave time to check the proposed choices on the full schedule.
     solve_until = deadline - 2
     bound, pins = 0, []
     for year, projection in projections.years.items():
@@ -789,7 +789,7 @@ def _hint_solution(model, variables, solver):
 
 
 def _verify_bound(model, objective, bound, pinned, deadline, cancel, search):
-    """Check a suggested timetable with all hard rules and earlier scores."""
+    """Check a suggested schedule with all hard rules and earlier scores."""
     repair = model.clone()
     repair.clear_hints()
     repair.clear_objective()
@@ -1299,7 +1299,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
     result["capacity_coverage_notes"] = []
     retained_entries = []
     retained_potential = {}
-    for entry in evaluate_review(workbook, reviewstore, scope="timetable")["entries"]:
+    for entry in evaluate_review(workbook, reviewstore, scope="schedule")["entries"]:
         source = entry["sources"][0]
         person = next((p for p in workbook["residents"] if all(p["source"].get(k) == source.get(k) for k in ("sheet", "row"))), None)
         if person is None:

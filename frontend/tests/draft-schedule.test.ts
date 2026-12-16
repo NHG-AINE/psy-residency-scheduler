@@ -13,8 +13,8 @@ import type { Resident, Workbook } from '../src/lib/workbook.ts'
 
 const resident: Resident = {
   name: 'Example', mcr: 'SYN001', residency_year: 'R1,R2', intake: '2026', mom_number: null, email: null, remarks: null,
-  source: { sheet: 'Timetable', row: 3 },
-  postings: ['posting', 'loa', 'posting', 'blank'].map((status, index) => ({ month: `2027-${7 + index}`.replace('-7', '-07').replace('-8', '-08').replace('-9', '-09'), status: status as 'posting' | 'loa' | 'blank', value: index === 1 ? 'LOA' : 'IMH Inpatient Psychiatry', source: { sheet: 'Timetable', row: 3, column: String(index) } })),
+  source: { sheet: 'Schedule', row: 3 },
+  postings: ['posting', 'loa', 'posting', 'blank'].map((status, index) => ({ month: `2027-${7 + index}`.replace('-7', '-07').replace('-8', '-08').replace('-9', '-09'), status: status as 'posting' | 'loa' | 'blank', value: index === 1 ? 'LOA' : 'IMH Inpatient Psychiatry', source: { sheet: 'Schedule', row: 3, column: String(index) } })),
 }
 const draft: DraftSchedule = {
   status: 'feasible', cutoff: '2027-06', blockers: [], residents: [{ source: resident.source, name: resident.name, mcr: resident.mcr, carryforward: [],
@@ -64,7 +64,7 @@ test('editor choices combine recorded years, separate core from elective, and re
 })
 
 test('overlay changes only solver posting months, preserves evidence and discard restores original cells', () => {
-  const other = { ...resident, source: { sheet: 'Timetable', row: 4 } }
+  const other = { ...resident, source: { sheet: 'Schedule', row: 4 } }
   const placeholder = { ...resident, source: { kind: 'intake_placeholder' as const, slot_id: '2027-01' } }
   const workbook = { residents: [resident, other, placeholder], histories: ['original'], requests: ['original'] } as unknown as Workbook
   const before = structuredClone(workbook)
@@ -112,7 +112,7 @@ test('generated intake slots match only their synthetic identity and blockers re
   const label = draftBlockerLabel({ code: 'conflicting_month_evidence', sources: [resident.postings[0].source, resident.postings[1].source], month: '2027-07' }, workbook)
   assert.match(label, /Review conflicting records for this month/)
   assert.match(label, /Example/)
-  assert.equal(label.split('Timetable').length - 1, 1, 'repeated cell sources collapse to one row reference')
+  assert.equal(label.split('Schedule').length - 1, 1, 'repeated cell sources collapse to one row reference')
 })
 
 test('draft request sends the original workbook, saved decisions and cancellation signal and reports backend failures', async (context) => {
@@ -143,7 +143,7 @@ test('draft request sends the original workbook, saved decisions and cancellatio
 
 test('draft groups recorded years before R1 routes, preserving ties and original data', () => {
   const years = ['R1', 'R2', 'R1', 'R1', 'R1', 'R1', 'R1,R2', 'R3', 'R2,R3', null, 'R5', 'R4']
-  const people: Resident[] = years.map((year, index) => ({ ...resident, residency_year: year, name: `Resident ${index}`, source: { sheet: 'Timetable', row: index + 1 } }))
+  const people: Resident[] = years.map((year, index) => ({ ...resident, residency_year: year, name: `Resident ${index}`, source: { sheet: 'Schedule', row: index + 1 } }))
   people[3] = { ...people[3], source: { kind: 'intake_placeholder', slot_id: '2027-01' } }
   const routes = ['NUH', undefined, 'TTSH/NNI', 'SGH', 'SGH', 'Unknown', 'SGH']
   const result = { ...draft, residents: people.flatMap((person, index) => routes[index] ? [{ ...draft.residents[0], source: person.source, route: routes[index] }] : []) }
@@ -155,7 +155,7 @@ test('draft groups recorded years before R1 routes, preserving ties and original
 
 test('projected R-years sort and filter catch-up and advanced months without changing recorded labels', () => {
   const advancing: Resident = { ...resident, residency_year: 'R4' }
-  const peer: Resident = { ...advancing, source: { sheet: 'Timetable', row: 8 } }
+  const peer: Resident = { ...advancing, source: { sheet: 'Schedule', row: 8 } }
   const projection: DraftSchedule = { ...draft, residents: [{ ...draft.residents[0], projected_year: 'R4,R5',
     months: [
       { month: advancing.postings[0].month, status: 'posting', label: 'TTSH Continuity Clinic', target: { category: 'core', residency_year: 'R3' } },
@@ -176,7 +176,7 @@ test('projected R-years sort and filter catch-up and advanced months without cha
 })
 
 test('no successful draft preserves workbook order', () => {
-  const people = [resident, { ...resident, source: { sheet: 'Timetable', row: 4 } }]
+  const people = [resident, { ...resident, source: { sheet: 'Schedule', row: 4 } }]
   assert.equal(groupDraftResidents(people, null), people)
   for (const status of ['blocked', 'infeasible', 'unknown', 'model_invalid'] as const) {
     assert.equal(groupDraftResidents(people, { ...draft, status }), people)
@@ -185,8 +185,8 @@ test('no successful draft preserves workbook order', () => {
 
 
 test('unresolved labels sort last by readable reason groups, excluding LOA, blank and generated months', () => {
-  const people: Resident[] = Array.from({ length: 6 }, (_, index) => ({ ...resident, residency_year: 'R1', source: { sheet: 'Timetable', row: index + 1 },
-    postings: [{ ...resident.postings[0], source: { sheet: 'Timetable', row: index + 1, column: 'B' } }] }))
+  const people: Resident[] = Array.from({ length: 6 }, (_, index) => ({ ...resident, residency_year: 'R1', source: { sheet: 'Schedule', row: index + 1 },
+    postings: [{ ...resident.postings[0], source: { sheet: 'Schedule', row: index + 1, column: 'B' } }] }))
   people[2].postings[0].status = 'loa'
   people[3].postings[0].status = 'blank'
   const entry = (index: number, reasons: string[]): HistoryEntry => ({
@@ -323,7 +323,7 @@ test('draft feedback shows historical warnings and request outcomes with the rel
   const vite = await createServer({ server: { middlewareMode: true, hmr: false }, appType: 'custom' })
   try {
     const { default: DraftReview } = await vite.ssrLoadModule('/src/components/DraftReview.tsx')
-    const workbook: Workbook = { target_year: 2027, target_sheet: 'Timetable', available_years: [{ year: 2027, sheet: 'Timetable' }],
+    const workbook: Workbook = { target_year: 2027, target_sheet: 'Schedule', available_years: [{ year: 2027, sheet: 'Schedule' }],
       residents: [resident], months: [], histories: [], requests: [], warnings: [], postings: { core: [], rows: [] } }
     const reviewProps = { draft, workbook, yearLabel: 'Jul 2027 – Jun 2028', onFind: () => {} }
     assert.match(renderToStaticMarkup(createElement(DraftReview, reviewProps)), /No draft warnings/)
@@ -333,18 +333,18 @@ test('draft feedback shows historical warnings and request outcomes with the rel
       skipped_residents: [{ ...resident, reasons: [{ code: 'unresolved_history' }] }],
       capacity_overflows: [{ month: '2027-08', requirement_id: 'r4.forensic', residency_year: 'R4', institution: 'IMH',
         label: 'IMH Forensic Psychiatry', max: 5, assigned: 7, source: { sheet: 'Postings', row: 30 }, residents: [] }],
-      capacity_coverage_notes: ['B', 'C'].map((column) => ({ code: 'unresolved_occupied_posting', source: { sheet: 'Timetable', row: 3, column } })),
+      capacity_coverage_notes: ['B', 'C'].map((column) => ({ code: 'unresolved_occupied_posting', source: { sheet: 'Schedule', row: 3, column } })),
       },
     }))
     assert.match(warnings, /4 warning groups/)
     assert.match(warnings, /Historical cluster warnings.*1 resident/)
     assert.match(warnings, /<strong>Example<\/strong>/)
     assert.match(warnings, /Completed R1-R4 with missing cluster coverage - SHS.*Aug 27/)
-    assert.match(warnings, /Source: Timetable \u00b7 row 3/)
+    assert.match(warnings, /Source: Schedule \u00b7 row 3/)
     assert.match(warnings, /Capacity counts need review.*1 record excluded/)
-    assert.match(warnings, /Timetable \u00b7 B3; Timetable \u00b7 C3/)
+    assert.match(warnings, /Schedule \u00b7 B3; Schedule \u00b7 C3/)
     assert.match(warnings, /7 assigned \/ 5 max/)
-    assert.match(warnings, /Find in timetable/)
+    assert.match(warnings, /Find in schedule/)
     const { default: RequestDetails } = await vite.ssrLoadModule('/src/components/RequestDetails.tsx')
     const { default: RequestOutcomeFilter } = await vite.ssrLoadModule('/src/components/RequestOutcomeFilter.tsx')
     for (const [selected, label] of [['not_met', 'Not met'], ['pending', 'Pending']]) {
@@ -417,7 +417,7 @@ test('draft feedback shows historical warnings and request outcomes with the rel
 
 test('swap preview stays on the source row after leaving an ineligible destination', () => {
   const from = resident.source
-  const other = { sheet: 'Timetable', row: 4 }
+  const other = { sheet: 'Schedule', row: 4 }
   const affected = [{ source: from, month: '2027-07' }, { source: other, month: '2027-07' }]
   const invalid = { severity: 'hard' as const, code: 'invalid_destination', message: 'Choose a block in the source row.', affected }
   const capacity = { severity: 'soft' as const, code: 'capacity_overflow', message: 'The swap would exceed capacity.', affected }
@@ -595,7 +595,7 @@ test('failed regeneration leaves the saved draft and its timing available until 
   } }
   const state = { saved: original, failure: null }
   const active = { cancelled: false, invalidated: false }
-  const blockers = [{ code: 'unresolved_history', source: { sheet: 'Annual timetable', row: 12 } }]
+  const blockers = [{ code: 'unresolved_history', source: { sheet: 'Annual schedule', row: 12 } }]
 
   for (const status of ['blocked', 'infeasible', 'unknown', 'model_invalid'] as const) {
     const failed = { ...original, elapsedSeconds: 5, data: { ...original.data, status, blockers } }

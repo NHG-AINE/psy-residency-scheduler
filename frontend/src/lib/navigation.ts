@@ -1,4 +1,4 @@
-export const primaryViews = ['Timetable', 'Residents', 'Requests', 'Postings'] as const
+export const primaryViews = ['Schedule', 'Residents', 'Requests', 'Postings'] as const
 export const views = [...primaryViews, 'History review', 'Issues'] as const
 export type View = typeof views[number]
 
@@ -11,6 +11,7 @@ const slug = (view: View) => view.toLowerCase().replaceAll(' ', '-')
 
 function pathView(url: URL) {
   const segment = url.pathname.split('/').filter(Boolean).at(-1)
+  if (segment === 'timetable') return 'Schedule'
   return views.find(view => slug(view) === segment)
 }
 
@@ -27,13 +28,13 @@ export function pageUrl(view: View, address = window.location.href) {
 export function readView(address = window.location.href) {
   const url = new URL(address)
   const legacy = url.searchParams.get('view')
-  return pathView(url) ?? views.find(view => slug(view) === legacy) ?? 'Timetable'
+  return pathView(url) ?? views.find(view => slug(view) === legacy) ?? 'Schedule'
 }
 
 export function workspaceNavigation(browser: Window) {
   const current = () => readView(browser.location.href)
   const initial = new URL(browser.location.href)
-  if (initial.searchParams.has('view')) {
+  if (initial.searchParams.has('view') || /\/timetable\/*$/.test(initial.pathname)) {
     browser.history.replaceState(browser.history.state, '', pageUrl(current(), initial.href) + initial.hash)
   }
   return {

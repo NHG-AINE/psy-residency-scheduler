@@ -196,7 +196,7 @@ def grouped_request_outcomes(rows):
         representative['matched_months'] = sorted({m for row in met for m in row.get('matched_months', [])})
         representative['replacement_months'] = [] if met else sorted({m for row in group for m in row.get('replacement_months', [])})
         if not met and len({row.get('reason') for row in group}) > 1:
-            representative.update(reason='None of these alternatives was met in the selected timetable.',
+            representative.update(reason='None of these alternatives was met in the selected schedule.',
                                   reason_code='alternatives_not_met')
         if met:
             representative.update(reason=None, reason_code=None)
@@ -270,7 +270,7 @@ def unmet_request_reason(person, request, placements, options, stages, *, edited
             return 'training_progression', 'Outstanding training and required block order prevent a start within the requested period.'
         return 'no_valid_placement', "No placement matches this request under the resident's remaining training and timing rules."
     if edited:
-        return 'not_selected', 'This request was not met in the edited timetable.'
+        return 'not_selected', 'This request was not met in the edited schedule.'
     stage = next((s for s in stages if s['priority'] == 'resident_requests'), None)
     if stage is None:
         unfinished = next((s['priority'] for s in stages
@@ -286,4 +286,4 @@ def unmet_request_reason(person, request, placements, options, stages, *, edited
     if stage['status'] != 'optimal':
         return 'request_search_incomplete', (
             'The search ended before finding the best overall request allocation. More search time may help.')
-    return 'not_selected', 'This request was not met in the selected timetable.'
+    return 'not_selected', 'This request was not met in the selected schedule.'

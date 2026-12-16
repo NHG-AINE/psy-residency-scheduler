@@ -55,7 +55,7 @@ async def import_workbook(file: UploadFile = File(...), target_year: int | None 
 class HistoryReviewRequest(BaseModel):
     workbook: dict
     store: ReviewStore
-    scope: Literal["history", "timetable"] = "history"
+    scope: Literal["history", "schedule", "timetable"] = "history"
 
 
 class PrepareYearRequest(BaseModel):
@@ -66,8 +66,8 @@ class PrepareYearRequest(BaseModel):
     store: ReviewStore
 
 
-def evaluate_timetable(workbook, store):
-    labels = evaluate_review(workbook, store, "timetable")
+def evaluate_schedule(workbook, store):
+    labels = evaluate_review(workbook, store, "schedule")
     completed = recorded_completion_months(workbook, store)
     if completed:
         labels["completed_months"] = completed
@@ -76,7 +76,7 @@ def evaluate_timetable(workbook, store):
 
 def prepare_year_with_labels(request: PrepareYearRequest):
     workbook = prepare_year(request.annual_sheets, request.requests, request.postings, request.target_year)
-    return JSONResponse({"workbook": workbook, "labels": evaluate_timetable(workbook, request.store)})
+    return JSONResponse({"workbook": workbook, "labels": evaluate_schedule(workbook, request.store)})
 
 
 @app.post("/api/prepare-year")
@@ -92,7 +92,7 @@ async def prepare_planning_year(request: PrepareYearRequest):
 @app.post("/api/history-review")
 async def history_review(request: HistoryReviewRequest):
     try:
-        evaluate = evaluate_timetable if request.scope == "timetable" else evaluate_review
+        evaluate = evaluate_schedule if request.scope in ("schedule", "timetable") else evaluate_review
         return await run_in_threadpool(evaluate, request.workbook, request.store)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise HTTPException(422, "The workbook review data is incomplete. Import the workbook again.") from exc

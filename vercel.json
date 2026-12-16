@@ -4,9 +4,13 @@
     "web": {
       "root": "frontend",
       "framework": "vite",
+      "redirects": [
+        { "source": "/timetable", "destination": "/schedule", "permanent": true },
+        { "source": "/timetable/", "destination": "/schedule", "permanent": true }
+      ],
       "rewrites": [
-        { "source": "/:page(timetable|residents|requests|postings|history-review|issues)", "destination": "/index.html" },
-        { "source": "/:page(timetable|residents|requests|postings|history-review|issues)/", "destination": "/index.html" }
+        { "source": "/:page(schedule|residents|requests|postings|history-review|issues)", "destination": "/index.html" },
+        { "source": "/:page(schedule|residents|requests|postings|history-review|issues)/", "destination": "/index.html" }
       ]
     },
     "api": {

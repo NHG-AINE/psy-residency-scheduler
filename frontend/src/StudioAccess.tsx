@@ -7,7 +7,7 @@ const sheets = ['#44403c', '#e4b9a0', '#a6c4d5', '#ffffff']
 const blocks = ['#aed6c7', '#edccbb', '#b4cde0', '#e8e5e1']
 const rows = [[3, 3, 2, 4], [2, 4, 3, 3], [4, 2, 4, 2], [3, 2, 3, 4], [2, 3, 6, 1]]
 
-function TimetablePrint() {
+function SchedulePrint() {
   return <div className="studio-print relative min-h-[490px] overflow-hidden bg-surface-strong p-9">
     <img src={nhg} alt="NHG Health" className="w-20" />
     <h1 className="mt-7 mb-40 font-display text-[66px] leading-[.91] tracking-tight">Psychiatry<br />Residency</h1>
@@ -21,7 +21,7 @@ function TimetablePrint() {
       {sheets.map((color, i) =>
         <div key={color} style={{ backgroundColor: color, rotate: (i * 10 - 19) + 'deg', animationDelay: i * 110 + 'ms' }}>
           <div className="mb-2 flex items-end justify-between border-b border-current pb-1">
-            <span className="font-display text-2xl">Posting timetable</span>
+            <span className="font-display text-2xl">Posting schedule</span>
             <span className="text-[10px]">July – June</span>
           </div>
           {rows.map((row, j) => <div key={j} className="mb-1 grid h-5 grid-cols-12 gap-1">
@@ -83,7 +83,7 @@ export default function StudioAccess() {
 
   return <main className="site-main grid min-h-svh place-items-center py-6" aria-label="Psychiatry Residency Scheduler access">
     <section className="workspace-panel studio-panel grid w-full max-w-[880px] grid-cols-2">
-      <TimetablePrint />
+      <SchedulePrint />
       <div className="studio-form self-center p-10">
         <PasswordForm unlock={() => setUnlocked(true)} />
       </div>

@@ -269,7 +269,7 @@ class WorkbookImportTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 200, response.text)
                     self.assertEqual(response.json()["target_year"], expected)
 
-    def test_prepare_year_rebuilds_selected_workbook_and_applies_timetable_reviews(self):
+    def test_prepare_year_rebuilds_selected_workbook_and_applies_schedule_reviews(self):
         def edit(w):
             for year, col, header_row in ((2026, 2, 3), (2027, 4, 2)):
                 sheet = w[f"Jul {year} - Jun {year + 1}"]
@@ -282,7 +282,7 @@ class WorkbookImportTests(unittest.TestCase):
         latest = parse_workbook(content)
         earlier = parse_workbook(content, 2026)
         store = ReviewStore(version=1, decisions=[])
-        initial_review = evaluate_review(earlier, store, "timetable")
+        initial_review = evaluate_review(earlier, store, "schedule")
         entry = initial_review["entries"][0]
         candidate = initial_review["catalogue"][0]
         store = ReviewStore.model_validate({"version": 1, "decisions": [{
@@ -290,7 +290,7 @@ class WorkbookImportTests(unittest.TestCase):
             "target": {"key": candidate["key"], "signature": candidate["signature"]},
             "requirement_year": "R2",
         }]})
-        expected_labels = evaluate_review(earlier, store, "timetable")
+        expected_labels = evaluate_review(earlier, store, "schedule")
         self.assertEqual(expected_labels["entries"][0]["review"]["status"], "reviewed")
         self.assertEqual(earlier["residents"][1]["slot_id"], "intake-2026-slot-04")
         self.assertNotEqual(latest["requests"][0]["matched_resident_source"], earlier["requests"][0]["matched_resident_source"])

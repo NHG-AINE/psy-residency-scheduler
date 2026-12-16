@@ -63,8 +63,8 @@ function revealOffset(start: number, end: number, low: number, high: number) {
   return start < low ? start - low : end > high ? end - high : 0
 }
 
-export function revealTimetableCells(row: HTMLTableRowElement, cells: Element[], onComplete: () => void, onInterrupt: () => void) {
-  const grid = row.closest<HTMLElement>('.timetable')
+export function revealScheduleCells(row: HTMLTableRowElement, cells: Element[], onComplete: () => void, onInterrupt: () => void) {
+  const grid = row.closest<HTMLElement>('.schedule')
   const header = grid?.querySelector('thead th')
   const resident = row.querySelector('th')
   if (!grid || !header || !resident || !cells.length) { onComplete(); return () => {} }

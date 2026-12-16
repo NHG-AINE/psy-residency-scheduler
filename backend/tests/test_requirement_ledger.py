@@ -86,7 +86,7 @@ class RequirementLedgerTests(unittest.TestCase):
             self.assertEqual({r["remaining_months"] for r in r1}, {2, 4, 6})
             self.assertTrue(all(r["expected_months"] == 0 for r in r1))
         self.assertEqual(len(result["residents"]), 1)
-        entries = evaluate_review(workbook, ReviewStore(version=1, decisions=[]), "timetable")["entries"]
+        entries = evaluate_review(workbook, ReviewStore(version=1, decisions=[]), "schedule")["entries"]
         self.assertTrue(all("kind" not in source for entry in entries for source in entry["sources"]))
         self.assertEqual(workbook, original)
         duplicate = IncomingIntakeTests().parse([("Resident 1", None, "R1", 2027)] * 2)
