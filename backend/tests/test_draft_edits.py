@@ -2,9 +2,8 @@ from copy import deepcopy
 import json
 import unittest
 
-from fastapi.testclient import TestClient
+from tests.auth_client import authenticated_client
 from draft_edits import validate_draft_change
-from main import app
 from scheduler import draft_schedule
 from tests.test_r1_solver import STORE, r1_book
 from tests.test_r2_rules import r2_book
@@ -434,7 +433,7 @@ class DraftEditTests(unittest.TestCase):
         self.assertEqual(person["requests"][0]["status"], "met")
         starts = list(dict.fromkeys(m["block_start"] for m in person["months"]))
         self.assertEqual(len(starts), 2)
-        response = TestClient(app).post("/api/draft/validate-change", json={
+        response = authenticated_client(self).post("/api/draft/validate-change", json={
             "workbook": book, "store": STORE.model_dump(), "draft": draft,
             "change": {"kind": "swap", "resident": source, "start": starts[0], "destination": starts[1]}})
         self.assertEqual(response.status_code, 200, response.text)
@@ -460,7 +459,7 @@ class DraftEditTests(unittest.TestCase):
         person, = draft["residents"]
         self.assertEqual([m["label"] for m in person["months"]], [epip] * 6 + [child] * 3 + [geriatric] * 3)
         change = {"kind": "insert", "resident": source, "start": "2028-04", "destination": "2027-07", "side": "before"}
-        response = TestClient(app).post("/api/draft/validate-change", json={
+        response = authenticated_client(self).post("/api/draft/validate-change", json={
             "workbook": book, "store": STORE.model_dump(), "draft": draft, "change": change})
         self.assertEqual(response.status_code, 200, response.text)
         for result, expected in (
