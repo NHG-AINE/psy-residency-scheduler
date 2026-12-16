@@ -1,4 +1,4 @@
-"""R1 draft checks validate constraints rather than a particular timetable."""
+"""R1 draft checks validate constraints rather than a particular schedule."""
 import unittest
 from collections import Counter
 from copy import deepcopy
@@ -750,7 +750,7 @@ class R1SolverTests(unittest.TestCase):
                 self.assertEqual(solver.value(choice), 0)
                 self.assertEqual([stage["priority"] for stage in stages], ["initial_feasibility", "first"])
 
-    def test_finish_stops_active_bound_search_and_keeps_the_full_timetable(self):
+    def test_finish_stops_active_bound_search_and_keeps_the_full_schedule(self):
         from threading import Event, Thread
         full, relaxation = cp_model.CpModel(), cp_model.CpModel()
         choice = full.new_bool_var("choice")

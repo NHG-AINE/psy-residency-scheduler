@@ -98,7 +98,7 @@ function resolved(person: Resident, year: string, requirementYear: string | null
   }
 }
 
-test('R4 catch-up Continuity Clinic counts once in R3 at its institution in imported and draft timetables', () => {
+test('R4 catch-up Continuity Clinic counts once in R3 at its institution in imported and draft schedules', () => {
   const month = '2027-07'
   const person = { residency_year: 'R4', source: { sheet: 'Plan', row: 4 }, postings: [
     { month, value: 'TTSH CC', status: 'posting', source: { sheet: 'Plan', row: 4, column: 'B' } },

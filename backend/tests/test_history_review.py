@@ -722,23 +722,23 @@ class HistoryReviewTests(unittest.TestCase):
             ReviewStore.model_validate({"version": 1, "decisions": [decision]})
 
 
-def timetable_workbook(value=" site  department "):
+def schedule_workbook(value=" site  department "):
     book = workbook()
     resident = deepcopy(book["histories"][0]["residents"][0])
-    resident["source"] = {"sheet": "Current timetable", "row": 12}
+    resident["source"] = {"sheet": "Current schedule", "row": 12}
     resident["postings"] = [{"month": month, "value": value, "status": "posting",
-                              "source": {"sheet": "Current timetable", "row": 12, "column": column}}
+                              "source": {"sheet": "Current schedule", "row": 12, "column": column}}
                              for month, column in (("2027-07", "G"), ("2027-08", "H"))]
     book["residents"] = [resident]
     return book
 
 
-class TimetableLabelReviewTests(unittest.TestCase):
+class ScheduleLabelReviewTests(unittest.TestCase):
     def evaluate(self, book, decisions=None):
-        return evaluate_review(book, ReviewStore.model_validate({"version": 1, "decisions": decisions or []}), "timetable")
+        return evaluate_review(book, ReviewStore.model_validate({"version": 1, "decisions": decisions or []}), "schedule")
 
-    def test_timetable_scope_resolves_target_year_without_changing_history_default_or_records(self):
-        book = timetable_workbook()
+    def test_schedule_scope_resolves_target_year_without_changing_history_default_or_records(self):
+        book = schedule_workbook()
         original = deepcopy(book)
         current = self.evaluate(book)
         self.assertEqual(len(current["entries"]), 1)
@@ -749,7 +749,7 @@ class TimetableLabelReviewTests(unittest.TestCase):
         self.assertEqual(book, original)
 
     def test_valid_target_resident_decision_and_shared_mapping_precede_automatic_match(self):
-        book = timetable_workbook()
+        book = schedule_workbook()
         initial = self.evaluate(book)
         self.assertEqual(initial["entries"][0]["review"]["target"]["category"], "core")
         personal_decision = personal(initial, year="R2", candidate=1)
@@ -765,10 +765,10 @@ class TimetableLabelReviewTests(unittest.TestCase):
         book["postings"]["electives"][0]["source"]["row"] += 40
         self.assertEqual(self.evaluate(book, [personal_decision])["entries"][0]["review"]["target"]["category"], "elective")
 
-    def test_timetable_stale_conflicting_and_unsafe_personal_decisions_remain_unapplied(self):
+    def test_schedule_stale_conflicting_and_unsafe_personal_decisions_remain_unapplied(self):
         for scenario in ("stale", "conflict", "identity"):
             with self.subTest(scenario=scenario):
-                book = timetable_workbook()
+                book = schedule_workbook()
                 decision = personal(self.evaluate(book), year="R2", candidate=1)
                 decisions = [decision, decision] if scenario == "conflict" else [decision]
                 if scenario == "stale":
@@ -783,7 +783,7 @@ class TimetableLabelReviewTests(unittest.TestCase):
     def test_overlapping_changed_or_cross_year_personal_period_never_broadens_into_target(self):
         for scenario in ("partial", "cross_year", "changed_label"):
             with self.subTest(scenario=scenario):
-                book = timetable_workbook()
+                book = schedule_workbook()
                 decision = personal(self.evaluate(book), year="R2", candidate=1)
                 if scenario == "partial":
                     decision["context"]["months"] = decision["context"]["months"][:1]
@@ -797,7 +797,7 @@ class TimetableLabelReviewTests(unittest.TestCase):
                 self.assertIn("recorded_period_changed", entry["review"]["reasons"])
 
     def test_nonoverlapping_or_other_resident_decisions_do_not_block_safe_target_matching(self):
-        book = timetable_workbook()
+        book = schedule_workbook()
         initial = self.evaluate(book)
         prior = personal(initial, year="R2", candidate=1)
         for month in prior["context"]["months"]:
@@ -808,11 +808,11 @@ class TimetableLabelReviewTests(unittest.TestCase):
         self.assertEqual(result["entries"][0]["review"]["status"], "automatic_match")
         self.assertTrue(all(state["status"] == "not_present" for state in result["decisions"]))
 
-    def test_timetable_scope_is_validated_and_omitted_scope_still_reviews_only_history(self):
+    def test_schedule_scope_is_validated_and_omitted_scope_still_reviews_only_history(self):
         with TestClient(app) as client:
-            payload = {"workbook": timetable_workbook(), "store": {"version": 1, "decisions": []}}
+            payload = {"workbook": schedule_workbook(), "store": {"version": 1, "decisions": []}}
             history = client.post('/api/history-review', json=payload)
-            current = client.post('/api/history-review', json={**payload, "scope": "timetable"})
+            current = client.post('/api/history-review', json={**payload, "scope": "schedule"})
             self.assertEqual(history.status_code, 200, history.text)
             self.assertEqual(current.status_code, 200, current.text)
             self.assertTrue(history.json()["entries"][0]["months"][0]["month"].startswith("2025-"))
@@ -877,7 +877,7 @@ class AllYearReviewTests(unittest.TestCase):
                 baseline = state
             self.assertEqual(state, baseline)
             self.assertIn("missing_mcr", [issue["code"] for issue in book["issues"]])
-            target = evaluate_review(book, ReviewStore(version=1, decisions=[]), "timetable")
+            target = evaluate_review(book, ReviewStore(version=1, decisions=[]), "schedule")
             self.assertTrue(all(month["month"] >= f"{year}-07" and month["month"] <= f"{year + 1}-06"
                                 for entry in target["entries"] for month in entry["months"]))
 

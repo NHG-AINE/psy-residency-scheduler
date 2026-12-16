@@ -25,7 +25,7 @@ class RequestPreferenceTests(unittest.TestCase):
             ([{'priority': 'resident_requests', 'status': 'feasible'}], 'request_search_incomplete',
              'The search ended before finding the best overall request allocation. More search time may help.'),
             ([{'priority': 'resident_requests', 'status': 'optimal'}, {'priority': 'posting_balance', 'status': 'feasible'}],
-             'not_selected', 'This request was not met in the selected timetable.'),
+             'not_selected', 'This request was not met in the selected schedule.'),
         ):
             with self.subTest(stages=stages):
                 self.assertEqual(unmet_request_reason(person, request, [placement], [option], stages),

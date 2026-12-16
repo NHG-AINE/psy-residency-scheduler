@@ -22,7 +22,7 @@ export function PostingStatus({ className, label, details, children, description
   </>
 }
 
-export default function TimetableGrid({ children, suppressTooltip = false }: { children: ReactNode; suppressTooltip?: boolean }) {
+export default function ScheduleGrid({ children, suppressTooltip = false }: { children: ReactNode; suppressTooltip?: boolean }) {
   const grid = useRef<HTMLDivElement>(null)
   const popup = useRef<HTMLDivElement>(null)
   const visiblePanel = useRef<HTMLElement | null>(null)
@@ -148,7 +148,7 @@ export default function TimetableGrid({ children, suppressTooltip = false }: { c
     return target instanceof Node && visiblePanel.current?.contains(target) ? active : postingAt(target)
   }
 
-  return <div className="table-scroll timetable" ref={grid}
+  return <div className="table-scroll schedule" ref={grid}
     onPointerOver={(event) => {
       const posting = anchorAt(event.target)
       const label = posting?.querySelector('.posting-name')

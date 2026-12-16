@@ -103,14 +103,14 @@ def consecutive(left, right):
     return right == f"{year + month // 12:04d}-{month % 12 + 1:02d}"
 
 
-def posting_entries(workbook, scope: Literal["history", "timetable"] = "history"):
+def posting_entries(workbook, scope: Literal["history", "schedule"] = "history"):
     """Only safe identities may join across sheets; separated runs stay separate."""
     blocked = set()
     for issue in workbook.get("issues", []):
         if issue["code"] in {"missing_mcr", "missing_name", "duplicate_mcr", "conflicting_identity"}:
             blocked.update((r["source"]["sheet"], r["source"]["row"]) for r in issue.get("records", []))
     groups = defaultdict(list)
-    annual = [{"residents": workbook["residents"]}] if scope == "timetable" else workbook.get("annual_sheets", workbook["histories"])
+    annual = [{"residents": workbook["residents"]}] if scope == "schedule" else workbook.get("annual_sheets", workbook["histories"])
     for history in annual:
         for resident in history["residents"]:
             if resident["source"].get("kind") == "intake_placeholder":
@@ -151,7 +151,7 @@ def posting_entries(workbook, scope: Literal["history", "timetable"] = "history"
     return entries
 
 
-def evaluate_review(workbook, store, scope: Literal["history", "timetable"] = "history"):
+def evaluate_review(workbook, store, scope: Literal["history", "schedule"] = "history"):
     catalogue = catalogue_entries(workbook["postings"])
     targets = defaultdict(list)
     for candidate in catalogue:

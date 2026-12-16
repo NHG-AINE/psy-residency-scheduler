@@ -4,7 +4,7 @@ import type { Resident } from '../src/lib/workbook.ts'
 import type { HistoryEntry } from '../src/lib/history-review.ts'
 import { DEFAULT_POSTING_LABEL_MODE, groupPostings, postingCategory, postingDisplay } from '../src/lib/posting-blocks.ts'
 
-const posting = (month: string, value: string | null, column: string, status: Resident['postings'][number]['status'] = 'posting') => ({ month, value, status, source: { sheet: 'Fictional timetable', row: 7, column } })
+const posting = (month: string, value: string | null, column: string, status: Resident['postings'][number]['status'] = 'posting') => ({ month, value, status, source: { sheet: 'Fictional schedule', row: 7, column } })
 
 test('merges only consecutive months with exactly equal values, including across the year boundary', () => {
   const postings = [posting('2027-11', 'General Psychiatry', 'E'), posting('2027-12', 'General Psychiatry', 'F'), posting('2028-01', 'General Psychiatry', 'G'), posting('2028-02', 'General psychiatry', 'H'), posting('2028-03', 'General Psychiatry', 'I'), posting('2028-05', 'General Psychiatry', 'K')]

@@ -178,7 +178,7 @@ class RequestSchedulerTests(unittest.TestCase):
                     self.assertEqual((capacity_stage['status'], capacity_stage['score']), ('optimal', 0))
                     self.assertEqual(result['soft_results']['capacity_overflow'], 0)
                 if scenario in ('capacity', 'occupied'):
-                    self.assertEqual(outcome['reason'], 'This request was not met in the selected timetable.')
+                    self.assertEqual(outcome['reason'], 'This request was not met in the selected schedule.')
                     expected_counts = [(0, 0)] * 3 if scenario == 'capacity' else [(1, 1), (0, 1), (0, 1)]
                     self.assertEqual([(r['month'], r['requirement_id'], r['label'], r['institution'], r['assigned'], r['max'])
                                       for r in outcome['capacity']],

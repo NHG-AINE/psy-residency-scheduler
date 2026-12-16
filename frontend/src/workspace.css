@@ -140,7 +140,7 @@
 }
 
 .workspace-main { padding: calc(var(--header-height) + 24px) var(--gutter) 36px; }
-.workspace-main .timetable-toolbar { margin-bottom: 24px; padding: 0; }
+.workspace-main .schedule-toolbar { margin-bottom: 24px; padding: 0; }
 .workspace-main .year-range { font-size: 36px; margin-right: 10px; }
 .workspace-main .year-navigation { flex-wrap: wrap; }
 .workspace-main .year-navigation .muted { margin-left: 6px; }
@@ -153,27 +153,27 @@
 .workspace-main .search-field { max-width: 320px; }
 .resident-count { display: flex; align-items: center; margin-left: auto; min-height: 40px; gap: 12px; color: var(--color-muted); font-size: 12px; }
 .clear-filters { min-height: 40px; font-size: 13px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
-.timetable-panel { container-type: inline-size; overflow: clip; }
-.timetable-panel .timetable { --timetable-cell-padding-block: 7px; scroll-padding: 44px 8px 8px 184px; max-height: calc(100dvh - var(--header-height) - 20px); }
-.timetable-panel .timetable table { min-width: 920px; }
-.timetable-panel .timetable thead th { padding-block: 12px; }
-.timetable-panel .timetable tr > :first-child { padding-left: 20px; }
-.timetable-panel .timetable tbody th { vertical-align: middle; font-size: 13px; }
-.timetable-panel .timetable th small { margin-top: 2px; font-size: 11px; }
-.timetable-panel .timetable tbody tr:hover > * { background-color: var(--color-surface-soft); }
-.timetable-panel .posting-value { min-height: 48px; line-height: 18px; }
-.timetable-panel .posting-name { font-weight: 500; }
-.timetable-panel td { vertical-align: middle; }
-.timetable-panel :is(td, th) { scroll-margin-top: 44px; }
+.schedule-panel { container-type: inline-size; overflow: clip; }
+.schedule-panel .schedule { --schedule-cell-padding-block: 7px; scroll-padding: 44px 8px 8px 184px; max-height: calc(100dvh - var(--header-height) - 20px); }
+.schedule-panel .schedule table { min-width: 920px; }
+.schedule-panel .schedule thead th { padding-block: 12px; }
+.schedule-panel .schedule tr > :first-child { padding-left: 20px; }
+.schedule-panel .schedule tbody th { vertical-align: middle; font-size: 13px; }
+.schedule-panel .schedule th small { margin-top: 2px; font-size: 11px; }
+.schedule-panel .schedule tbody tr:hover > * { background-color: var(--color-surface-soft); }
+.schedule-panel .posting-value { min-height: 48px; line-height: 18px; }
+.schedule-panel .posting-name { font-weight: 500; }
+.schedule-panel td { vertical-align: middle; }
+.schedule-panel :is(td, th) { scroll-margin-top: 44px; }
 
 /* Wide grids scroll with the page. Single-month draft controls need extra room. */
 @container (min-width: 920px) {
-  .timetable-panel .timetable:not(:has(.draft-block-slot[colspan="1"])) { overflow: visible; max-height: none; }
-  .timetable-panel .timetable:not(:has(.draft-block-slot[colspan="1"])) thead th { top: var(--header-height); }
+  .schedule-panel .schedule:not(:has(.draft-block-slot[colspan="1"])) { overflow: visible; max-height: none; }
+  .schedule-panel .schedule:not(:has(.draft-block-slot[colspan="1"])) thead th { top: var(--header-height); }
 }
 @container (min-width: 1200px) {
-  .timetable-panel .timetable { overflow: visible; max-height: none; }
-  .timetable-panel .timetable thead th { top: var(--header-height); }
+  .schedule-panel .schedule { overflow: visible; max-height: none; }
+  .schedule-panel .schedule thead th { top: var(--header-height); }
 }
 @media (min-width: 801px) and (max-width: 1150px) {
   .workspace-header .brand img + span { display: none; }
@@ -190,13 +190,13 @@
   .workspace-header { min-height: 44px; }
   .workspace-controls { padding-top: calc(44px + 10px); }
   .workspace-main { padding-top: calc(var(--header-height) + 16px); }
-  .workspace-main .timetable-toolbar { margin-bottom: 16px; }
+  .workspace-main .schedule-toolbar { margin-bottom: 16px; }
   .workspace-main .year-range { font-size: 30px; margin-right: 0; }
   .workspace-main .search-toolbar { padding: 12px 16px; gap: 12px; }
-  .timetable-panel .timetable { scroll-padding-left: 132px; }
-  .timetable-panel .resident-column { width: 128px; }
-  .timetable-panel .timetable tr > :first-child { padding-inline: 12px 8px; }
-  .timetable-panel .posting-name { position: sticky; left: 136px; right: 8px; width: fit-content; max-width: min(100%, calc(100vw - 192px)); margin-inline: auto; }
+  .schedule-panel .schedule { scroll-padding-left: 132px; }
+  .schedule-panel .resident-column { width: 128px; }
+  .schedule-panel .schedule tr > :first-child { padding-inline: 12px 8px; }
+  .schedule-panel .posting-name { position: sticky; left: 136px; right: 8px; width: fit-content; max-width: min(100%, calc(100vw - 192px)); margin-inline: auto; }
 }
 @media (max-width: 520px) {
   :root:has(.workspace-header) { --gutter: 16px; }
@@ -221,9 +221,9 @@
 @media (max-width: 600px) {
   .wide-filters { display: none; }
   .filter-toggle { display: inline-flex; min-height: 44px; }
-  .workspace-main .timetable-filters .search-field { flex: 1; }
+  .workspace-main .schedule-filters .search-field { flex: 1; }
   .resident-count { width: 100%; min-height: 20px; justify-content: flex-end; }
-  .workspace-main .timetable-toolbar .button:not(.year-arrow) { padding-inline: 12px; }
+  .workspace-main .schedule-toolbar .button:not(.year-arrow) { padding-inline: 12px; }
 }
 @media (pointer: coarse), (max-width: 800px) {
   .clear-filters, .glass-nav a, .resident-views a { min-height: 44px; }

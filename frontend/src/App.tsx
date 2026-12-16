@@ -20,13 +20,13 @@ import DraftActions, { LoadingDraftActions } from './components/DraftActions'
 import type { ExcelExport } from './components/ExportMenu'
 import MonthlyBreakdown, { type BreakdownFilters } from './components/MonthlyBreakdown'
 import ScrollToTop from './components/ScrollToTop'
-import { revealElement, revealTimetableCells } from './lib/scroll'
+import { revealElement, revealScheduleCells } from './lib/scroll'
 import ResidentRequirements from './components/ResidentRequirements'
 import ImportIssues from './components/ImportIssues'
 import PostingReference from './components/PostingReference'
 import HistoricalPostingReview from './components/HistoricalPostingReview'
 import SearchField from './components/SearchField'
-import TimetableGrid, { PostingStatus } from './components/TimetableGrid'
+import ScheduleGrid, { PostingStatus } from './components/ScheduleGrid'
 import { importWorkbook, monthLabel, sameSource, sourceLabel, workbookError } from './lib/workbook'
 import type { Resident, Source, Workbook } from './lib/workbook'
 import { groupPostings, postingCategory, postingDisplay } from './lib/posting-blocks'
@@ -184,7 +184,7 @@ function ResidentDetail({ resident, workbook, onHistoryReview, onFind }: {
     </div>
   </details>
     <button className="absolute top-1 right-0 min-h-11 text-[13px] underline" type="button"
-      onClick={() => onFind(resident.source)}>View timetable<span className="sr-only"> for {resident.name || resident.mcr}</span></button>
+      onClick={() => onFind(resident.source)}>View schedule<span className="sr-only"> for {resident.name || resident.mcr}</span></button>
   </div>
 }
 
@@ -249,7 +249,7 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
           const resident = request.match_status === 'matched' && workbook.residents.find(person => linked(person.source, request.matched_resident_source))
           return <tr key={index}>
             <th scope="row">{show(request.name)}<small>{show(request.mcr)}</small>
-              {resident && <button className="min-h-11 underline" type="button" onClick={() => onFind(resident.source)}>View timetable<span className="sr-only"> for {resident.name || resident.mcr}</span></button>}
+              {resident && <button className="min-h-11 underline" type="button" onClick={() => onFind(resident.source)}>View schedule<span className="sr-only"> for {resident.name || resident.mcr}</span></button>}
             </th>
             <td>{show(request.posting_request)}</td><td>{show(request.period)}</td>
             <td>{show(request.remarks)}{source(request.source)}<small>Identity: {request.match_status || 'Unresolved'}</small>
@@ -274,12 +274,12 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
 const postingCategoryLabels = { core: 'Core', elective: 'Elective', loa: 'LOA', unresolved: 'Unresolved', unallocated: 'Unallocated', requirements_completed: 'Requirements completed' }
 
 function residentRowId(source: Source) {
-  return `timetable-resident-${encodeURIComponent(JSON.stringify(source.kind ? [source.kind, source.slot_id] : [source.sheet, source.row]))}`
+  return `schedule-resident-${encodeURIComponent(JSON.stringify(source.kind ? [source.kind, source.slot_id] : [source.sheet, source.row]))}`
 }
 
-type TimetableLabels = { signature: string; data: HistoryReview }
+type ScheduleLabels = { signature: string; data: HistoryReview }
 
-function readTimetableReviews(raw: ReturnType<typeof reviewSnapshot>) {
+function readScheduleReviews(raw: ReturnType<typeof reviewSnapshot>) {
   const saved = readReviewSnapshot(raw)
   return { ...saved, signature: reviewSignature(saved.store) }
 }
@@ -289,7 +289,7 @@ function PlanningYear({ year, years = [], disabled = true, onYearChange, draft }
 }) {
   const availableYears = [...years].sort((a, b) => a - b)
   const yearIndex = year === undefined ? -1 : availableYears.indexOf(year)
-  return <div className="year-navigation" role="group" aria-label="Timetable planning year">
+  return <div className="year-navigation" role="group" aria-label="Schedule planning year">
     <h1 className="year-range">{year === undefined
       ? <span className="flex h-[1lh] items-center"><span className="skeleton w-[6.23em] h-[.8em]" /></span>
       : <>Jul {year} – Jun {year + 1}</>}</h1>
@@ -299,33 +299,33 @@ function PlanningYear({ year, years = [], disabled = true, onYearChange, draft }
   </div>
 }
 
-function Timetable({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, onExport, onDiscard, onFind, exportError, focusSource, labels, onLabels }: {
+function Schedule({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, onExport, onDiscard, onFind, exportError, focusSource, labels, onLabels }: {
   residents: Resident[]; workbook: Workbook; year: number; years: number[]; onYearChange: (year: number) => void
   importLoading: boolean; exporting: ExcelExport | null; draftState: DraftState
   breakdownFilters: { filters: BreakdownFilters; onChange: (next: BreakdownFilters) => void }
   onReady: (workbook: Workbook, labelsReady: boolean) => (() => void) | undefined
   filters: ReactNode; onExport: (kind: ExcelExport) => void; onDiscard: () => void; onFind: (source: Source) => void
   exportError: string | undefined; focusSource: Source | null
-  labels: TimetableLabels | undefined; onLabels: (workbook: Workbook, labels: TimetableLabels) => void
+  labels: ScheduleLabels | undefined; onLabels: (workbook: Workbook, labels: ScheduleLabels) => void
 }) {
   const { draft, error: draftError, failedAttempt } = draftState
-  const timetable = useRef<HTMLDivElement>(null)
+  const schedule = useRef<HTMLDivElement>(null)
   const breakdown = useRef<HTMLDivElement>(null)
   const focusedSource = useRef<Source | null>(null)
   const beforeGeneration = useRef<{ draft: DraftSchedule | null } | null>(draftState.busy ? { draft } : null)
   const discardRequested = useRef(false)
   const [attempt, setAttempt] = useState(0)
   const rawReviews = useSyncExternalStore(subscribeToReviews, reviewSnapshot)
-  const savedReviews = useMemo(() => readTimetableReviews(rawReviews), [rawReviews])
+  const savedReviews = useMemo(() => readScheduleReviews(rawReviews), [rawReviews])
   const [failure, setFailure] = useState<{ workbook: Workbook; review: typeof savedReviews; attempt: number; message: string } | null>(null)
   const resolution = !importLoading && !savedReviews.error && labels?.signature === savedReviews.signature ? labels.data : undefined
   useEffect(() => {
     if (importLoading || savedReviews.error || resolution) return
     const controller = new AbortController()
-    void evaluateHistory(workbook, savedReviews.store, controller.signal, 'timetable').then((data) => {
+    void evaluateHistory(workbook, savedReviews.store, controller.signal, 'schedule').then((data) => {
       if (controller.signal.aborted) return
       const raw = reviewSnapshot()
-      const latest = raw === rawReviews ? savedReviews : readTimetableReviews(raw)
+      const latest = raw === rawReviews ? savedReviews : readScheduleReviews(raw)
       if (latest.error || latest.signature !== savedReviews.signature) return
       onLabels(workbook, { signature: savedReviews.signature, data })
     }).catch((problem: unknown) => {
@@ -335,7 +335,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
   }, [workbook, onLabels, rawReviews, savedReviews, attempt, importLoading, resolution])
   const error = !importLoading && !resolution ? savedReviews.error || (failure?.workbook === workbook && failure.review === savedReviews && failure.attempt === attempt ? failure.message : '') : ''
   const loading = importLoading || (!resolution && !error)
-  const timetableBusy = loading || draftState.busy
+  const scheduleBusy = loading || draftState.busy
   const hasEditOptions = !!draft?.edit_options?.length
   const canEdit = hasEditOptions && !loading && !savedReviews.error && !draftState.pending && !exporting
   const [checkingUndo, setCheckingUndo] = useState(false)
@@ -420,7 +420,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
       if (filtered) setUndoNotice({ draft: restored.data, name: show(preview.name) })
       else editing.announceUndo(preview?.name, selected?.kind)
     }
-    if (!row || !preview || !cells?.length || !timetable.current?.contains(row)) { restore(); return }
+    if (!row || !preview || !cells?.length || !schedule.current?.contains(row)) { restore(); return }
     const events = ['pointerdown', 'click', 'keydown', 'wheel', 'touchstart', 'resize'] as const
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     let stopScroll: (() => void) | undefined
@@ -450,7 +450,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
     for (const event of events) window.addEventListener(event, interrupt, { capture: true, passive: true })
     motion.addEventListener('change', reduceMotion)
     document.addEventListener('visibilitychange', finishWhenHidden)
-    stopScroll = revealTimetableCells(row, cells, () => {
+    stopScroll = revealScheduleCells(row, cells, () => {
       if (motion.matches || !row.isConnected) finish()
       else setUndo(preview)
     }, finish)
@@ -526,14 +526,14 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
       side: event.shiftKey ? (right ? 'after' : 'before') : undefined })
   }
   useLayoutEffect(() => {
-    if (timetableBusy || !focusSource || focusedSource.current === focusSource) return
+    if (scheduleBusy || !focusSource || focusedSource.current === focusSource) return
     const target = document.getElementById(residentRowId(focusSource))
-    if (target && timetable.current?.contains(target)) {
+    if (target && schedule.current?.contains(target)) {
       focusedSource.current = focusSource
       target.focus({ preventScroll: true })
       target.scrollIntoView({ block: 'center', inline: 'nearest' })
     }
-  }, [focusSource, timetableBusy])
+  }, [focusSource, scheduleBusy])
   useLayoutEffect(() => {
     if (importLoading || year !== workbook.target_year || (draftState.pending && !draftState.busy)) {
       if (!draftState.pending) beforeGeneration.current = null
@@ -542,8 +542,8 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
     }
     const previous = beforeGeneration.current
     const regenerating = draftState.busy && !previous && !!draft && !loading
-    const generated = !timetableBusy && previous !== null && draft !== null && draft !== previous.draft
-    const restored = !timetableBusy && ((previous !== null && draftState.cancelled) || (discardRequested.current && !draft))
+    const generated = !scheduleBusy && previous !== null && draft !== null && draft !== previous.draft
+    const restored = !scheduleBusy && ((previous !== null && draftState.cancelled) || (discardRequested.current && !draft))
     if (draftState.busy) {
       beforeGeneration.current ??= { draft }
       discardRequested.current = false
@@ -551,7 +551,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
       beforeGeneration.current = null
       discardRequested.current = false
     }
-    const grid = timetable.current
+    const grid = schedule.current
     if (!(generated || restored || regenerating) || !grid) return
     const targets = regenerating ? [grid] : [grid, breakdown.current]
     const animations = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? [] : targets.map((target) =>
@@ -561,25 +561,25 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
       stop?.()
       animations.forEach((animation) => animation?.cancel())
     }
-  }, [draft, draftState.busy, draftState.cancelled, draftState.pending, importLoading, loading, timetableBusy, workbook.target_year, year])
+  }, [draft, draftState.busy, draftState.cancelled, draftState.pending, importLoading, loading, scheduleBusy, workbook.target_year, year])
   useEffect(() => {
-    if (timetableBusy || !timetable.current) return
+    if (scheduleBusy || !schedule.current) return
     let stop: (() => void) | undefined
-    // Let the final timetable and breakdown paint before warming the previous year.
+    // Let the final schedule and breakdown paint before warming the previous year.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        if (timetable.current) stop = onReady(workbook, !!resolution)
+        if (schedule.current) stop = onReady(workbook, !!resolution)
       })
     })
     return () => { cancelAnimationFrame(frame); stop?.() }
-  }, [timetableBusy, onReady, workbook, resolution])
+  }, [scheduleBusy, onReady, workbook, resolution])
   const words = (value: string) => value.split(/(\s+)/).map((word, index) => /\s/.test(word) ? word : <span className="posting-word" key={index}>{word}</span>)
   const range = (block: PostingBlock) => block.length === 1 ? monthLabel(block[0].month) : `${monthLabel(block[0].month)} – ${monthLabel(block[block.length - 1].month)}`
   return <>
-    <div className="timetable-toolbar">
+    <div className="schedule-toolbar">
       <div>
         <PlanningYear year={year} years={years} disabled={importLoading} onYearChange={onYearChange} draft={!!draft} />
-        {draft && !draftState.busy && <div className="timetable-draft-status">
+        {draft && !draftState.busy && <div className="schedule-draft-status">
           {draft.status === 'edited' ? <span className="draft-edited-label">Edited draft</span>
             : <DraftTimer draft={draft} startedAt={null} elapsedSeconds={draftState.elapsedSeconds} />}
           {draft.finished_early && draft.status !== 'edited' && <span className="draft-finish-note">Search ended early. Showing the best draft found.</span>}
@@ -589,7 +589,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
         exporting={exporting} checkingUndo={checkingUndo} loading={importLoading} onUndo={undoLastChange} onExport={onExport}
         onDiscard={() => { discardRequested.current = true; onDiscard() }} onFind={onFind} />
     </div>
-    <div className="workspace-panel timetable-panel">
+    <div className="workspace-panel schedule-panel">
     {filters}
     {draft && !draftState.busy && !hasEditOptions && <p className="table-note draft-regenerate-note">Regenerate this draft to edit its posting blocks.</p>}
     <p className={hiddenUndo || checkingUndo ? 'table-note' : undoError?.draft === draft ? 'draft-error' : 'sr-only'} role="status">
@@ -603,15 +603,15 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
     </div>}
     {draftError && <p className="draft-error" role="alert">{draftError}</p>}
     {exportError && <p className="draft-error" role="alert">{exportError}</p>}
-    {error && <div className="timetable-label-error" role="alert"><p>Catalogue labels are unavailable. Original labels are shown. {error}</p><button className="button button-secondary" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry catalogue labels</button></div>}
+    {error && <div className="schedule-label-error" role="alert"><p>Catalogue labels are unavailable. Original labels are shown. {error}</p><button className="button button-secondary" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry catalogue labels</button></div>}
     {loading && !draftState.busy && <span className="sr-only" role="status">{importLoading ? 'Loading workbook data' : 'Loading catalogue labels'}</span>}
-    <div ref={timetable} aria-busy={timetableBusy} onDragOver={(event) => {
+    <div ref={schedule} aria-busy={scheduleBusy} onDragOver={(event) => {
       if (!event.defaultPrevented && !editing.moving.current?.keyboard) editing.selectDestination(null)
     }} onDragLeave={(event) => {
       if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) && !editing.moving.current?.keyboard) editing.selectDestination(null)
     }}>
-    {timetableBusy ? <Skeleton /> : !residents.length ? <p className="empty-note">{workbook.residents.length ? 'No residents match this search or request filter.' : 'No resident rows were found for this planning year.'}</p> : <TimetableGrid suppressTooltip={!!(editor || editing.move || editing.released || editing.returning || checkingUndo || undo)}><table>
-      <caption className="sr-only">{draft ? 'Draft' : 'Imported'} timetable for July {workbook.target_year} to June {workbook.target_year + 1}.</caption>
+    {scheduleBusy ? <Skeleton /> : !residents.length ? <p className="empty-note">{workbook.residents.length ? 'No residents match this search or request filter.' : 'No resident rows were found for this planning year.'}</p> : <ScheduleGrid suppressTooltip={!!(editor || editing.move || editing.released || editing.returning || checkingUndo || undo)}><table>
+      <caption className="sr-only">{draft ? 'Draft' : 'Imported'} schedule for July {workbook.target_year} to June {workbook.target_year + 1}.</caption>
       <colgroup><col className="resident-column" />{workbook.months.map((month) => <col key={month.month} />)}</colgroup>
       <thead><tr><th scope="col">Resident</th>{workbook.months.map((month) => <th scope="col" key={month.month} title={sourceLabel(month.source)}>{monthLabel(month.month)}</th>)}</tr></thead>
       <tbody>{groupDraftResidents(residents, draft, resolution?.entries).map((resident) => {
@@ -713,7 +713,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
           })}
         </tr>
       })}</tbody>
-    </table></TimetableGrid>}
+    </table></ScheduleGrid>}
     </div>
     {editing.released && <DraftMoveFeedback anchor={editing.released.anchor} kind={editing.released.kind} checking={editing.checking} preview={editing.preview} proposal={editing.proposed?.description}
       crossesCutoff={editing.released.crossesCutoff}
@@ -724,7 +724,7 @@ function Timetable({ residents, workbook, year, years, onYearChange, draftState,
       onSelect={(option) => option ? editing.check({ kind: 'edit', resident: editor.source, start: editor.start,
         posting: option.posting, institution: option.institution, offering: option.source }, [editor]) : editing.clearPreview()}
       onApply={() => void editing.apply(editor)} onClose={editing.closeEditor} />}
-    {!timetableBusy && <ul className="posting-legend" aria-label="Posting colour legend">{Object.entries(postingCategoryLabels).map(([kind, label]) => <li key={kind}><span aria-hidden="true" className={`legend-marker legend-${kind}`} />{label}</li>)}</ul>}
+    {!scheduleBusy && <ul className="posting-legend" aria-label="Posting colour legend">{Object.entries(postingCategoryLabels).map(([kind, label]) => <li key={kind}><span aria-hidden="true" className={`legend-marker legend-${kind}`} />{label}</li>)}</ul>}
     </div>
     {hasEditOptions && history.length > 0 && <DraftUndoHistory entries={history} onUndo={undoHistoryEntry}
       hidden={!!(editor || editing.move || editing.released || editing.returning)}
@@ -755,11 +755,11 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const workbookYears = useRef(new Map<number, Workbook>())
   const yearRequests = useRef(new Map<number, { controller: AbortController; result: Promise<Workbook> }>())
   const warmAfterPaint = useRef(false)
-  const timetableLabels = useRef(new Map<Workbook, TimetableLabels>())
-  const [selectedLabels, setSelectedLabels] = useState<TimetableLabels>()
-  const saveLabels = useCallback((result: Workbook, labels: TimetableLabels) => {
+  const scheduleLabels = useRef(new Map<Workbook, ScheduleLabels>())
+  const [selectedLabels, setSelectedLabels] = useState<ScheduleLabels>()
+  const saveLabels = useCallback((result: Workbook, labels: ScheduleLabels) => {
     if (currentSession.current?.workbook === result) {
-      timetableLabels.current.set(result, labels)
+      scheduleLabels.current.set(result, labels)
       setSelectedLabels(labels)
     }
   }, [])
@@ -767,7 +767,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     for (const { controller } of yearRequests.current.values()) controller.abort()
     yearRequests.current.clear()
     workbookYears.current.clear()
-    timetableLabels.current.clear()
+    scheduleLabels.current.clear()
     warmAfterPaint.current = false
   }, [])
   const activeImport = useRef<AbortController | null>(null)
@@ -787,7 +787,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [level, setLevel] = useState('')
   const [sessionId, setSessionId] = useState(0)
   const [focusSource, setFocusSource] = useState<Source | null>(null)
-  if (view !== 'Timetable' && focusSource) setFocusSource(null)
+  if (view !== 'Schedule' && focusSource) setFocusSource(null)
   const [historyResident, setHistoryResident] = useState({ query: '', visit: 0 })
   const [breakdownFilters, setBreakdownFilters] = useState<BreakdownFilters>({ year: 'R1', expanded: [] })
   const draftMemory = useDraftSchedule(workbook, busy, year)
@@ -858,18 +858,18 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const filtered = !!(query || selectedLevel || requestFilter)
   const matchingResidents = workbook?.residents.filter(resident =>
     (!selectedLevel || residentLevel(resident) === selectedLevel) && matchesResident(query, resident.name, resident.mcr)) || []
-  const timetableResidents = filterRequestResidents(matchingResidents, draftState.draft, requestFilter)
+  const scheduleResidents = filterRequestResidents(matchingResidents, draftState.draft, requestFilter)
   function selectRequestFilter(status: RequestStatus | null) {
     if (requestBaseline) setRequestSelection({ draft: requestBaseline, status })
   }
-  function findInTimetable(source: Source) {
+  function findInSchedule(source: Source) {
     const resident = workbook?.residents.find((person) => sameSource(person.source, source))
     if (!resident) return
     if (!matchesResident(query, resident.name, resident.mcr)) setQuery('')
     if (selectedLevel && residentLevel(resident) !== selectedLevel) setLevel('')
     if (requestFilter && !requestSummary(resident, draftState.draft).counts[requestFilter]) setRequestSelection(null)
     setFocusSource({ ...source })
-    if (view !== 'Timetable') visit('Timetable', true)
+    if (view !== 'Schedule') visit('Schedule', true)
   }
 
   const prepareCachedYear = useCallback((session: { file: File; workbook: Workbook }, nextYear: number) => {
@@ -879,12 +879,12 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     if (pending) return pending.result
     const controller = new AbortController()
     const raw = reviewSnapshot()
-    const reviews = readTimetableReviews(raw)
+    const reviews = readScheduleReviews(raw)
     const result = prepareYear(session.workbook, nextYear, reviews.store, controller.signal).then(({ workbook, labels }) => {
       controller.signal.throwIfAborted()
       workbookYears.current.set(nextYear, workbook)
       if (!reviews.error && reviewSnapshot() === raw) {
-        timetableLabels.current.set(workbook, { signature: reviews.signature, data: labels })
+        scheduleLabels.current.set(workbook, { signature: reviews.signature, data: labels })
       }
       return workbook
     }).finally(() => {
@@ -922,7 +922,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     setBreakdownFilters({ year: 'R1', expanded: [] })
     currentSession.current = { file: nextFile, workbook: result }
     workbookYears.current.set(result.target_year, result)
-    setSelectedLabels(timetableLabels.current.get(result))
+    setSelectedLabels(scheduleLabels.current.get(result))
     setWorkbook(result); setFile(nextFile); setYear(result.target_year)
   }
   async function load(nextFile: File, nextYear?: number) {
@@ -943,9 +943,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         warmAfterPaint.current = true
         draftMemory.discard()
         setSessionId(id => id + 1)
-        setImportNoticeView(importIssueCount(result) ? (session ? 'Timetable' : view) : null)
+        setImportNoticeView(importIssueCount(result) ? (session ? 'Schedule' : view) : null)
         setQuery(''); setLevel(''); setHistoryResident({ query: '', visit: 0 })
-        if (session) visit('Timetable')
+        if (session) visit('Schedule')
       }
       selectWorkbook(nextFile, result)
     } catch (problem: unknown) {
@@ -981,7 +981,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     setSelectedLabels(undefined)
     discardSavedDraft()
     setFile(null); setWorkbook(null); setYear(undefined); setError(''); setQuery('')
-    visit('Timetable')
+    visit('Schedule')
     requestAnimationFrame(() => browse.current?.focus())
   }
   const years = [...new Set(workbook?.available_years.map((item) => item.year) || [])].sort((a, b) => b - a)
@@ -995,27 +995,27 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const fileSize = file && (file.size < 1024 * 1024 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / (1024 * 1024)).toFixed(1)} MB`)
   const workspace = !!workbook || openingWorkbook
   const brand = <><img src="/paper-stack.svg" alt="" className="h-9 w-10" /><span>Residency scheduler</span></>
-  const timetableFilters = <>
+  const scheduleFilters = <>
     <label>Residency year<select value={openingWorkbook ? '' : selectedLevel} disabled={busy} onChange={event => setLevel(event.target.value)}>
       <option value="">All years</option>
       {!openingWorkbook && levels.map(item => <option key={item}>{item}</option>)}
     </select></label>
     {!openingWorkbook && <RequestOutcomeFilter draft={draftState.draft} selected={requestFilter} onChange={selectRequestFilter} disabled={busy} />}
   </>
-  const filters = <div className="search-toolbar timetable-filters">
+  const filters = <div className="search-toolbar schedule-filters">
       <SearchField id="resident-search" label="Search residents" placeholder="Name or MCR" value={openingWorkbook ? '' : query} disabled={busy} onChange={setQuery} />
-      <div className="wide-filters">{timetableFilters}</div>
+      <div className="wide-filters">{scheduleFilters}</div>
       <button className="button button-secondary filter-toggle" popoverTarget="mobile-filters">
         {!openingWorkbook && (selectedLevel || requestFilter) ? 'Filters active' : 'Filters'}
       </button>
       <div id="mobile-filters" popover="auto">
-        {timetableFilters}
+        {scheduleFilters}
         <button className="button" popoverTarget="mobile-filters" popoverTargetAction="hide">Done</button>
       </div>
       <div className="resident-count" role="status">
         {filtered && !openingWorkbook && <>
           <button type="button" className="clear-filters" onClick={() => { setQuery(''); setLevel(''); setRequestSelection(null) }}>Clear filters</button>
-          {timetableResidents.length} of{' '}
+          {scheduleResidents.length} of{' '}
         </>}
         {openingWorkbook || !workbook ? <span className="skeleton w-20" />
           : <>{workbook.residents.length} {workbook.residents.length === 1 ? 'resident' : 'residents'}</>}
@@ -1026,10 +1026,10 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     <header inert={openingWorkbook} className={workspace ? 'site-header workspace-header' : 'site-header'}>
       {onLogout
         ? <button type="button" className="brand" disabled={!!exporting} onClick={onLogout} aria-label="Log out of Residency scheduler" title="Log out">{brand}</button>
-        : <WorkspaceLink view="Timetable" visit={workbook ? visit : undefined} className="brand" aria-label="PSY Residency Scheduler home">{brand}</WorkspaceLink>}
+        : <WorkspaceLink view="Schedule" visit={workbook ? visit : undefined} className="brand" aria-label="PSY Residency Scheduler home">{brand}</WorkspaceLink>}
       {workspace && <>
         <div className="workspace-controls">
-          <GlassNavigation current={openingWorkbook ? 'Timetable' : view} visit={visit} />
+          <GlassNavigation current={openingWorkbook ? 'Schedule' : view} visit={visit} />
         </div>
         <button className="button button-secondary" aria-label={issueCount ? `Workbook, ${issueLabel}` : 'Workbook'} popoverTarget="workbook-menu" onClick={() => setError('')}>
           <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.3" fill="none" aria-hidden="true"><rect x="2" y="1.5" width="12" height="13" rx="2"/><path d="M2 6h12M2 10h12M6 6v8"/></svg>
@@ -1038,8 +1038,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         </button>
       </>}
     </header>
-    <main id="main" ref={page} className={workspace ? 'workspace-main' : 'site-main'} aria-label={openingWorkbook ? 'Timetable' : workbook ? view : undefined} tabIndex={-1}>
-      {!workspace && <div className="page-heading"><h1>Posting timetable</h1><p>NHG Psychiatry Residency Programme</p></div>}
+    <main id="main" ref={page} className={workspace ? 'workspace-main' : 'site-main'} aria-label={openingWorkbook ? 'Schedule' : workbook ? view : undefined} tabIndex={-1}>
+      {!workspace && <div className="page-heading"><h1>Posting schedule</h1><p>NHG Psychiatry Residency Programme</p></div>}
       {!openingWorkbook && <section id={workbook ? 'workbook-menu' : undefined} popover={workbook ? 'auto' : undefined} className="workspace-panel" aria-labelledby="import-title">
         <div className="panel-heading"><h2 id="import-title">Workbook import</h2></div>
         <div className={`workbook-chooser ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); if (!busy) setDragging(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }} onDrop={(event) => { event.preventDefault(); setDragging(false); choose(Array.from(event.dataTransfer.files)) }}>
@@ -1051,7 +1051,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         </div>
       </section>}
       <div className="import-feedback">
-        <p role="status" className={openingWorkbook ? 'sr-only' : undefined}>{openingWorkbook ? 'Loading timetable' : draftMemory.notice}</p>
+        <p role="status" className={openingWorkbook ? 'sr-only' : undefined}>{openingWorkbook ? 'Loading schedule' : draftMemory.notice}</p>
         <span className="sr-only" role="status">{file && !busy && !error && `Loaded ${file.name}, ${fileSize}.`}</span>
         {storageError && <p role="status" className="error-message">{storageError}</p>}
         {error && <p id="import-error" role="alert" className="error-message">{error}{file && ` Still using ${file.name} (${fileSize}).`}</p>}
@@ -1063,7 +1063,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         </div>}
       </div>
       {(workbook || busy) && <section ref={review} key={sessionId} style={{ minHeight: loading === 'year' ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
-        {workbook && !openingWorkbook && view !== 'Timetable' && <div className="timetable-toolbar">
+        {workbook && !openingWorkbook && view !== 'Schedule' && <div className="schedule-toolbar">
           <div className="year-navigation">
             <h1 className="year-range">{primaryView(view) ?? view}</h1>
             {primaryView(view) === 'Residents' && <nav className="resident-views" aria-label="Resident views">
@@ -1074,22 +1074,22 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           <span className="muted">{view === 'History review' ? 'All planning years' : `Jul ${year} – Jun ${(year ?? workbook.target_year) + 1}`}</span>
         </div>}
         {openingWorkbook ? <>
-          <div className="timetable-toolbar" inert>
+          <div className="schedule-toolbar" inert>
             <PlanningYear />
             <LoadingDraftActions state={draftState} />
           </div>
-          <div className="workspace-panel timetable-panel" inert>{filters}<Skeleton /></div>
-        </> : workbook && view === 'Timetable' ? <Timetable residents={timetableResidents} workbook={workbook} year={year ?? workbook.target_year} years={years}
+          <div className="workspace-panel schedule-panel" inert>{filters}<Skeleton /></div>
+        </> : workbook && view === 'Schedule' ? <Schedule residents={scheduleResidents} workbook={workbook} year={year ?? workbook.target_year} years={years}
           onYearChange={selectYear} draftState={draftState} breakdownFilters={{ filters: breakdownFilters, onChange: setBreakdownFilters }}
           onReady={warmPreviousYear} importLoading={busy} exporting={exporting}
           labels={selectedLabels} onLabels={saveLabels}
           focusSource={focusSource} exportError={exportError && exportError.file === file && exportError.draft === (draftState.savedResult?.data ?? null) ? exportError.message : undefined}
-          onExport={(kind) => void downloadExcel(kind)} onDiscard={discardSavedDraft} onFind={findInTimetable}
+          onExport={(kind) => void downloadExcel(kind)} onDiscard={discardSavedDraft} onFind={findInSchedule}
           filters={filters}
         /> : busy && <><span className="sr-only" role="status">Loading workbook data</span><Skeleton /></>}
-        {workbook && views.filter(item => item !== 'Timetable').map(item =>
+        {workbook && views.filter(item => item !== 'Schedule').map(item =>
           <ReviewPage key={item} active={!busy && view === item}>
-            <Review workbook={workbook} view={item} onFind={findInTimetable}
+            <Review workbook={workbook} view={item} onFind={findInSchedule}
               yearPicker={<label>Planning year<select value={year ?? ''} disabled={busy} onChange={event => selectYear(Number(event.target.value))}>{years.map(value => <option key={value} value={value}>Jul {value} - Jun {value + 1}</option>)}</select></label>}
               onHistoryReview={resident => {
                 setHistoryResident(current => ({ query: resident.mcr || resident.name || '', visit: current.visit + 1 }))

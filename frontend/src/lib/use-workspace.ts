@@ -27,16 +27,16 @@ export function useWorkspace(file: File | null) {
     const direction = Math.sign(views.indexOf(view) - views.indexOf(previous.current))
     previous.current = view
     const top = positions.current.get(view) ?? 0
-    const timetable = view === 'Timetable'
+    const schedule = view === 'Schedule'
     function restore() {
-      if (timetable && document.activeElement?.closest('.timetable')) return
+      if (schedule && document.activeElement?.closest('.schedule')) return
       window.scrollTo(0, top)
-      if (timetable) {
-        page.current?.querySelector('.timetable')?.scrollTo(grid.current)
+      if (schedule) {
+        page.current?.querySelector('.schedule')?.scrollTo(grid.current)
         page.current?.querySelector('.monthly-breakdown .table-scroll')?.scrollTo(breakdownLeft.current, 0)
       }
     }
-    const pending = timetable ? page.current?.querySelector('.timetable-panel [aria-busy="true"]') : null
+    const pending = schedule ? page.current?.querySelector('.schedule-panel [aria-busy="true"]') : null
     const observer = pending && new MutationObserver(() => {
       if (pending.getAttribute('aria-busy') === 'true') return
       observer?.disconnect()
@@ -48,7 +48,7 @@ export function useWorkspace(file: File | null) {
       if (event.target === document) positions.current.set(view, window.scrollY)
       if (!(event.target instanceof HTMLElement)) return
       if (event.target.matches('.monthly-breakdown .table-scroll')) breakdownLeft.current = event.target.scrollLeft
-      if (event.target.matches('.timetable')) {
+      if (event.target.matches('.schedule')) {
         grid.current = { left: event.target.scrollLeft, top: event.target.scrollTop }
       }
     }

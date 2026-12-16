@@ -134,7 +134,7 @@ export function writeReviewStore(storage: Pick<Storage, 'setItem'>, store: Revie
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(REVIEW_CHANGED))
 }
 
-export async function evaluateHistory(workbook: Workbook, store: ReviewStore, signal?: AbortSignal, scope: 'history' | 'timetable' = 'history'): Promise<HistoryReview> {
+export async function evaluateHistory(workbook: Workbook, store: ReviewStore, signal?: AbortSignal, scope: 'history' | 'schedule' = 'history'): Promise<HistoryReview> {
   let response: Response
   try { response = await fetch('/api/history-review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workbook, store, scope }), signal }) } catch {
     throw new Error('Could not reach the backend for history review. Check the connection and retry.')

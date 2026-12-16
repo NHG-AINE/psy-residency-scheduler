@@ -16,7 +16,7 @@ function ResidentWarnings({ people, title, canFind, onFind, initiallyOpen }: {
           <span>{warning.reason}{warning.dates && ` · ${warning.dates}`}</span>
           {warning.sources.length > 0 && <p className="draft-warning-source">Source: {warning.sources.join('; ')}</p>}
         </li>)}</ul>
-        {canFind(person.source) && <button type="button" className="draft-find" onClick={() => onFind(person.source)}>Find in timetable</button>}
+        {canFind(person.source) && <button type="button" className="draft-find" onClick={() => onFind(person.source)}>Find in schedule</button>}
       </div>)}</div>
   </details>
 }
@@ -79,7 +79,7 @@ export default function DraftReview({ draft, workbook, yearLabel, onFind }: {
             <strong>{resident?.name || resident?.mcr || 'Unnamed resident'}</strong>
             <p>{draftBlockerLabel({ code: note.code }, workbook)}</p>
             <p className="draft-warning-source">Source: {[...note.labels].join('; ')}</p>
-            {resident && <button type="button" className="draft-find" onClick={() => find(note.source)}>Find in timetable</button>}
+            {resident && <button type="button" className="draft-find" onClick={() => find(note.source)}>Find in schedule</button>}
           </div>
         })}</div>
       </details>}
