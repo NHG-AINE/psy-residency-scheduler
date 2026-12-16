@@ -106,9 +106,9 @@ function showAccessUrl() {
 
 type Reveal = 'pending' | 'paper' | 'title' | 'fading'
 
-function AccessLoader({ stage }: { stage: Reveal }) {
+function AccessLoader({ stage, loggingOut }: { stage: Reveal; loggingOut: boolean }) {
   return <main className="grid min-h-svh place-items-center text-primary" role="status">
-    <span className="sr-only">Checking access…</span>
+    <span className="sr-only">{loggingOut ? 'Signing out…' : 'Checking access…'}</span>
     {stage !== 'pending' && <div aria-hidden="true" className="access-loader" data-stage={stage}>
       <svg width="88" height="88" viewBox="-5 -5 46 46">
         <g>
@@ -133,6 +133,38 @@ function LoadingTitle() {
   return <div className={ready ? 'font-display' : 'font-serif'}>Residency Scheduler</div>
 }
 
+function startReveal(setReveal: (stage: Reveal) => void) {
+  const start = performance.now()
+  setReveal('pending')
+  const paper = window.setTimeout(() => {
+    setReveal('paper')
+    void document.fonts.load('400 1em "Instrument Serif"').catch(() => {})
+  }, 300)
+  const title = window.setTimeout(() => setReveal('title'), 600)
+  let timer: number
+  let cancelled = false
+  function cancel() {
+    cancelled = true
+    window.clearTimeout(paper)
+    window.clearTimeout(title)
+    window.clearTimeout(timer)
+  }
+  function finish(done: () => void) {
+    if (cancelled) return
+    const elapsed = performance.now() - start
+    if (elapsed < 300) {
+      cancel()
+      done()
+      return
+    }
+    timer = window.setTimeout(() => {
+      setReveal('fading')
+      timer = window.setTimeout(done, 300)
+    }, Math.max(0, 1400 - elapsed))
+  }
+  return { cancel, finish }
+}
+
 export default function StudioAccess() {
   const [deadline, setDeadline] = useState<number>()
   const [loggingOut, setLoggingOut] = useState(false)
@@ -140,35 +172,16 @@ export default function StudioAccess() {
   const destination = useRef(workspaceDestination())
 
   const [reveal, setReveal] = useState<Reveal>('pending')
+  const cancelLogoutReveal = useRef<() => void>(undefined)
   useEffect(() => {
-    const start = performance.now()
-    const paper = window.setTimeout(() => {
-      setReveal('paper')
-      void document.fonts.load('400 1em "Instrument Serif"').catch(() => {})
-    }, 300)
-    const title = window.setTimeout(() => setReveal('title'), 600)
-    let finish: number
-    function cancel() {
-      window.clearTimeout(paper)
-      window.clearTimeout(title)
-      window.clearTimeout(finish)
-    }
+    const check = startReveal(setReveal)
     const stop = watchSession(expiry => {
-      const elapsed = performance.now() - start
-      if (elapsed < 300) {
-        cancel()
-        unlock(expiry)
-        return
-      }
-      finish = window.setTimeout(() => {
-        setReveal('fading')
-        finish = window.setTimeout(() => unlock(expiry > Date.now() ? expiry : 0), 300)
-      }, Math.max(0, 1400 - elapsed))
+      check.finish(() => unlock(expiry > Date.now() ? expiry : 0))
     }, () => {
-      cancel()
+      check.cancel()
       lock()
     })
-    return () => { cancel(); stop() }
+    return () => { check.cancel(); cancelLogoutReveal.current?.(); stop() }
   }, [])
 
   useLayoutEffect(() => {
@@ -205,6 +218,8 @@ export default function StudioAccess() {
   }, [deadline])
 
   async function logout() {
+    const transition = startReveal(setReveal)
+    cancelLogoutReveal.current = transition.cancel
     setLoggingOut(true)
     lock()
     try {
@@ -216,12 +231,11 @@ export default function StudioAccess() {
     } catch {
       setLogoutFailed(true)
     } finally {
-      setLoggingOut(false)
+      transition.finish(() => setLoggingOut(false))
     }
   }
 
-  if (deadline === undefined) return <AccessLoader stage={reveal} />
-  if (loggingOut) return <main className="grid min-h-svh place-items-center" role="status">Signing out…</main>
+  if (deadline === undefined || loggingOut) return <AccessLoader stage={reveal} loggingOut={loggingOut} />
 
   const screen = deadline ? <App onLogout={logout} /> : <main className="site-main grid min-h-svh place-items-center py-6" aria-label="Residency Scheduler access">
     <section className="workspace-panel studio-panel grid w-full max-w-[880px] grid-cols-2">
