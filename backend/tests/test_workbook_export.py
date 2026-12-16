@@ -5,12 +5,11 @@ from io import BytesIO
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from fastapi.testclient import TestClient
+from tests.auth_client import authenticated_client
 from openpyxl import load_workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font
 
-from main import app
 from workbook_export import export_workbook
 from workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, posting_catalogue
 from tests.test_workbook_import import structured_workbook_bytes
@@ -98,7 +97,7 @@ class ExportTests(unittest.TestCase):
         payload = json.dumps(draft, separators=(',', ':')).ljust(1_051_278)
         self.assertEqual(len(payload.encode('utf-8')), 1_051_278)
 
-        response = TestClient(app).post('/api/export', files={'originalFile': ('Example.xlsx', content)},
+        response = authenticated_client(self).post('/api/export', files={'originalFile': ('Example.xlsx', content)},
                                         data={'target_year': '2027', 'draft': payload})
         self.assertEqual(response.status_code, 200, response.text if response.status_code != 200 else '')
         self.assertEqual(response.headers['content-type'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
@@ -109,13 +108,13 @@ class ExportTests(unittest.TestCase):
     def test_draft_part_one_byte_over_export_limit_is_rejected(self):
         content, draft = fixture()
         payload = json.dumps(draft).ljust(2 * 1024 * 1024 + 1)
-        response = TestClient(app).post('/api/export', files={'originalFile': ('Example.xlsx', content)},
+        response = authenticated_client(self).post('/api/export', files={'originalFile': ('Example.xlsx', content)},
                                         data={'target_year': '2027', 'draft': payload})
         self.assertEqual(response.status_code, 400, response.text)
         self.assertIn('maximum size of 2048KB', response.json()['detail'])
 
     def test_export_preserves_form_validation_and_workbook_upload_limit(self):
-        client = TestClient(app)
+        client = authenticated_client(self)
         content, draft = fixture()
         files = {'originalFile': ('Example.xlsx', content)}
         fields = {'target_year': '2027', 'draft': json.dumps(draft)}
@@ -278,7 +277,7 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(re.search(row, original.read('xl/worksheets/sheet2.xml'))[0],
                              re.search(row, exported.read('xl/worksheets/sheet2.xml'))[0])
             self.assertEqual(original.read('xl/comments/comment1.xml'), exported.read('xl/comments/comment1.xml'))
-        response = TestClient(app).post('/api/export', files={'originalFile': ('Example.xlsx', content)}, data={'target_year': '2027', 'draft': json.dumps(draft)})
+        response = authenticated_client(self).post('/api/export', files={'originalFile': ('Example.xlsx', content)}, data={'target_year': '2027', 'draft': json.dumps(draft)})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.headers['x-export-retained-residents']), retained)
 
@@ -307,7 +306,7 @@ class ExportTests(unittest.TestCase):
 
     def test_payload_mismatches_are_rejected_and_download_has_filename(self):
         content, draft = fixture()
-        client = TestClient(app)
+        client = authenticated_client(self)
         for mutate in [lambda d: d.update(cutoff='2026-06'), lambda d: d['residents'][0]['source'].update(row=999),
                        lambda d: d['residents'][0]['months'][3].update(month='2028-07'),
                        lambda d: d['residents'][0]['months'][3]['target'].update(source={'sheet': 'Other', 'row': 3})]:

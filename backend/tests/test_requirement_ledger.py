@@ -1,8 +1,7 @@
 import unittest
 from copy import deepcopy
 
-from fastapi.testclient import TestClient
-from main import app
+from tests.auth_client import authenticated_client
 from history_review import ReviewStore, evaluate_review
 from requirement_ledger import build_requirement_ledger
 
@@ -143,7 +142,7 @@ class RequirementLedgerTests(unittest.TestCase):
     def test_endpoint_uses_workbook_context_serializes_evidence_and_validates_requests(self):
         workbook = book([resident([("2026-06", "TTSH General Medicine")])], "2026-07")
         original = deepcopy(workbook)
-        with TestClient(app) as client:
+        with authenticated_client(self) as client:
             response = client.post("/api/requirement-ledger", json={"workbook": workbook, "store": {"version": 1, "decisions": []}})
             self.assertEqual(response.status_code, 200)
             result = response.json()

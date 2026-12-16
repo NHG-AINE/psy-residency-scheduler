@@ -1,9 +1,8 @@
 import unittest
 from copy import deepcopy
 from itertools import permutations
-from fastapi.testclient import TestClient
+from tests.auth_client import authenticated_client
 from pydantic import ValidationError
-from main import app
 from history_review import ReviewStore, evaluate_review
 from workbook_import import parse_workbook
 from tests.test_workbook_import import workbook_bytes
@@ -708,7 +707,7 @@ class HistoryReviewTests(unittest.TestCase):
         self.assertIn("conflicting_saved_decisions", result["entries"][0]["review"]["reasons"])
 
     def test_api_validation_and_serialization_are_actionable(self):
-        with TestClient(app) as client:
+        with authenticated_client(self) as client:
             valid = {"workbook": workbook(), "store": {"version": 1, "decisions": []}}
             response = client.post('/api/history-review', json=valid)
             self.assertEqual(response.status_code, 200, response.text)
@@ -809,7 +808,7 @@ class ScheduleLabelReviewTests(unittest.TestCase):
         self.assertTrue(all(state["status"] == "not_present" for state in result["decisions"]))
 
     def test_schedule_scope_is_validated_and_omitted_scope_still_reviews_only_history(self):
-        with TestClient(app) as client:
+        with authenticated_client(self) as client:
             payload = {"workbook": schedule_workbook(), "store": {"version": 1, "decisions": []}}
             history = client.post('/api/history-review', json=payload)
             current = client.post('/api/history-review', json={**payload, "scope": "schedule"})

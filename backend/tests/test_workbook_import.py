@@ -3,11 +3,10 @@ from copy import deepcopy
 from datetime import datetime
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
-from fastapi.testclient import TestClient
+from tests.auth_client import authenticated_client
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from history_review import ReviewStore, catalogue_entries, evaluate_review
-from main import app
 from request_preferences import resolve_requests
 from rules.r5_rules import elective_durations, supported_option
 from scheduler_inputs import prepare_scheduler_inputs
@@ -261,7 +260,7 @@ class WorkbookImportTests(unittest.TestCase):
                         parse_workbook(workbook_bytes(edit), year)
 
     def test_api_detects_latest_year_and_honours_explicit_year(self):
-        with TestClient(app) as client:
+        with authenticated_client(self) as client:
             for data, expected in (({}, 2030), ({"target_year": "2029"}, 2029)):
                 with self.subTest(data=data):
                     response = client.post("/api/import", data=data,
@@ -304,7 +303,7 @@ class WorkbookImportTests(unittest.TestCase):
         self.assertEqual(prepare_year(**raw_context, target_year=2026), earlier)
         self.assertEqual(raw_context, original)
 
-        with TestClient(app) as client:
+        with authenticated_client(self) as client:
             body = {**raw_context, "target_year": 2026, "store": store.model_dump()}
             result = client.post("/api/prepare-year", json=body)
             self.assertEqual(result.status_code, 200, result.text)
@@ -594,7 +593,7 @@ class WorkbookImportTests(unittest.TestCase):
             for sheet in list(w):
                 if sheet.title.startswith("Jul"):
                     w.remove(sheet)
-        with TestClient(app) as client:
+        with authenticated_client(self) as client:
             for data in ({}, {"target_year": "2030"}):
                 with self.subTest(data=data):
                     response = client.post("/api/import", data=data,
@@ -616,7 +615,7 @@ class WorkbookImportTests(unittest.TestCase):
                              "July 2029 - June 2030, July 2030 - June 2031")
 
     def test_api_upload_validation(self):
-        with TestClient(app) as client:
+        with authenticated_client(self) as client:
             good = client.post("/api/import", files={"file": ("example.xlsx", workbook_bytes())})
             self.assertEqual(good.status_code, 200, good.text)
             self.assertEqual(good.json()["target_year"], 2027)

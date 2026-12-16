@@ -4,14 +4,13 @@ from datetime import datetime
 from io import BytesIO
 from zipfile import ZipFile
 
-from fastapi.testclient import TestClient
+from tests.auth_client import authenticated_client
 from openpyxl import load_workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.workbook.defined_name import DefinedName
 
 from history_review import ReviewStore, evaluate_review
-from main import app
 from requirement_ledger import build_requirement_ledger
 from workbook_export import export_workbook
 from workbook_import import WorkbookError, parse_workbook, posting_catalogue
@@ -197,7 +196,7 @@ class WorkbookRolloverTests(unittest.TestCase):
         self.assertEqual(imported['incoming_intake']['placeholder_count'], 24)
 
     def test_endpoint_uses_latest_worksheet_without_draft_and_checks_target_year(self):
-        client = TestClient(app)
+        client = authenticated_client(self)
         content = fixture()
         fields = {'target_year': 2028, 'store': STORE.model_dump_json()}
         response = client.post('/api/export/prepare-next-year', data=fields, files={'originalFile': ('Roster.xlsx', content)})

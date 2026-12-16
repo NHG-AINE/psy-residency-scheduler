@@ -2,9 +2,8 @@ import unittest
 from threading import Event, Thread
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
+from tests.auth_client import authenticated_client
 from ortools.sat.python import cp_model
-from main import app
 from tests.test_r1_solver import r1_book
 
 
@@ -12,7 +11,7 @@ class DraftApiTests(unittest.TestCase):
     def test_supplied_workbook_and_review_store_reach_solver_without_overrides(self):
         workbook = r1_book()
         store = {"version": 1, "decisions": []}
-        with TestClient(app) as client, patch("main.draft_schedule") as solve:
+        with authenticated_client(self) as client, patch("main.draft_schedule") as solve:
             for status in ("blocked", "infeasible", "unknown", "model_invalid", "feasible", "optimal"):
                 solve.return_value = {"status": status, "residents": [], "blockers": []}
                 response = client.post("/api/draft", json={"workbook": workbook, "store": store})
@@ -25,7 +24,7 @@ class DraftApiTests(unittest.TestCase):
 
     def test_selected_search_budget_reaches_solver_and_invalid_budgets_are_rejected(self):
         payload = {"workbook": r1_book(), "store": {"version": 1, "decisions": []}}
-        with TestClient(app) as client, patch("main.draft_schedule", return_value={"status": "optimal"}) as solve:
+        with authenticated_client(self) as client, patch("main.draft_schedule", return_value={"status": "optimal"}) as solve:
             for seconds in (1, 60, 121, 600):
                 token = client.post('/api/draft/start').json()['token']
                 response = client.post(f'/api/draft?token={token}', json={**payload, "max_seconds": seconds})
@@ -40,7 +39,7 @@ class DraftApiTests(unittest.TestCase):
     def test_historical_year_is_rejected_before_running_solver(self):
         workbook = r1_book()
         workbook["available_years"] = [{"year": 2028}, {"year": 2026}, {"year": 2027}]
-        with TestClient(app) as client, patch("main.draft_schedule") as solve:
+        with authenticated_client(self) as client, patch("main.draft_schedule") as solve:
             response = client.post("/api/draft", json={"workbook": workbook, "store": {"version": 1, "decisions": []}})
             self.assertEqual(response.status_code, 422)
             self.assertIn("latest planning year", response.json()["detail"])
@@ -51,7 +50,7 @@ class DraftApiTests(unittest.TestCase):
             solve.assert_called_once()
 
     def test_invalid_inputs_and_invalid_review_data_are_actionable(self):
-        with TestClient(app) as client:
+        with authenticated_client(self) as client:
             response = client.post("/api/draft", json={"workbook": {}, "store": {"version": 1, "decisions": []}})
             self.assertEqual(response.status_code, 422)
             self.assertIn("Re-import", response.json()["detail"])
@@ -63,7 +62,7 @@ class DraftApiTests(unittest.TestCase):
 
 class DraftCancellationTests(unittest.TestCase):
     def test_cancel_before_start_and_restart(self):
-        with TestClient(app) as client:
+        with authenticated_client(self) as client:
             token = client.post('/api/draft/start').json()['token']
             self.assertEqual(client.delete(f'/api/draft/{token}').status_code, 200)
             book = r1_book()
@@ -127,7 +126,7 @@ class DraftCancellationTests(unittest.TestCase):
             entered.set()
             self.assertTrue(release.wait(5))
             return {'status': 'feasible', 'residents': [], 'blockers': []}
-        with TestClient(app) as client, patch('main.draft_schedule', new=solve):
+        with authenticated_client(self) as client, patch('main.draft_schedule', new=solve):
             token = client.post('/api/draft/start').json()['token']
             worker = Thread(target=lambda: replies.append(client.post(f'/api/draft?token={token}', json={'workbook': book, 'store': {'version': 1, 'decisions': []}})))
             worker.start()
@@ -157,7 +156,7 @@ class DraftFinishTests(unittest.TestCase):
                 raise AssertionError("The finish request did not stop preference search.")
             return cp_model.UNKNOWN
 
-        with TestClient(app) as client, patch.object(cp_model.CpSolver, "solve", new=solve), patch.object(
+        with authenticated_client(self) as client, patch.object(cp_model.CpSolver, "solve", new=solve), patch.object(
                 cp_model.CpSolver, "stop_search", new=lambda solver: stopped.set()):
             token = client.post("/api/draft/start").json()["token"]
             self.assertEqual(client.get(f"/api/draft/{token}/status").json(), {"ready": False})

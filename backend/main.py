@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 if __package__:
+    from . import auth
     from .workbook_export import export_workbook
     from .workbook_rollover import prepare_next_workbook
     from .scheduler import DEFAULT_SOLVE_SECONDS, DraftCancelled, DraftSearch, draft_schedule
@@ -20,6 +21,7 @@ if __package__:
     from .history_review import ReviewStore, evaluate_review
     from .workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, prepare_year
 else:
+    import auth
     from workbook_export import export_workbook
     from workbook_rollover import prepare_next_workbook
     from scheduler import DEFAULT_SOLVE_SECONDS, DraftCancelled, DraftSearch, draft_schedule
@@ -29,6 +31,8 @@ else:
     from workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, prepare_year
 
 app = FastAPI(title="PSY Residency Scheduler API")
+app.middleware("http")(auth.protect)
+app.include_router(auth.router)
 
 
 @app.get("/api/health")
