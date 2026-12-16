@@ -10,9 +10,27 @@ const blocks = ['#aed6c7', '#edccbb', '#b4cde0', '#e8e5e1']
 const rows = [[3, 3, 2, 4], [2, 4, 3, 3], [4, 2, 4, 2], [3, 2, 3, 4], [2, 3, 6, 1]]
 
 function SchedulePrint() {
+  const [font, setFont] = useState<'loading' | 'ready' | 'fallback'>('loading')
+  useEffect(() => {
+    // Keep the fallback for this visit if the font arrives too late.
+    let pending = true
+    function finish(loaded: boolean) {
+      if (!pending) return
+      pending = false
+      window.clearTimeout(timer)
+      setFont(loaded ? 'ready' : 'fallback')
+    }
+    const timer = window.setTimeout(() => finish(false), 1500)
+    void document.fonts.load('400 1em "Instrument Serif"').then(faces => finish(faces.length > 0), () => finish(false))
+    return () => { pending = false; window.clearTimeout(timer) }
+  }, [])
+
   return <div className="studio-print relative min-h-[490px] overflow-hidden bg-surface-strong p-9">
     <img src={nhg} alt="NHG Health" className="w-20" />
-    <h1 className="mt-7 mb-40 font-display text-[66px] leading-[.91] tracking-tight">Residency<br />Scheduler</h1>
+    <h1 data-font={font} className="mt-7 mb-40 font-display text-[66px] leading-[.91] tracking-tight">
+      <span className="block">Residency</span>{' '}
+      <span className="block">Scheduler</span>
+    </h1>
     <div className="print-stack" aria-hidden="true"
       onPointerDown={event => {
         if (event.pointerType !== 'touch') return
@@ -86,13 +104,72 @@ function showAccessUrl() {
   window.history.replaceState(null, '', '/')
 }
 
+type Reveal = 'pending' | 'paper' | 'title' | 'fading'
+
+function AccessLoader({ stage }: { stage: Reveal }) {
+  return <main className="grid min-h-svh place-items-center text-primary" role="status">
+    <span className="sr-only">Checking access…</span>
+    {stage !== 'pending' && <div aria-hidden="true" className="access-loader" data-stage={stage}>
+      <svg width="88" height="88" viewBox="-5 -5 46 46">
+        <g>
+          <rect x="5" y="5" width="21" height="27" rx="3" transform="rotate(-16 15.5 18.5)" fill="#e4b9a0" />
+        </g>
+        <rect x="8" y="4" width="22" height="28" rx="3" fill="#a6c4d5" />
+        <g>
+          <g transform="rotate(13 21 20)" strokeLinecap="round">
+            <rect x="11" y="6" width="22" height="28" rx="3" fill="#292524" />
+            <path stroke="#fff" strokeWidth="2.2" d="M16 12h12" />
+            <path stroke="#aed6c7" strokeWidth="3.5" d="M15 18h8m1.8 0H29M15 24h4m1.8 0H29" />
+          </g>
+        </g>
+      </svg>
+      {stage !== 'paper' && <LoadingTitle />}
+    </div>}
+  </main>
+}
+
+function LoadingTitle() {
+  const [ready] = useState(() => document.fonts.check('400 1em "Instrument Serif"'))
+  return <div className={ready ? 'font-display' : 'font-serif'}>Residency Scheduler</div>
+}
+
 export default function StudioAccess() {
   const [deadline, setDeadline] = useState<number>()
   const [loggingOut, setLoggingOut] = useState(false)
   const [logoutFailed, setLogoutFailed] = useState(false)
   const destination = useRef(workspaceDestination())
 
-  useEffect(() => watchSession(unlock, lock), [])
+  const [reveal, setReveal] = useState<Reveal>('pending')
+  useEffect(() => {
+    const start = performance.now()
+    const paper = window.setTimeout(() => {
+      setReveal('paper')
+      void document.fonts.load('400 1em "Instrument Serif"').catch(() => {})
+    }, 300)
+    const title = window.setTimeout(() => setReveal('title'), 600)
+    let finish: number
+    function cancel() {
+      window.clearTimeout(paper)
+      window.clearTimeout(title)
+      window.clearTimeout(finish)
+    }
+    const stop = watchSession(expiry => {
+      const elapsed = performance.now() - start
+      if (elapsed < 300) {
+        cancel()
+        unlock(expiry)
+        return
+      }
+      finish = window.setTimeout(() => {
+        setReveal('fading')
+        finish = window.setTimeout(() => unlock(expiry > Date.now() ? expiry : 0), 300)
+      }, Math.max(0, 1400 - elapsed))
+    }, () => {
+      cancel()
+      lock()
+    })
+    return () => { cancel(); stop() }
+  }, [])
 
   useLayoutEffect(() => {
     if (deadline !== 0) return
@@ -143,12 +220,10 @@ export default function StudioAccess() {
     }
   }
 
-  if (deadline === undefined || loggingOut) return <main className="grid min-h-svh place-items-center" role="status">
-    {loggingOut ? 'Signing out…' : 'Checking access…'}
-  </main>
-  if (deadline) return <App onLogout={logout} />
+  if (deadline === undefined) return <AccessLoader stage={reveal} />
+  if (loggingOut) return <main className="grid min-h-svh place-items-center" role="status">Signing out…</main>
 
-  return <main className="site-main grid min-h-svh place-items-center py-6" aria-label="Residency Scheduler access">
+  const screen = deadline ? <App onLogout={logout} /> : <main className="site-main grid min-h-svh place-items-center py-6" aria-label="Residency Scheduler access">
     <section className="workspace-panel studio-panel grid w-full max-w-[880px] grid-cols-2">
       <SchedulePrint />
       <div className="studio-form self-center p-10">
@@ -159,4 +234,5 @@ export default function StudioAccess() {
       </div>
     </section>
   </main>
+  return reveal === 'fading' ? <div className="access-arrival">{screen}</div> : screen
 }
