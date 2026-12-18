@@ -782,8 +782,6 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   }, [error, workbook])
   const [dragging, setDragging] = useState(false)
   const { view, page, visit } = useWorkspace(file)
-  const [importNoticeView, setImportNoticeView] = useState<View | null>(null)
-  if (importNoticeView && view !== importNoticeView) setImportNoticeView(null)
   const [query, setQuery] = useState('')
   const [institution, setInstitution] = useState('')
   const [posting, setPosting] = useState('')
@@ -974,7 +972,6 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         warmAfterPaint.current = true
         draftMemory.discard()
         setSessionId(id => id + 1)
-        setImportNoticeView(importIssueCount(result) ? (session ? 'Schedule' : view) : null)
         clearFilters(); setHistoryResident({ query: '', visit: 0 })
         if (session) visit('Schedule')
       }
@@ -996,7 +993,6 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   }
   function selectYear(nextYear: number) {
     if (!file || activeImport.current || busy) return
-    setImportNoticeView(null)
     warmAfterPaint.current = false
     const cached = currentSession.current?.file === file ? workbookYears.current.get(nextYear) : undefined
     if (cached) {
@@ -1102,15 +1098,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       </section>}
       <div className="import-feedback">
         <p role="status" className={openingWorkbook ? 'sr-only' : undefined}>{openingWorkbook ? 'Loading schedule' : draftMemory.notice}</p>
-        <span className="sr-only" role="status">{file && !busy && !error && `Loaded ${file.name}, ${fileSize}.`}</span>
+        <span className="sr-only" role="status">{file && !busy && !error && `Loaded ${file.name}, ${fileSize}.${issueCount ? ` ${issueLabel}.` : ''}`}</span>
         {storageError && <p role="status" className="error-message">{storageError}</p>}
         {error && <p id="import-error" role="alert" className="error-message">{error}{file && ` Still using ${file.name} (${fileSize}).`}</p>}
-      </div>
-      <div role="status">
-        {importNoticeView && issueCount > 0 && view !== 'Issues' && !error && <div className="mb-4 flex w-fit items-center gap-2 rounded-lg bg-[#fff1dc] px-3 py-2 text-[13px] text-warning">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true"><circle cx="8" cy="8" r="7"/><path d="M8 4v5m0 1.5V12"/></svg>
-          <WorkspaceLink view="Issues" visit={reviewIssues} className="font-medium underline">Review {issueLabel}</WorkspaceLink>
-        </div>}
       </div>
       {(workbook || busy) && <section ref={review} key={sessionId} style={{ minHeight: loading === 'year' ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
         {workbook && !openingWorkbook && view !== 'Schedule' && <div className="schedule-toolbar">
