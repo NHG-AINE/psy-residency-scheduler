@@ -19,8 +19,8 @@ export function LoadingDraftActions({ state }: { state: DraftState }) {
   </div>
 }
 
-export default function DraftActions({ state, workbook, yearLabel, exporting, checkingUndo, loading, onExport, onUndo, onDiscard, onFind }: {
-  state: DraftState; workbook: Workbook; yearLabel: string; exporting: ExcelExport | null; checkingUndo: boolean; loading: boolean
+export default function DraftActions({ state, workbook, exportSummary, yearLabel, exporting, checkingUndo, loading, onExport, onUndo, onDiscard, onFind }: {
+  state: DraftState; workbook: Workbook; exportSummary?: string; yearLabel: string; exporting: ExcelExport | null; checkingUndo: boolean; loading: boolean
   onUndo: () => void; onExport: (kind: ExcelExport) => void; onDiscard: () => void; onFind: (source: Source) => void
 }) {
   const actions = useRef<HTMLDivElement>(null)
@@ -93,7 +93,7 @@ export default function DraftActions({ state, workbook, yearLabel, exporting, ch
     else void state.generate()
   }
 
-  const exportMenu = <ExportMenu latestYear={latestYear} hasDraft={!!state.draft} includeDraft={includeDraft}
+  const exportMenu = <ExportMenu exportSummary={exportSummary} latestYear={latestYear} hasDraft={!!state.draft} includeDraft={includeDraft}
     disabled={state.pending || !!state.savedResult?.pendingLoa || checkingUndo || loading} exporting={exporting} onExport={onExport}
     buttonRef={state.draft ? primary : exportButton} />
   return <div className={state.busy ? 'draft-actions is-generating' : 'draft-actions'} ref={actions}>

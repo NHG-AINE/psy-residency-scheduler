@@ -379,7 +379,23 @@ def insert_sheet(xml, after_index, title, sheet_id, rid):
     return re.sub(rf'<{prefix}(?P<tag>workbookView|definedName)(?=[\s/>])[^>]*>', shift_indexes, xml)
 
 
-def export_workbook(content, target_year, draft, breakdown=None, remarks=None):
+def _filter_rows(xml, residents, rows):
+    resident_rows = {resident['source']['row'] for resident in residents}
+    if not isinstance(rows, list) or any(type(row) is not int or row not in resident_rows for row in rows):
+        raise WorkbookError('Filtered rows do not match the uploaded workbook.')
+    visible = set(rows)
+
+    def update(match):
+        row = int(match[1])
+        if row not in resident_rows:
+            return match[0]
+        tag = re.sub(r"""\s+hidden\s*=\s*["'][^"']*["']""", '', match[0])
+        return tag if row in visible else tag[:-1] + ' hidden="1">'
+
+    return re.sub(r"""<(?:\w+:)?row\b[^>]*\sr\s*=\s*["'](\d+)["'][^>]*>""", update, xml)
+
+
+def export_workbook(content, target_year, draft, breakdown=None, remarks=None, row_filter=None):
     workbook = parse_workbook(content)
     if target_year != workbook['target_year'] or (draft is None and breakdown is None and remarks is None):
         raise WorkbookError('Export requires data for the latest planning year.')
@@ -500,6 +516,9 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None):
                 if name in parts:
                     touched[name] = parts[name].decode('utf-8')
             before = {name: parts[name].decode('utf-8') for name in touched if name in parts}
+            filtered_sheet = row_filter['sheet'] if row_filter is not None else None
+            if row_filter is not None and not any(s['sheet'] == filtered_sheet for s in workbook['annual_sheets']):
+                raise WorkbookError('Filtered worksheet does not match the uploaded workbook.')
             for annual in workbook['annual_sheets']:
                 title = annual['sheet']
                 old = workbook['remarks'].get(title, {})
@@ -515,12 +534,18 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None):
                             if old.get(key) != current.get(key):
                                 changes[f"{month['source']['column']}{row}"] = current.get(key, '')
                 requests = notes if title == sheet.title else {}
+                if not changes and not requests and title != filtered_sheet:
+                    continue
+                path = worksheet_path(book, rels, title)
+                worksheet = touched.get(path) or parts[path].decode('utf-8')
+                if title == filtered_sheet:
+                    worksheet = _filter_rows(worksheet, annual['residents'], row_filter['rows'])
                 if changes or requests:
-                    path = worksheet_path(book, rels, title)
                     relation = posixpath.join(posixpath.dirname(path), '_rels', posixpath.basename(path) + '.rels')
                     if relation in parts:
                         touched[relation] = parts[relation].decode('utf-8')
-                    touched[path] = _add_notes(touched, path, touched.get(path) or parts[path].decode('utf-8'), requests, remarks=changes)
+                    worksheet = _add_notes(touched, path, worksheet, requests, remarks=changes)
+                touched[path] = worksheet
             if breakdown is not None:
                 _add_breakdown(touched, parts, book, rels, original, sheet.title, workbook['months'], breakdown)
             output = BytesIO()

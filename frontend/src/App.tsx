@@ -300,12 +300,12 @@ function PlanningYear({ year, years = [], disabled = true, onYearChange, draft }
   </div>
 }
 
-function Schedule({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, emptyState, matchesPosting, onExport, onDiscard, onFind, exportError, focusSource, savedReviews, resolution, onLabels }: {
+function Schedule({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, exportSummary, emptyState, matchesPosting, onExport, onDiscard, onFind, exportError, focusSource, savedReviews, resolution, onLabels }: {
   residents: Resident[]; workbook: Workbook; year: number; years: number[]; onYearChange: (year: number) => void
   importLoading: boolean; exporting: ExcelExport | null; draftState: DraftState
   breakdownFilters: { filters: BreakdownFilters; onChange: (next: BreakdownFilters) => void }
   onReady: (workbook: Workbook, labelsReady: boolean) => (() => void) | undefined
-  emptyState: ReactNode; matchesPosting?: PostingMatcher
+  exportSummary?: string; emptyState: ReactNode; matchesPosting?: PostingMatcher
   filters: ReactNode; onExport: (kind: ExcelExport) => void; onDiscard: () => void; onFind: (source: Source) => void
   exportError: string | undefined; focusSource: Source | null
   savedReviews: ReturnType<typeof readScheduleReviews>; resolution: HistoryReview | undefined
@@ -601,7 +601,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
           {draft.finished_early && draft.status !== 'edited' && <span className="draft-finish-note">Search ended early. Showing the best draft found.</span>}
         </div>}
       </div>
-      <DraftActions state={draftState} workbook={workbook} yearLabel={`Jul ${workbook.target_year} – Jun ${workbook.target_year + 1}`}
+      <DraftActions exportSummary={exportSummary} state={draftState} workbook={workbook} yearLabel={`Jul ${workbook.target_year} – Jun ${workbook.target_year + 1}`}
         exporting={exporting} checkingUndo={checkingUndo} loading={importLoading} onUndo={undoLastChange} onExport={onExport}
         onDiscard={() => { discardRequested.current = true; onDiscard() }} onFind={onFind} />
     </div>
@@ -875,7 +875,11 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
             ? labels.data : await evaluateHistory(cached, reviews.store, controller.signal, 'schedule') }
           : await prepareYear(workbook, latest, reviews.store, controller.signal)
         if (!current()) return
-        const { blob } = await exportCurrentWorkbook(originalFile, target.workbook, draft, target.labels, controller.signal, getRemarks())
+        const { blob } = await exportCurrentWorkbook(originalFile, target.workbook, draft, target.labels, controller.signal, getRemarks(),
+          filtered && workbook.target_sheet ? {
+            sheet: workbook.target_sheet,
+            rows: scheduleResidents.flatMap(({ source }) => source.row === undefined ? [] : [source.row]),
+          } : undefined)
         if (current()) downloadWorkbook(blob, originalFile.name, latest, draft ? 'Draft' : 'Current')
       } else {
         const year = latest + 1
@@ -1161,6 +1165,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           savedReviews={savedReviews} resolution={resolution} onLabels={saveLabels}
           focusSource={focusSource} exportError={exportError && exportError.file === file && exportError.draft === (draftState.savedResult?.data ?? null) ? exportError.message : undefined}
           onExport={(kind) => void downloadExcel(kind)} onDiscard={discardSavedDraft} onFind={findInSchedule}
+          exportSummary={filtered ? `Showing ${scheduleResidents.length} of ${workbook.residents.length} ${workbook.residents.length === 1 ? 'resident' : 'residents'}`
+            + (scheduleResidents.length < workbook.residents.length ? '. Other rows are hidden.' : '') : undefined}
           filters={filters} matchesPosting={matchesPosting} emptyState={emptyState}
         /> : busy && <><span className="sr-only" role="status">Loading workbook data</span><Skeleton /></>}
         {workbook && views.filter(item => item !== 'Schedule').map(item =>
