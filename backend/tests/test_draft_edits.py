@@ -16,6 +16,52 @@ from workbook_import import parse_workbook
 
 
 class DraftEditTests(unittest.TestCase):
+    def test_whole_block_leave_keeps_the_request_visible_and_frees_capacity(self):
+        book = r5_book()
+        for option in book["postings"]["core"]:
+            option["max"] = "0"
+        source = book["residents"][0]["source"]
+        book["requests"] = [{"matched_resident_source": source, "posting_request": "CGH Geriatric Psychiatry",
+                             "period": "Jul - Sep 2027"}]
+        draft = draft_schedule(book, STORE)
+        change = {"kind": "loa", "resident": source, "start": "2027-07", "from_month": "2027-07", "through": "2027-09"}
+        edited = validate_draft_change(book, STORE, draft, change)["draft"]
+        request = edited["residents"][0]["requests"][0]
+        self.assertEqual(request["status"], "not_met")
+        self.assertEqual(request["replacement_months"], ["2027-07", "2027-08", "2027-09"])
+        self.assertEqual(request["assigned"], [])
+        self.assertEqual(len(edited["capacity_overflows"]), 3)
+        self.assertEqual(edited["preference_scores"]["capacity_overflow"], 3)
+        self.assertEqual(edited["soft_results"]["capacity_overflow"], 3)
+        self.assertEqual(edited["preference_scores"]["resident_requests"], 1)
+
+    def test_leave_interrupts_only_selected_months_and_can_be_restored(self):
+        book = r5_book()
+        source = book["residents"][0]["source"]
+        book["requests"] = [{"matched_resident_source": source, "posting_request": "CGH Geriatric Psychiatry",
+                             "period": "Jul - Sep 2027"}]
+        draft = draft_schedule(book, STORE)
+        original = draft["residents"][0]
+        self.assertEqual(original["requests"][0]["status"], "met")
+        change = {"kind": "loa", "resident": source, "start": "2027-07", "from_month": "2027-08", "through": "2027-08"}
+        result = validate_draft_change(book, STORE, draft, change)
+        edited = result["draft"]
+        person = edited["residents"][0]
+        self.assertEqual(person["months"][1]["status"], "loa")
+        self.assertIsNone(person["months"][1]["target"])
+        self.assertEqual(person["months"][:1] + person["months"][2:], original["months"][:1] + original["months"][2:])
+        self.assertEqual(person["requests"][0]["status"], "not_met")
+        self.assertIn("resident_requests", [issue["code"] for issue in result["issues"]])
+        warning = next(issue for issue in result["issues"] if issue["code"] == "incomplete_training")
+        self.assertEqual(warning["severity"], "soft")
+        self.assertIn("1 month outstanding", warning["message"])
+        self.assertIn("CGH Geriatric Psychiatry", warning["message"])
+        self.assertIn(warning, edited["edit_warnings"])
+        self.assertIsNone(validate_draft_change(book, STORE, draft, {**change, "through": "2027-10"})["draft"])
+        restored = validate_draft_change(book, STORE, edited, {**change, "kind": "restore"})["draft"]
+        self.assertEqual(restored["residents"], draft["residents"])
+        self.assertEqual(restored["edit_warnings"], [])
+
     def edit(self, book, draft, start, option):
         return validate_draft_change(book, STORE, draft, {
             "kind": "edit", "resident": draft["residents"][0]["source"], "start": start,
@@ -230,6 +276,11 @@ class DraftEditTests(unittest.TestCase):
             "start": first["month"], "destination": leave["month"]})
         self.assertIsNone(response["draft"])
         self.assertIn("recorded as leave", response["issues"][0]["message"])
+        june = validate_draft_change(book, STORE, draft, {"kind": "loa", "resident": person["source"],
+            "start": first["month"], "from_month": "2028-06", "through": "2028-06"})
+        warning = next(i for i in june["issues"] if i["code"] == "incomplete_training")
+        self.assertIn("2 months outstanding", warning["message"])
+        self.assertEqual(june["draft"]["residents"][0]["carryforward"], person["carryforward"])
 
     def test_edit_or_move_a_complete_r2_block_across_june(self):
         book = r2_book(2)

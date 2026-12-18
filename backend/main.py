@@ -251,6 +251,12 @@ class DraftEdit(DraftBlockChange):
     offering: dict | None = None
 
 
+class DraftLeave(DraftBlockChange):
+    kind: Literal["loa", "restore"]
+    from_month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    through: str = Field(pattern=r"^\d{4}-\d{2}$")
+
+
 class DraftSwap(DraftBlockChange):
     kind: Literal["swap"]
     destination: str = Field(pattern=r"^\d{4}-\d{2}$")
@@ -264,7 +270,7 @@ class DraftInsert(DraftBlockChange):
 
 class DraftChangeRequest(RequirementLedgerRequest):
     draft: dict
-    change: Annotated[DraftEdit | DraftSwap | DraftInsert, Field(discriminator="kind")]
+    change: Annotated[DraftEdit | DraftLeave | DraftSwap | DraftInsert, Field(discriminator="kind")]
     baseline_residents: list[dict] | None = None
 
 
