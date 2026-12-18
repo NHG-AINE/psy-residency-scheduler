@@ -71,6 +71,7 @@ export async function importWorkbook(file: File, year?: number, signal?: AbortSi
     }
     throw new Error('Could not reach the backend. Check the connection and try again.')
   }
+  if (response.status === 429) throw new Error('Too many workbook imports. Please try again in a minute.')
   let result: unknown
   try { result = await response.json() } catch {
     throw new Error('The backend did not return valid JSON. Check the connection and try again.')

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apiFetch, authEvents, checkSession, endSession, login, watchSession } from '../src/lib/auth.ts'
+import { apiFetch, authEvents, checkSession, endSession, login, LoginRateLimitError, watchSession } from '../src/lib/auth.ts'
 import { workspaceDestination } from '../src/lib/navigation.ts'
 import { evaluateHistory } from '../src/lib/history-review.ts'
 import type { Workbook } from '../src/lib/workbook.ts'
@@ -50,6 +50,12 @@ test('login sends password only in the same-origin POST and measures expiry from
   const before = Date.now()
   const expiry = await login('example')
   assert.ok(expiry >= before + 28800000 && expiry <= Date.now() + 28800000)
+})
+
+test('login explains when to retry after a plain-text rate limit response', async t => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('Too Many Requests', { status: 429 }))
+  await assert.rejects(login('example'), error =>
+    error instanceof LoginRateLimitError && /sign-in attempts.*minute/.test(error.message))
 })
 
 test('only an unauthorized workspace response emits the expiry event', async t => {

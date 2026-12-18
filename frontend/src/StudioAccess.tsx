@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { authEvents, endSession, login, watchSession } from './lib/auth'
+import { authEvents, endSession, login, LoginRateLimitError, watchSession } from './lib/auth'
 import App from './App'
 import { workspaceDestination } from './lib/navigation'
 import nhg from './assets/nhg-health.png'
@@ -54,7 +54,7 @@ function SchedulePrint() {
 
 function PasswordForm({ unlock }: { unlock: (deadline: number) => void }) {
   const [visible, setVisible] = useState(false)
-  const [error, setError] = useState<'credentials' | 'unavailable'>()
+  const [error, setError] = useState<{ message: string; invalidPassword?: boolean }>()
   const [pending, setPending] = useState(false)
   return <form onSubmit={async event => {
     event.preventDefault()
@@ -65,9 +65,11 @@ function PasswordForm({ unlock }: { unlock: (deadline: number) => void }) {
     try {
       const deadline = await login(password)
       if (deadline) unlock(deadline)
-      else setError('credentials')
-    } catch {
-      setError('unavailable')
+      else setError({ message: 'Incorrect password. Try again.', invalidPassword: true })
+    } catch (cause) {
+      setError({ message: cause instanceof LoginRateLimitError
+        ? cause.message
+        : 'Sign-in is temporarily unavailable. Check your connection and try again.' })
     } finally {
       setPending(false)
     }
@@ -78,15 +80,13 @@ function PasswordForm({ unlock }: { unlock: (deadline: number) => void }) {
         <input id="access" type={visible ? 'text' : 'password'} required name="password"
           className="h-11 w-full rounded-lg border border-[#938c84] bg-surface pl-3 pr-16"
           autoComplete="current-password" disabled={pending}
-          aria-invalid={error === 'credentials'} aria-describedby={error ? 'access-error' : undefined} onChange={() => setError(undefined)} />
+          aria-invalid={error?.invalidPassword} aria-describedby={error ? 'access-error' : undefined} onChange={() => setError(undefined)} />
         <button type="button" className="absolute inset-y-0 right-0 px-3 text-[13px] font-medium text-body hover:underline"
           onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>
       </div>
       <button className="button min-h-11" disabled={pending}>{pending ? 'Signing in…' : 'Continue'}</button>
     </div>
-    {error && <AccessError message={error === 'credentials'
-      ? 'Incorrect password. Try again.'
-      : 'Sign-in is temporarily unavailable. Check your connection and try again.'} />}
+    {error && <AccessError message={error.message} />}
   </form>
 }
 

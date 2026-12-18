@@ -42,6 +42,8 @@ export function watchSession(restore: (deadline: number) => void, logout: () => 
   }
 }
 
+export class LoginRateLimitError extends Error {}
+
 export function login(password: string) {
   return sessionDeadline('/api/auth/login', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -53,6 +55,9 @@ async function sessionDeadline(path: string, options: RequestInit) {
   const started = Date.now()
   const response = await apiFetch(path, { ...options, signal: AbortSignal.timeout(15000) })
   if (response.status === 401) return 0
+  if (response.status === 429 && path === '/api/auth/login') {
+    throw new LoginRateLimitError('Too many sign-in attempts. Please try again in a minute.')
+  }
   if (!response.ok) throw new Error('Session unavailable')
   const { expires_in } = await response.json()
   if (!Number.isFinite(expires_in)) throw new Error('Invalid session')
