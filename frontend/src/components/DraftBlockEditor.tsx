@@ -141,7 +141,7 @@ export default function DraftBlockEditor({ block, options, current, years, check
       {!!block.warnings.length && <DraftWarningDetails issues={block.warnings} />}
     </div>}
     <form onSubmit={(event) => { event.preventDefault(); if (ready) onApply(remarks.trim(), changed) }}>
-      {!block.editable ? <p className="mt-3 text-xs text-muted">Only remarks can be changed.</p> : <>
+      {block.editable && <>
       {changingLeave && <div className="grid grid-cols-2 gap-3">
         <label>From<select value={from} onChange={({ target: { value } }) => selectLeave(leave, value, value > through ? value : through)}>{range}</select></label>
         <label>Through<select value={through} onChange={({ target: { value } }) => selectLeave(leave, value < from ? value : from, value)}>{range}</select></label>
