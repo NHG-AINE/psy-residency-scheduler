@@ -1,4 +1,5 @@
 """Shared draft model and optimisation for R1-R5."""
+import os
 from collections import Counter, defaultdict
 from contextvars import ContextVar
 from copy import deepcopy
@@ -29,6 +30,14 @@ else:
     from workbook_import import normalized_label, recorded_years
 
 
+def _solver_workers():
+    try:
+        workers = int(os.getenv("SOLVER_WORKERS", "0"))
+    except ValueError:
+        return 0
+    return workers if 0 <= workers <= 32 else 0
+
+
 IMH_ALLOCATION_SHARES = 2
 
 DEFAULT_SOLVE_SECONDS = 600
@@ -39,7 +48,7 @@ ALLOCATION_BOUND_SECONDS = 40
 DESTINATION_BOUND_SECONDS = 3
 DESTINATION_COUNT_SECONDS = 0.5
 # Zero lets OR-Tools choose workers from the available CPUs.
-SOLVER_WORKERS = 0
+SOLVER_WORKERS = _solver_workers()
 SOLVER_RANDOM_SEED = 0
 CANCEL_POLL_SECONDS = 0.05
 
