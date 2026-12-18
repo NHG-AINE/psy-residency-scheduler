@@ -8,7 +8,6 @@ import posixpath
 import re
 from xml.dom import minidom
 from xml.etree import ElementTree as ET
-from xml.sax.saxutils import quoteattr
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from openpyxl import load_workbook
@@ -18,11 +17,11 @@ from openpyxl.utils.datetime import to_excel
 
 if __package__:
     from .requirement_ledger import build_requirement_ledger, programme_requirements_completed
-    from .workbook_export import DOCREL, EXCEL, MAIN, MONTH_ABBREVIATIONS, VML, _append, _append_style, export_workbook, worksheet_path
+    from .workbook_export import DOCREL, EXCEL, MAIN, MONTH_ABBREVIATIONS, VML, _append, _append_style, export_workbook, insert_sheet, worksheet_path
     from .workbook_import import IDENTITY_FIELDS, WorkbookError, header, normalized_label, parse_workbook, recorded_years, required_sheet
 else:
     from requirement_ledger import build_requirement_ledger, programme_requirements_completed
-    from workbook_export import DOCREL, EXCEL, MAIN, MONTH_ABBREVIATIONS, VML, _append, _append_style, export_workbook, worksheet_path
+    from workbook_export import DOCREL, EXCEL, MAIN, MONTH_ABBREVIATIONS, VML, _append, _append_style, export_workbook, insert_sheet, worksheet_path
     from workbook_import import IDENTITY_FIELDS, WorkbookError, header, normalized_label, parse_workbook, recorded_years, required_sheet
 
 
@@ -316,31 +315,6 @@ def _clear_requests(archive, sheet_path, sheet):
     return touched
 
 
-def _insert_prepared_sheet(xml, after_index, title, sheet_id, rid):
-    prefix = r'(?:[\w.-]+:)?'
-    sheets = re.search(rf'<{prefix}sheets\b[^>]*>(.*?)</{prefix}sheets\s*>', xml, re.DOTALL)
-    if sheets is None:
-        raise WorkbookError('The workbook sheet list could not be updated.')
-    entries = list(re.finditer(rf'<{prefix}sheet(?=[\s/>])[^>]*?(?:/>|>\s*</{prefix}sheet\s*>)', sheets[1]))
-    if after_index >= len(entries):
-        raise WorkbookError('The latest annual worksheet could not be found in the workbook sheet list.')
-    position = sheets.start(1) + entries[after_index].end()
-    entry = f'<sheet xmlns="{MAIN}" name={quoteattr(title)} sheetId="{sheet_id}" xmlns:r="{DOCREL}" r:id="{rid}"/>'
-    xml = xml[:position] + entry + xml[position:]
-
-    def shift_indexes(match):
-        def shift(index):
-            value = int(index[2])
-            return f'{index[1]}{value + 1}{index[3]}' if value > after_index else index[0]
-
-        fields = 'activeTab|firstSheet' if match['tag'] == 'workbookView' else 'localSheetId'
-        return re.sub(rf'(\s(?:{fields})\s*=\s*["\'])(\d+)(["\'])', shift, match[0])
-
-    # Excel stores these references by tab position. The existing sheet IDs and
-    # relationship IDs are stable, so their references need no adjustment.
-    return re.sub(rf'<{prefix}(?P<tag>workbookView|definedName)(?=[\s/>])[^>]*>', shift_indexes, xml)
-
-
 def prepare_next_workbook(content, store, draft=None, *, target_year=None):
     expected_title = f'Jul {target_year} - Jun {target_year + 1}' if target_year is not None else None
     workbook = parse_workbook(content, forbidden_sheet_title=expected_title)
@@ -384,7 +358,7 @@ def prepare_next_workbook(content, store, draft=None, *, target_year=None):
             requests = required_sheet(original, 'Requests', 'Request')
             requests_path = worksheet_path(book, rels, requests.title)
             touched = {
-                book_path: _insert_prepared_sheet(book_xml, template_index, title, sheet_id, rid),
+                book_path: insert_sheet(book_xml, template_index, title, sheet_id, rid),
                 rels_path: _append(rels_xml, 'Relationships', f'<Relationship Id="{rid}" Type="{DOCREL}/worksheet" Target="/{sheet_path}"/>'),
                 types_path: _append(archive.read(types_path).decode('utf-8'), 'Types',
                                     f'<Override PartName="/{sheet_path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'),

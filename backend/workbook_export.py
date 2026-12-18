@@ -21,6 +21,7 @@ MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 REL = 'http://schemas.openxmlformats.org/package/2006/relationships'
 DOCREL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 VML = 'urn:schemas-microsoft-com:vml'
+OFFICE = 'urn:schemas-microsoft-com:office:office'
 EXCEL = 'urn:schemas-microsoft-com:office:excel'
 MONTH_ABBREVIATIONS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
 
@@ -221,10 +222,10 @@ def _notes(person):
     return '\n\n'.join(result), unmet, missed_requests
 
 
-def _add_notes(parts, sheet_path, sheet_xml, notes):
-    if not notes:
-        return sheet_xml
+def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False):
     rel_path = posixpath.join(posixpath.dirname(sheet_path), '_rels', posixpath.basename(sheet_path) + '.rels')
+    if not notes and not (replace and rel_path in parts):
+        return sheet_xml
     rel_xml = parts.get(rel_path, f'<Relationships xmlns="{REL}"></Relationships>')
     relationships = ET.fromstring(rel_xml)
     def existing(kind):
@@ -255,6 +256,9 @@ def _add_notes(parts, sheet_path, sheet_xml, notes):
         return next(f'xl/{directory}/draft{i}.{suffix}' for i in range(1, 2002) if f'xl/{directory}/draft{i}.{suffix}' not in parts)
     comment_path = path(comment_rel) if comment_rel is not None else fresh('comments', 'xml')
     vml_path = path(vml_rel) if vml_rel is not None else fresh('drawings', 'vml')
+    if replace:
+        parts.pop(comment_path, None)
+        parts.pop(vml_path, None)
     comments = parts.get(comment_path, f'<comments xmlns="{MAIN}"><authors></authors><commentList></commentList></comments>')
     root = ET.fromstring(comments)
     authors = root.find(f'{{{MAIN}}}authors')
@@ -262,9 +266,13 @@ def _add_notes(parts, sheet_path, sheet_xml, notes):
     author_id = next((i for i, author in enumerate(authors) if (author.text or '').strip() == 'PSY Scheduler'), len(authors))
     if author_id == len(authors) and notes.keys() - existing_notes.keys():
         comments = _append(comments, 'authors', f'<author xmlns="{MAIN}">PSY Scheduler</author>')
-    vml = parts.get(vml_path, '<xml></xml>')
+    vml = parts.get(vml_path, f'<xml xmlns:o="{OFFICE}" xmlns:v="{VML}"><o:shapelayout v:ext="edit">'
+                              '<o:idmap v:ext="edit" data="1"/></o:shapelayout></xml>')
     if '_x0000_t202' not in vml:
-        vml = _append(vml, 'xml', f'<v:shapetype xmlns:v="{VML}" id="_x0000_t202" coordsize="21600,21600"/>')
+        vml = _append(vml, 'xml',
+                      f'<v:shapetype xmlns:v="{VML}" xmlns:o="{OFFICE}" id="_x0000_t202" coordsize="21600,21600" '
+                      'o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/>'
+                      '<v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>')
     shape_id = max([1025, *[int(n) for n in re.findall(r'_x0000_s(\d+)', vml)]])
     for coord, note in notes.items():
         if coord in existing_notes:
@@ -290,6 +298,9 @@ def _add_notes(parts, sheet_path, sheet_xml, notes):
         parts['[Content_Types].xml'] = _append(parts['[Content_Types].xml'], 'Types', f'<Override PartName="/{comment_path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>')
     if vml_rel is None:
         rid = add('vmlDrawing', vml_path)
+    if replace or vml_rel is None:
+        if vml_rel is not None:
+            rid = vml_rel.get('Id')
         drawing = f'<legacyDrawing xmlns:r="{DOCREL}" r:id="{rid}"/>'
         later = re.search(r'<(?:\w+:)?(?:legacyDrawingHF|picture|oleObjects|controls|webPublishItems|tableParts|extLst)\b', sheet_xml)
         sheet_xml = sheet_xml[:later.start()] + drawing + sheet_xml[later.start():] if later else _append(sheet_xml, 'worksheet', drawing)
@@ -305,9 +316,36 @@ def worksheet_path(book, rels, title):
     return target.lstrip('/') if target.startswith('/') else posixpath.normpath('xl/' + target)
 
 
-def export_workbook(content, target_year, draft):
+def insert_sheet(xml, after_index, title, sheet_id, rid):
+    prefix = r'(?:[\w.-]+:)?'
+    sheets = re.search(rf'<{prefix}sheets\b[^>]*>(.*?)</{prefix}sheets\s*>', xml, re.DOTALL)
+    if sheets is None:
+        raise WorkbookError('The workbook sheet list could not be updated.')
+    entries = list(re.finditer(rf'<{prefix}sheet(?=[\s/>])[^>]*?(?:/>|>\s*</{prefix}sheet\s*>)', sheets[1]))
+    if after_index >= len(entries):
+        raise WorkbookError('The latest annual worksheet could not be found in the workbook sheet list.')
+    position = sheets.start(1) + entries[after_index].end()
+    entry = f'<sheet xmlns="{MAIN}" name={quoteattr(title)} sheetId="{sheet_id}" xmlns:r="{DOCREL}" r:id="{rid}"/>'
+    xml = xml[:position] + entry + xml[position:]
+
+    def shift_indexes(match):
+        def shift(index):
+            value = int(index[2])
+            return f'{index[1]}{value + 1}{index[3]}' if value > after_index else index[0]
+
+        fields = 'activeTab|firstSheet' if match['tag'] == 'workbookView' else 'localSheetId'
+        return re.sub(rf'(\s(?:{fields})\s*=\s*["\'])(\d+)(["\'])', shift, match[0])
+
+    # Excel stores these references by tab position. The existing sheet IDs and
+    # relationship IDs are stable, so their references need no adjustment.
+    return re.sub(rf'<{prefix}(?P<tag>workbookView|definedName)(?=[\s/>])[^>]*>', shift_indexes, xml)
+
+
+def export_workbook(content, target_year, draft, breakdown=None):
     workbook = parse_workbook(content)
-    if target_year != workbook['target_year'] or draft.get('status') not in {'optimal', 'feasible', 'edited'} or draft.get('cutoff') != f'{target_year}-06':
+    if target_year != workbook['target_year'] or (draft is None and breakdown is None):
+        raise WorkbookError('Export requires data for the latest planning year.')
+    if draft is not None and (draft.get('status') not in {'optimal', 'feasible', 'edited'} or draft.get('cutoff') != f'{target_year}-06'):
         raise WorkbookError('Export requires a completed draft for the latest planning year.')
     original = load_workbook(BytesIO(content), data_only=False, keep_links=True)
     try:
@@ -326,7 +364,7 @@ def export_workbook(content, target_year, draft):
             styles = parts['xl/styles.xml'].decode('utf-8')
             notes, seen, unmerged, retained = {}, set(), set(), []
             shaded_styles = {}
-            for person in draft['residents']:
+            for person in draft['residents'] if draft is not None else []:
                 identity = _ref(person['source'])
                 if identity not in residents or identity in seen:
                     raise WorkbookError('Draft resident references do not match the uploaded workbook.')
@@ -430,6 +468,8 @@ def export_workbook(content, target_year, draft):
                     touched[name] = parts[name].decode('utf-8')
             before = {name: parts[name].decode('utf-8') for name in touched if name in parts}
             touched[sheet_path] = _add_notes(touched, sheet_path, xml, notes)
+            if breakdown is not None:
+                _add_breakdown(touched, parts, book, rels, original, sheet.title, workbook['months'], breakdown)
             output = BytesIO()
             with ZipFile(output, 'w') as result:
                 for info in archive.infolist():
@@ -440,3 +480,95 @@ def export_workbook(content, target_year, draft):
             return output.getvalue(), retained
     finally:
         original.close()
+
+def _add_breakdown(touched, parts, book, rels, original, annual, months, breakdown):
+    title = 'Monthly breakdown'
+    book_path, rel_path = 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels'
+    sheets = book.find(f'{{{MAIN}}}sheets')
+    existing = next((name for name in original.sheetnames if name.lower() == title.lower()), None)
+    if existing:
+        if not str(original[existing]['A1'].value).startswith('Monthly breakdown    |    '):
+            raise WorkbookError('Rename the existing Monthly breakdown worksheet before exporting.')
+        path = worksheet_path(book, rels, existing)
+    else:
+        path = next(f'xl/worksheets/breakdown{i}.xml' for i in range(1, len(parts) + 2)
+                    if f'xl/worksheets/breakdown{i}.xml' not in parts)
+        ids = {rel.get('Id') for rel in rels}
+        rid = next(f'rId{i}' for i in range(1, len(ids) + 2) if f'rId{i}' not in ids)
+        sheet_id = max(int(node.get('sheetId')) for node in sheets) + 1
+        touched[book_path] = insert_sheet(parts[book_path].decode(), original.sheetnames.index(annual), title, sheet_id, rid)
+        touched[rel_path] = _append(parts[rel_path].decode(), 'Relationships',
+                                    f'<Relationship Id="{rid}" Type="{DOCREL}/worksheet" Target="/{path}"/>')
+        touched['[Content_Types].xml'] = _append(touched['[Content_Types].xml'], 'Types',
+            f'<Override PartName="/{path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
+
+    styles = ET.fromstring(touched['xl/styles.xml'])
+
+    def style_index(tag, fragment):
+        collection = styles.find(f'{{{MAIN}}}{tag}')
+        node = ET.fromstring(fragment)
+        for index, existing in enumerate(collection):
+            if ET.tostring(node) == ET.tostring(existing):
+                return index
+        collection.append(node)
+        touched['xl/styles.xml'] = _append_style(touched['xl/styles.xml'], tag, node, len(collection))
+        return len(collection) - 1
+
+    def style(bold=False, size=11, color=None, center=False, indent=0):
+        font = style_index('fonts', f'<font xmlns="{MAIN}"><name val="Calibri"/>{"<b/>" if bold else ""}<sz val="{size}"/></font>')
+        fill = style_index('fills', f'<fill xmlns="{MAIN}"><patternFill patternType="solid"><fgColor rgb="{color}"/></patternFill></fill>') if color else 0
+        align = 'center' if center else 'left'
+        return style_index('cellXfs', f'<xf xmlns="{MAIN}" fontId="{font}" fillId="{fill}" borderId="0" numFmtId="0" xfId="0" '
+                           f'applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="{align}" indent="{indent}"/></xf>')
+
+    rows, merges, notes = [], [], {}
+
+    def heading(label, index):
+        number = len(rows) + 1
+        rows.append(f'<row r="{number}">{_text_cell(f"A{number}", label, index)}</row>')
+        merges.append(f'<mergeCell ref="A{number}:M{number}"/>')
+
+    heading(f'{title}    |    {annual}', style(True, 12))
+    rows.append('<row r="2"/>')
+    header_style = style(True, color='FFDCE7EF')
+    month_style = style(True, color='FFDCE7EF', center=True)
+    columns = [(get_column_letter(i), item['month']) for i, item in enumerate(months, 2)]
+    labels = ''.join(_text_cell(f'{col}3', MONTH_ABBREVIATIONS[int(month[-2:]) - 1], month_style) for col, month in columns)
+    rows.append(f'<row r="3">{_text_cell("A3", "Posting / Institution", header_style)}{labels}</row>')
+    total, institution = style(True), style(indent=2)
+    total_count, site_count = style(True, center=True), style(center=True)
+    warning_total = style(True, color='FFFBE1DF', center=True)
+    warning_site = style(color='FFFBE1DF', center=True)
+    for year in ('R1', 'R2', 'R3', 'R4', 'R5'):
+        heading(year, header_style)
+        if not breakdown[year]:
+            heading('No monthly assignments', institution)
+        for group in breakdown[year]:
+            for item in [group, *group['institutions']]:
+                number = len(rows) + 1
+                if item is group:
+                    label_style, count_style, warning_style = total, total_count, warning_total
+                    sites = group['institutions']
+                else:
+                    label_style, count_style, warning_style = institution, site_count, warning_site
+                    sites = [item]
+                cells = [_text_cell(f'A{number}', item['label'], label_style)]
+                for col, month in columns:
+                    warnings = [f"{site['label']}: {int(row['assigned'])} assigned, max {int(row['max'])}"
+                                for site in sites for row in site['overflows'] if row['month'] == month]
+                    index = warning_style if warnings else count_style
+                    if warnings:
+                        notes[f'{col}{number}'] = '\n'.join(warnings)
+                    count = int(item['counts'].get(month, 0))
+                    cells.append(f'<c r="{col}{number}" s="{index}"><v>{count}</v></c>')
+                rows.append(f'<row r="{number}">{"".join(cells)}</row>')
+    touched[path] = (
+        f'<worksheet xmlns="{MAIN}"><sheetViews><sheetView workbookViewId="0" showGridLines="1">'
+        '<pane xSplit="1" ySplit="3" topLeftCell="B4" activePane="bottomRight" state="frozen"/>'
+        '</sheetView></sheetViews><cols><col min="1" max="1" width="35" customWidth="1"/>'
+        '<col min="2" max="13" width="9" customWidth="1"/></cols>'
+        f'<sheetData>{"".join(rows)}</sheetData><mergeCells count="{len(merges)}">{"".join(merges)}</mergeCells></worksheet>')
+    rel = posixpath.join(posixpath.dirname(path), '_rels', posixpath.basename(path) + '.rels')
+    if rel in parts:
+        touched[rel] = parts[rel].decode()
+    touched[path] = _add_notes(touched, path, touched[path], notes, replace=True)

@@ -4,6 +4,15 @@ import { exportCurrentWorkbook, downloadWorkbook, prepareNextWorkbook } from '..
 import { parseSession } from '../src/lib/workbook-session.ts'
 import type { DraftSchedule } from '../src/lib/draft-schedule.ts'
 
+import type { Workbook } from '../src/lib/workbook.ts'
+
+const source = { sheet: 'Latest', row: 3 }
+const workbook = { target_year: 2027, months: [{ month: '2027-07' }, { month: '2027-08' }], postings: { core: [] },
+  residents: [{ source, residency_year: 'R1', postings: [
+    { month: '2027-07', status: 'loa', value: 'LOA', source },
+    { month: '2027-08', status: 'blank', value: null, source },
+  ] }] } as unknown as Workbook
+
 const draft = { status: 'feasible', cutoff: '2027-06', blockers: [], residents: [
   { source: { sheet: 'Latest', row: 3 }, name: 'Visible', mcr: null, months: [], carryforward: [] },
   { source: { sheet: 'Latest', row: 4 }, name: 'Filtered out', mcr: null, months: [], carryforward: [] },
@@ -26,23 +35,42 @@ test('export sends original restored workbook and every draft resident regardles
       assert.deepEqual(JSON.parse(form.get('draft') as string), draft)
       return new Response(new Blob(['exported bytes']))
     }
-    const result = await exportCurrentWorkbook(restored.file, 2027, draft)
+    const result = await exportCurrentWorkbook(restored.file, restored.workbook, draft, { entries: [] })
     assert.equal(await result.blob.text(), 'exported bytes')
     assert.deepEqual(result.retainedResidents, [])
     globalThis.fetch = async () => new Response(new Blob(['exported bytes']), { headers: { 'X-Export-Retained-Residents': JSON.stringify(['Preserved Resident']) } })
-    assert.deepEqual((await exportCurrentWorkbook(restored.file, 2027, draft)).retainedResidents, ['Preserved Resident'])
+    assert.deepEqual((await exportCurrentWorkbook(restored.file, restored.workbook, draft, { entries: [] })).retainedResidents, ['Preserved Resident'])
     globalThis.fetch = async () => new Response(JSON.stringify({ detail: 'Draft does not match workbook.' }), { status: 422 })
-    await assert.rejects(exportCurrentWorkbook(restored.file, 2027, draft), /Draft does not match workbook/)
+    await assert.rejects(exportCurrentWorkbook(restored.file, restored.workbook, draft, { entries: [] }), /Draft does not match workbook/)
     globalThis.fetch = async () => { throw new TypeError('offline') }
-    await assert.rejects(exportCurrentWorkbook(restored.file, 2027, draft), /Check the connection/)
+    await assert.rejects(exportCurrentWorkbook(restored.file, restored.workbook, draft, { entries: [] }), /Check the connection/)
     assert.deepEqual(draft, before)
   } finally { globalThis.fetch = fetch }
 })
 
-test('current workbook without a draft preserves the uploaded file', async () => {
-  const file = new File([new Uint8Array([0, 255, 13, 10])], 'Programme.XLSX')
-  const result = await exportCurrentWorkbook(file, 2027, null)
-  assert.equal(result.blob, file)
+test('current export sends monthly counts with draft overlays or recorded completions', async () => {
+  const file = new File(['original'], 'Programme.xlsx')
+  const labels = { entries: [], completed_months: [{ source, months: ['2027-08'] }] }
+  const planned = { ...draft, residents: [{ source, months: [
+    { month: '2027-08', status: 'posting', label: 'NNI Neurology', target: { category: 'core', residency_year: 'R1' } },
+  ] }] } as DraftSchedule
+  const fetch = globalThis.fetch
+  try {
+    for (const current of [null, planned]) {
+      let form: FormData
+      globalThis.fetch = async (_, init) => {
+        form = init?.body as FormData
+        return new Response('exported')
+      }
+      const { blob } = await exportCurrentWorkbook(file, workbook, current, labels)
+      assert.equal(await blob.text(), 'exported')
+      assert.equal(form!.has('draft'), !!current)
+      const { R1 } = JSON.parse(form!.get('breakdown') as string)
+      assert.deepEqual(R1.map((row: { label: string }) => row.label), current ? ['Neurology', 'LOA'] : ['LOA'])
+      assert.deepEqual(R1.at(-1).counts, { '2027-07': 1 })
+      if (current) assert.deepEqual(R1[0].institutions[0].counts, { '2027-08': 1 })
+    }
+  } finally { globalThis.fetch = fetch }
 })
 
 test('large edited drafts omit only the warning baseline from the export form', async () => {
@@ -73,7 +101,7 @@ test('large edited drafts omit only the warning baseline from the export form', 
       sent = init.body.get('draft') as string
       return new Response('xlsx', { headers: { 'Content-Type': mime } })
     }
-    const exported = await exportCurrentWorkbook(new File(['original workbook'], 'Programme.xlsx'), 2027, edited)
+    const exported = await exportCurrentWorkbook(new File(['original workbook'], 'Programme.xlsx'), workbook, edited, { entries: [] })
     assert.equal(exported.blob.type, mime)
     assert.deepEqual(JSON.parse(sent), { ...draft, status: 'edited', residents, capacity_overflows })
     assert.equal(edited.edit_baseline, baseline)

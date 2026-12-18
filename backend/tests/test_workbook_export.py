@@ -15,6 +15,9 @@ from workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, pos
 from tests.test_workbook_import import structured_workbook_bytes
 
 
+EMPTY_BREAKDOWN = json.dumps({f'R{i}': [] for i in range(1, 6)})
+
+
 def fixture():
     def edit(w):
         s = w['Jul 2027 - Jun 2028']
@@ -67,6 +70,63 @@ def reopen_request_export(outcome, assignments, *, july_note=None):
 
 
 class ExportTests(unittest.TestCase):
+    def test_current_export_adds_snapshot_and_refreshes_it_without_changing_other_sheets(self):
+        client = authenticated_client(self)
+        content, draft = fixture()
+        counts = {'2027-07': 2, '2028-06': 1}
+        site = {'label': 'NUH', 'counts': counts, 'overflows': []}
+        breakdown = {f'R{i}': [] for i in range(1, 6)}
+        breakdown['R1'] = [{'label': 'Medicine & Neurology', 'counts': counts, 'institutions': [site]}]
+        original = load_workbook(BytesIO(content))
+        names = original.sheetnames.copy()
+        names.insert(names.index('Jul 2027 - Jun 2028') + 1, 'Monthly breakdown')
+        for current in (None, draft):
+            fields = {'target_year': '2027', 'breakdown': json.dumps(breakdown)}
+            if current:
+                fields['draft'] = json.dumps(current)
+            response = client.post('/api/export', files={'originalFile': ('Example.xlsx', content)}, data=fields)
+            self.assertEqual(response.status_code, 200, response.text if response.status_code != 200 else '')
+            if not current:
+                with ZipFile(BytesIO(content)) as before, ZipFile(BytesIO(response.content)) as after:
+                    for path in before.namelist():
+                        if path.startswith('xl/worksheets/'):
+                            self.assertEqual(before.read(path), after.read(path))
+            content = response.content
+            exported = load_workbook(BytesIO(content))
+            self.assertEqual(exported.sheetnames, names)
+            sheet = exported['Monthly breakdown']
+            self.assertEqual((sheet['A5'].value, sheet['A6'].value), ('Medicine & Neurology', 'NUH'))
+            self.assertEqual((sheet['B5'].value, sheet['B6'].value), (counts['2027-07'], counts['2027-07']))
+            self.assertEqual((sheet['C6'].value, sheet['M6'].value), (0, 1))
+            self.assertIn('R5', [cell.value for cell in sheet['A']])
+            counts['2027-07'] = 3
+
+
+    def test_over_capacity_notes_highlight_the_group_and_only_the_affected_site(self):
+        content, draft = fixture()
+        counts = {'2027-07': 3}
+        warnings = [{'month': '2027-07', 'assigned': 3, 'max': 2}]
+        sites = [{'label': 'IMH', 'counts': counts, 'overflows': warnings},
+                 {'label': 'NUH', 'counts': {}, 'overflows': []}]
+        breakdown = {f'R{i}': [] for i in range(1, 6)}
+        breakdown['R1'] = [{'label': 'Inpatient Psychiatry', 'counts': counts, 'institutions': sites}]
+        output, _ = export_workbook(content, 2027, draft, breakdown)
+        sheet = load_workbook(BytesIO(output))['Monthly breakdown']
+        for cell in (sheet['B5'], sheet['B6']):
+            self.assertEqual(cell.fill.fgColor.rgb, 'FFFBE1DF')
+            self.assertIn('IMH: 3 assigned, max 2', cell.comment.text)
+        with ZipFile(BytesIO(output)) as archive:
+            drawing, = [ET.fromstring(archive.read(path)) for path in archive.namelist()
+                        if path.endswith('.vml') and path.startswith('xl/drawings/draft')]
+            shape = drawing.find("{*}shapetype[@id='_x0000_t202']")
+            self.assertEqual(shape.get('path'), 'm,l,21600r21600,l21600,xe')
+            self.assertEqual(shape.find('{*}path').get('{urn:schemas-microsoft-com:office:office}connecttype'), 'rect')
+        self.assertIsNone(sheet['B7'].comment)
+        self.assertIsNone(sheet['C6'].comment)
+        warnings.clear()
+        refreshed, _ = export_workbook(output, 2027, None, breakdown)
+        self.assertIsNone(load_workbook(BytesIO(refreshed))['Monthly breakdown']['B6'].comment)
+
     def test_large_edited_draft_without_warning_baseline_exports_the_edit(self):
         sheet = 'Jul 2027 - Jun 2028'
 
@@ -98,7 +158,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(len(payload.encode('utf-8')), 1_051_278)
 
         response = authenticated_client(self).post('/api/export', files={'originalFile': ('Example.xlsx', content)},
-                                        data={'target_year': '2027', 'draft': payload})
+                                        data={'target_year': '2027', 'breakdown': EMPTY_BREAKDOWN, 'draft': payload})
         self.assertEqual(response.status_code, 200, response.text if response.status_code != 200 else '')
         self.assertEqual(response.headers['content-type'], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         exported = load_workbook(BytesIO(response.content))
@@ -109,7 +169,7 @@ class ExportTests(unittest.TestCase):
         content, draft = fixture()
         payload = json.dumps(draft).ljust(2 * 1024 * 1024 + 1)
         response = authenticated_client(self).post('/api/export', files={'originalFile': ('Example.xlsx', content)},
-                                        data={'target_year': '2027', 'draft': payload})
+                                        data={'target_year': '2027', 'breakdown': EMPTY_BREAKDOWN, 'draft': payload})
         self.assertEqual(response.status_code, 400, response.text)
         self.assertIn('maximum size of 2048KB', response.json()['detail'])
 
@@ -117,8 +177,9 @@ class ExportTests(unittest.TestCase):
         client = authenticated_client(self)
         content, draft = fixture()
         files = {'originalFile': ('Example.xlsx', content)}
-        fields = {'target_year': '2027', 'draft': json.dumps(draft)}
-        for invalid in ({'target_year': '2027'}, {**fields, 'target_year': 'bad'}, {**fields, 'draft': '{'}):
+        draft_only = {'target_year': '2027', 'draft': json.dumps(draft)}
+        fields = {**draft_only, 'breakdown': EMPTY_BREAKDOWN}
+        for invalid in (draft_only, {**fields, 'breakdown': 'null'}, {**fields, 'target_year': 'bad'}, {**fields, 'draft': '{'}):
             with self.subTest(fields=invalid.keys()):
                 response = client.post('/api/export', files=files, data=invalid)
                 self.assertEqual(response.status_code, 422, response.text)
@@ -277,7 +338,7 @@ class ExportTests(unittest.TestCase):
             self.assertEqual(re.search(row, original.read('xl/worksheets/sheet2.xml'))[0],
                              re.search(row, exported.read('xl/worksheets/sheet2.xml'))[0])
             self.assertEqual(original.read('xl/comments/comment1.xml'), exported.read('xl/comments/comment1.xml'))
-        response = authenticated_client(self).post('/api/export', files={'originalFile': ('Example.xlsx', content)}, data={'target_year': '2027', 'draft': json.dumps(draft)})
+        response = authenticated_client(self).post('/api/export', files={'originalFile': ('Example.xlsx', content)}, data={'target_year': '2027', 'breakdown': EMPTY_BREAKDOWN, 'draft': json.dumps(draft)})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(json.loads(response.headers['x-export-retained-residents']), retained)
 
@@ -313,9 +374,9 @@ class ExportTests(unittest.TestCase):
             invalid = deepcopy(draft); mutate(invalid)
             with self.assertRaises(WorkbookError):
                 export_workbook(content, 2027, invalid)
-            response = client.post('/api/export', files={'originalFile': ('Example.xlsx', content)}, data={'target_year': '2027', 'draft': json.dumps(invalid)})
+            response = client.post('/api/export', files={'originalFile': ('Example.xlsx', content)}, data={'target_year': '2027', 'breakdown': EMPTY_BREAKDOWN, 'draft': json.dumps(invalid)})
             self.assertEqual(response.status_code, 422)
-        response = client.post('/api/export', files={'originalFile': ('Example.xlsx', content)}, data={'target_year': '2027', 'draft': json.dumps(draft)})
+        response = client.post('/api/export', files={'originalFile': ('Example.xlsx', content)}, data={'target_year': '2027', 'breakdown': EMPTY_BREAKDOWN, 'draft': json.dumps(draft)})
         self.assertEqual(response.status_code, 200)
         self.assertIn('Example%20-%20Draft%202027-2028.xlsx', response.headers['content-disposition'])
         self.assertIn('spreadsheetml.sheet', response.headers['content-type'])

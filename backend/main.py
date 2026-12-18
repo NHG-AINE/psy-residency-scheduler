@@ -357,7 +357,8 @@ class ExportRoute(APIRoute):
         return handle
 
 
-async def export_draft(originalFile: UploadFile = File(...), target_year: int = Form(...), draft: str = Form(...)):
+async def export_current(originalFile: UploadFile = File(...), target_year: int = Form(...),
+                         breakdown: str = Form(...), draft: str | None = Form(None)):
     try:
         if not originalFile.filename or not originalFile.filename.lower().endswith(".xlsx"):
             raise HTTPException(400, "Choose an .xlsx workbook")
@@ -365,12 +366,15 @@ async def export_draft(originalFile: UploadFile = File(...), target_year: int = 
         if len(content) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "Workbook exceeds the 10 MB upload limit")
         try:
-            data = json.loads(draft)
-            output, retained = await run_in_threadpool(export_workbook, content, target_year, data)
+            data = json.loads(draft) if draft else None
+            snapshot = json.loads(breakdown)
+            if not isinstance(snapshot, dict):
+                raise ValueError('Invalid monthly breakdown')
+            output, retained = await run_in_threadpool(export_workbook, content, target_year, data, snapshot)
         except (WorkbookError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
-            raise HTTPException(422, str(exc) if isinstance(exc, WorkbookError) else "The draft export data is incomplete. Generate a new draft and retry.") from exc
+            raise HTTPException(422, str(exc) if isinstance(exc, WorkbookError) else "The current workbook export data is incomplete. Retry exporting the current workbook.") from exc
         basename = originalFile.filename.replace("\\", "/").split("/")[-1][:-5]
-        filename = f"{basename} - Draft {target_year}-{target_year + 1}.xlsx"
+        filename = f"{basename} - {'Draft' if data else 'Current'} {target_year}-{target_year + 1}.xlsx"
         return Response(output, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename),
                                  "X-Export-Retained-Residents": json.dumps(retained, ensure_ascii=True)})
@@ -378,7 +382,7 @@ async def export_draft(originalFile: UploadFile = File(...), target_year: int = 
         await originalFile.close()
 
 
-app.router.add_api_route("/api/export", export_draft, methods=["POST"], route_class_override=ExportRoute)
+app.router.add_api_route("/api/export", export_current, methods=["POST"], route_class_override=ExportRoute)
 
 
 async def export_next_year(originalFile: UploadFile = File(...), target_year: int = Form(...), store: str = Form(...), draft: str | None = Form(None)):
