@@ -12,6 +12,12 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_EXPANDED_BYTES = 50 * 1024 * 1024
 
 
+# Invisible separators distinguish the editable section from ordinary planner notes.
+REMARK_START = 'Remarks\u2063\n'
+REMARK_END = '\u2063\u2063'
+POSTING_REMARK = re.compile(r'(?:\n\n)?' + REMARK_START + '(.*?)' + REMARK_END, re.S)
+
+
 class WorkbookError(ValueError):
     pass
 
@@ -595,7 +601,7 @@ def prepare_workbook(years, target, requests, postings):
         "available_years": [{"year": s["year"], "sheet": s["sheet"]} for s in years],
         "months": target["months"], "residents": target["residents"],
         "histories": [s for s in years if s["year"] < year], "annual_sheets": years,
-        "requests": requests, "postings": postings, "warnings": [],
+        "requests": requests, "postings": postings, "warnings": [], "remarks": {},
     }))
 
 
@@ -642,7 +648,18 @@ def parse_workbook(content: bytes, target_year: int | None = None, *, forbidden_
         requests = records(request, request_row, request_columns,
                            {**IDENTITY_FIELDS, "posting_request": "posting request", "period": "period"})
         postings = posting_references(required_sheet(workbook, "Postings", "Posting"))
-        return prepare_workbook(years, target, requests, postings)
+        result = prepare_workbook(years, target, requests, postings)
+        remarks = {}
+        for annual in years:
+            sheet = workbook[annual['sheet']]
+            for resident in annual['residents']:
+                row = resident['source']['row']
+                for month in annual['months']:
+                    note = sheet[f"{month['source']['column']}{row}"].comment
+                    if note and (match := POSTING_REMARK.search(note.text)):
+                        remarks.setdefault(sheet.title, {})[f"{row}:{month['month']}"] = match[1]
+        result['remarks'] = remarks
+        return result
     finally:
         workbook.close()
 

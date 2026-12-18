@@ -70,6 +70,21 @@ def reopen_request_export(outcome, assignments, *, july_note=None):
 
 
 class ExportTests(unittest.TestCase):
+    def test_posting_remarks(self):
+        content, draft = fixture()
+        title = 'Jul 2027 - Jun 2028'
+        remarks = {title: {'3:2027-10': 'Supervisor & planner\nAgreed'}}
+        output, _ = export_workbook(content, 2027, draft, remarks=remarks)
+        self.assertEqual(parse_workbook(output)['remarks'], remarks)
+        note = load_workbook(BytesIO(output))[title]['J3'].comment.text
+        self.assertIn('Supervisor & planner', note)
+        updated = {title: {'3:2027-10': 'Confirmed'}}
+        revised, _ = export_workbook(output, 2027, None, remarks=updated)
+        self.assertEqual(parse_workbook(revised)['remarks'], updated)
+        cleared, _ = export_workbook(revised, 2027, None, remarks={})
+        self.assertEqual(parse_workbook(cleared)['remarks'], {})
+        self.assertNotIn('Supervisor', load_workbook(BytesIO(cleared))[title]['J3'].comment.text)
+
     def test_current_export_adds_snapshot_and_refreshes_it_without_changing_other_sheets(self):
         client = authenticated_client(self)
         content, draft = fixture()
@@ -322,7 +337,9 @@ class ExportTests(unittest.TestCase):
             if index != 3:
                 month.update(status='outside_draft_scope', label=None)
         draft['residents'].append(other)
-        output, retained = export_workbook(content, 2027, draft)
+        remarks = {'Jul 2027 - Jun 2028': {'3:2027-10': 'Draft only'}}
+        output, retained = export_workbook(content, 2027, draft, remarks=remarks)
+        self.assertEqual(parse_workbook(output)['remarks'], {})
         self.assertEqual(retained, ['Example Resident'])
         a = load_workbook(BytesIO(content))['Jul 2027 - Jun 2028']
         b = load_workbook(BytesIO(output))['Jul 2027 - Jun 2028']

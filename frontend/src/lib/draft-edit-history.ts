@@ -1,7 +1,7 @@
 import { draftContinuation, draftInsertion, draftSwapLayout, draftSwapOutcome } from './draft-schedule.ts'
 import type { DraftCarryforward, DraftChange, DraftChangeResult, DraftSchedule } from './draft-schedule.ts'
-import { monthLabel, sameSource } from './workbook.ts'
-import type { Source } from './workbook.ts'
+import { monthLabel, postingRemarkKey, sameSource } from './workbook.ts'
+import type { PostingRemarks, Source } from './workbook.ts'
 import type { SavedDraft } from './workbook-session.ts'
 
 type Month = DraftSchedule['residents'][number]['months'][number]
@@ -120,6 +120,23 @@ export function draftUndoPreview(saved: SavedDraft, restored: DraftSchedule, cha
     if (months.length) return { resident: person.source, name: person.name, positions, months, restored: previous }
   }
   return null
+}
+
+export function movePostingRemarks(remarks: PostingRemarks, draft: DraftSchedule, resident: Source, positions: (string | undefined)[] | null) {
+  if (!positions || !resident.sheet || !remarks[resident.sheet]) return remarks
+  const previous = remarks[resident.sheet]
+  const next = { ...previous }
+  const months = residentMonths(draft, resident)
+  for (const start of positions) {
+    if (start) delete next[postingRemarkKey(resident, start)]
+  }
+  positions.forEach((start, index) => {
+    if (!start) return
+    const dest = months[index]?.block_start
+    const text = previous[postingRemarkKey(resident, start)]
+    if (dest && text) next[postingRemarkKey(resident, dest)] = text
+  })
+  return { ...remarks, [resident.sheet]: next }
 }
 
 function matchesAssignments(actual: DraftSchedule, expected: DraftSchedule, reversal?: { resident: Source; months: Map<string, Month> }) {

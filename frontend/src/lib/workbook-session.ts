@@ -1,11 +1,27 @@
-import type { Workbook } from './workbook.ts'
+import type { PostingRemarks, Workbook } from './workbook.ts'
 import { isWorkbook, sameSource, workbookError } from './workbook.ts'
 import { restoreDraftEditHistory } from './draft-edit-history.ts'
 import type { DraftChange, DraftSchedule } from './draft-schedule.ts'
 
 export type SavedDraft = { year: number; data: DraftSchedule; elapsedSeconds: number; reviewSignature: string;
   undo?: DraftSchedule[]; undoChanges?: (DraftChange | null)[] }
-export type WorkbookSession = { version: 1; file: File; fileName: string; lastModified: number; workbook: Workbook; draft: SavedDraft | null }
+export type WorkbookSession = { version: 1; remarks?: PostingRemarks; file: File; fileName: string; lastModified: number; workbook: Workbook; draft: SavedDraft | null }
+
+export function detachDraftRemarks(workbook: Workbook | null, draft: SavedDraft | null, remarks: PostingRemarks = {}) {
+  const sheet = workbook?.available_years.find(item => item.year === draft?.year)?.sheet
+  if (!sheet || !draft || !remarks[sheet]) return { remarks, recovery: '' }
+  const remaining = { ...remarks }
+  delete remaining[sheet]
+  const lines = Object.entries(remarks[sheet]).map(([key, text]) => {
+    const [row, month] = key.split(':')
+    const person = draft.data.residents.find(item => item.source.row === Number(row))
+    const recorded = workbook?.annual_sheets?.find(item => item.sheet === sheet)?.residents.find(item => item.source.row === Number(row))
+    const name = person?.name || recorded?.name || `Row ${row}`
+    const label = person?.months.find(item => item.month === month)?.label || recorded?.postings.find(item => item.month === month)?.value
+    return `${name} - ${month} - ${label || 'Posting'}\n${text}`
+  })
+  return { remarks: remaining, recovery: lines.length ? '\n\nCopy these posting remarks before refreshing or generating a draft.\n' + lines.join('\n\n') : '' }
+}
 
 function restoreSplitMedicine(draft: DraftSchedule, previous: DraftSchedule | undefined): DraftSchedule {
   if (draft.status !== 'edited' || !previous) return draft

@@ -27,8 +27,8 @@ import ImportIssues from './components/ImportIssues'
 import PostingReference from './components/PostingReference'
 import HistoricalPostingReview from './components/HistoricalPostingReview'
 import SearchField from './components/SearchField'
-import ScheduleGrid, { PostingStatus } from './components/ScheduleGrid'
-import { importWorkbook, monthLabel, sameSource, sourceLabel, workbookError } from './lib/workbook'
+import ScheduleGrid from './components/ScheduleGrid'
+import { importWorkbook, monthLabel, postingRemarkKey, sameSource, sourceLabel, workbookError } from './lib/workbook'
 import type { Resident, Source, Workbook } from './lib/workbook'
 import { groupPostings, postingCategory, postingDisplay } from './lib/posting-blocks'
 import { evaluateHistory, prepareYear, readReviewSnapshot, readReviewStore, reviewSignature, reviewSnapshot, subscribeToReviews } from './lib/history-review'
@@ -340,7 +340,9 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   const [checkingUndo, setCheckingUndo] = useState(false)
   const [undoError, setUndoError] = useState<{ draft: DraftSchedule; message: string } | null>(null)
   const undoValidation = useRef<AbortController | null>(null)
-  const editing = useDraftBlockEditing(workbook, savedReviews.store, draft, !canEdit || checkingUndo, draftState)
+  const canRemark = !loading && !draftState.pending && !exporting && !checkingUndo
+  const editing = useDraftBlockEditing(workbook, savedReviews.store, draft, !canRemark, draftState)
+  const remarks = draftState.remarks[workbook.target_sheet ?? ''] ?? {}
   const [undo, setUndo] = useState<UndoPreview | null>(null)
   const [undoNotice, setUndoNotice] = useState<{ draft: DraftSchedule; name: string } | null>(null)
   const hiddenUndo = undoNotice?.draft === draft ? undoNotice.name : null
@@ -412,7 +414,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
       return start >= 0 && months.slice(start, start + cell.colSpan).some((month) => preview.months.includes(month))
     })
     const restore = (mounted = true) => {
-      if (!draftState.applyChange(saved, restored)) return
+      if (!draftState.applyChange(saved, restored, preview)) return
       if (!mounted) return
       const filtered = preview && workbook.residents.some((resident) => sameSource(resident.source, preview.resident))
         && !residents.some((resident) => sameSource(resident.source, preview.resident))
@@ -640,7 +642,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
               return count > 0 && <RequestDetails className={`request-count ${status}`} key={status} name={show(resident.name)} rows={rows.filter((row) => row.status === status)} hint={`${count} ${label} - click for details`}>{count} {label}</RequestDetails>
             })}</div>}
           </th>
-          {groupPostings(draftPostings(resident, draft, resolution?.completed_months)).map((block) => {
+          {groupPostings(draftPostings(resident, draft, resolution?.completed_months), remarks).map((block) => {
             const status = block[0].status
             const display = postingDisplay(block, 'catalogue', resolution?.entries)
             const value = display.label
@@ -668,33 +670,47 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             const issueStyle = draftIssueStyle(changedIssues.length ? changedIssues : savedIssues)
             const picked = held && start === held.start
             const warning = savedIssues.length > 0 && <DraftBlockReasons issues={savedIssues} label={`${name}, ${range(block)}`} descriptionId={`${blockId}-reasons`} />
-            const request = indicator && <PostingStatus className={`request-indicator ${indicator.status}`}
-              label={`${indicator.status === 'met' ? 'Request met' : 'Request not met'} for ${name}, ${range(block)}`}
-              details={<RequestOutcomeDetails row={indicator} />} interactive={indicator.status === 'not_met' && !!indicator.capacity?.length}>
-              <RequestIndicatorIcon status={indicator.status} />
-            </PostingStatus>
+            const remark = remarks[postingRemarkKey(resident.source, cell.start)] ?? ''
+            const tip = remark || indicator ? `${blockId}-details` : undefined
+            const editable = !!start && canEdit
             const match = status === 'posting' ? matchesPosting?.(value) : undefined
             const blockClass = `posting-value ${category}${match === false ? ' muted-posting' : ''}`
             const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
-            const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, name, label: value, id: blockId, anchor })
-            if (start) return <td key={block[0].month} colSpan={block.length} className="draft-block-slot" data-posting-month={block[0].month}
+            const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark, request: indicator })
+            if (status !== 'posting') return <td key={block[0].month} colSpan={block.length}
+              onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}
+              className={`draft-static-destination ${issueStyle}`}><div className={blockClass} role="group"
+                data-posting-tooltip={`${projection}${hoverName} · ${hoverRange}`} aria-describedby={warning ? `${blockId}-reasons` : undefined}
+                aria-label={blockLabel}>
+                <span className="posting-name">{value}</span>
+                {warning}
+              </div></td>
+            return <td key={block[0].month} colSpan={block.length} className="draft-block-slot" data-posting-month={block[0].month}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}>
               <div className={`draft-posting-cell${issueStyle ? ` ${issueStyle}` : ''}${picked ? ' picked' : ''}${aimed ? ' aimed' : ''}${swapping ? ' swap-target' : ''}`}>
                 <button type="button" id={blockId} className={`${blockClass} draft-block-button`} aria-label={blockLabel}
-                  aria-describedby={warning ? `${blockId}-reasons` : undefined} aria-busy={aimed && editing.checking ? true : undefined}
-                  aria-haspopup="dialog" aria-expanded={editor?.id === blockId} disabled={!canEdit || checkingUndo}
-                  data-posting-tooltip={`${hoverName} · ${hoverRange}`} data-draft-start={start} draggable={canEdit && !checkingUndo}
+                  aria-describedby={[tip, warning && `${blockId}-reasons`].filter(Boolean).join(' ') || undefined} aria-busy={aimed && editing.checking ? true : undefined}
+                  aria-haspopup="dialog" aria-expanded={editor?.id === blockId} disabled={!canRemark}
+                  data-posting-tooltip={`${hoverName} · ${hoverRange}`} data-status-tooltip={tip} data-draft-start={start} draggable={editable && !checkingUndo}
                   onClick={(event) => editing.openEditor(makeBlock(event.currentTarget))}
-                  onKeyDown={(event) => { if (draftRow) keyboardMove(event, makeBlock(event.currentTarget), draftRow) }}
+                  onKeyDown={(event) => { if (editable && draftRow) keyboardMove(event, makeBlock(event.currentTarget), draftRow) }}
                   onDragStart={(event) => {
                     event.dataTransfer.effectAllowed = 'move'
                     event.dataTransfer.setData('text/plain', blockId)
                     editing.startMove(makeBlock(event.currentTarget), false)
                   }} onDragEnd={editing.finishDrag}>
                   <span className="posting-name">{value}</span>
+                  {remark && <svg className="note-marker" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round">
+                    <path d="M2 2h12v8l-4 4H2z M10 14v-4h4 M5 5h6 M5 8h4" />
+                  </svg>}
+                  {indicator && <span className={`request-indicator ${indicator.status}`} aria-hidden="true"><RequestIndicatorIcon status={indicator.status} /></span>}
+                  {qualifiers.length > 0 && <span className="posting-markers">{qualifiers.map((marker) => <span className={`posting-marker${marker === 'Remediation' ? ' posting-marker-remediation' : ''}`} key={marker}>{marker}</span>)}</span>}
                 </button>
+                {tip && <div id={tip} className="posting-tooltip posting-status-tooltip" popover="manual" aria-label={indicator?.capacity?.length ? blockLabel : undefined} role={indicator?.capacity?.length ? 'dialog' : 'tooltip'}>
+                  {indicator ? <RequestOutcomeDetails row={indicator} /> : <><strong>{hoverName}</strong><p>{hoverRange}</p></>}
+                  {remark && <div className="mt-2 whitespace-pre-wrap wrap-anywhere"><strong>Remarks</strong><p>{remark}</p></div>}
+                </div>}
                 {warning}
-                {request}
               </div>
               {(held || proposed || returning || undoing) && draftMonths[previewAnchor]?.month === block[0].month &&
                 <DraftMovePreview key={undoing ? 'undo' : 'move'} months={draftMonths} preview={preview} placeholderStart={hover ? held?.start : undefined}
@@ -702,15 +718,6 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
                   requestIndicator={requestIndicator} undo={undoing} onSettled={undoing ? () => undoOperation.current?.finish()
                     : returning && !preview ? () => editing.finishReturn(returning) : undefined} />}
             </td>
-            return <td key={block[0].month} colSpan={block.length}
-              onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}
-              className={`draft-static-destination ${issueStyle}`}><div className={blockClass} role="group"
-              data-posting-tooltip={`${projection}${hoverName} • ${hoverRange}`} aria-describedby={warning ? `${blockId}-reasons` : undefined}
-              aria-label={blockLabel}>
-              <span className="posting-name">{value}</span>
-              {warning}{request}
-              {qualifiers.length > 0 && <span className="posting-markers">{qualifiers.map((marker) => <span className={`posting-marker${marker === 'Remediation' ? ' posting-marker-remediation' : ''}`} key={marker}>{marker}</span>)}</span>}
-            </div></td>
           })}
         </tr>
       })}</tbody>
@@ -719,12 +726,16 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     {editing.released && <DraftMoveFeedback anchor={editing.released.anchor} kind={editing.released.kind} checking={editing.checking} preview={editing.preview} proposal={editing.proposed?.description}
       crossesCutoff={editing.released.crossesCutoff}
       onApply={editing.confirmDrop} onDismiss={() => editing.dismissDrop()} />}
-    {editor && draft && editorResident && <DraftBlockEditor block={editor} options={draft.edit_options ?? []} current={editorCurrent}
-      years={`${editorResident.recorded_year ?? ''};${editorResident.projected_year ?? ''};${workbook.residents.find((person) => sameSource(person.source, editor.source))?.residency_year ?? ''}`}
+    {editor && <DraftBlockEditor block={editor} options={draft?.edit_options ?? []} current={editorCurrent}
+      years={`${editorResident?.recorded_year ?? ''};${editorResident?.projected_year ?? ''};${workbook.residents.find((person) => sameSource(person.source, editor.source))?.residency_year ?? ''}`}
       checking={editing.checking} canApply={!!editing.preview?.draft} issues={editing.preview?.issues ?? []}
       onSelect={(option) => option ? editing.check({ kind: 'edit', resident: editor.source, start: editor.start,
         posting: option.posting, institution: option.institution, offering: option.source }, [editor]) : editing.clearPreview()}
-      onApply={() => void editing.apply(editor)} onClose={editing.closeEditor} />}
+      onApply={(text, change) => {
+        if (change && !editing.apply(editor)) return
+        if (text !== editor.remark) draftState.saveRemark(editor.source, editor.start, text)
+        if (!change) editing.closeEditor()
+      }} onClose={editing.closeEditor} />}
     {!scheduleBusy && <ul className="posting-legend" aria-label="Posting colour legend">{Object.entries(postingCategoryLabels).map(([kind, label]) => <li key={kind}><span aria-hidden="true" className={`legend-marker legend-${kind}`} />{label}</li>)}</ul>}
     </div>
     {hasEditOptions && history.length > 0 && <DraftUndoHistory entries={history} onUndo={undoHistoryEntry}
@@ -792,13 +803,13 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [historyResident, setHistoryResident] = useState({ query: '', visit: 0 })
   const [breakdownFilters, setBreakdownFilters] = useState<BreakdownFilters>({ year: 'R1', expanded: [] })
   const draftMemory = useDraftSchedule(workbook, busy, year)
-  const { getSavedResult, restore: restoreDraft } = draftMemory
+  const { getSavedResult, getRemarks, restore: restoreDraft } = draftMemory
   const persistCurrent = useCallback(() => {
     const current = currentSession.current
     const record = current ? { version: 1 as const, ...current, fileName: current.file.name,
-      lastModified: current.file.lastModified, draft: getSavedResult() } : null
+      lastModified: current.file.lastModified, remarks: getRemarks(), draft: getSavedResult() } : null
     void saveSession(record).then(() => setStorageError('')).catch(() => setStorageError('Browser save failed. The current page still works, but these changes may not survive a refresh.'))
-  }, [getSavedResult])
+  }, [getSavedResult, getRemarks])
   const draftState = draftMemory
   function discardSavedDraft() { setExportError(null); draftMemory.discard(); persistCurrent() }
   useEffect(() => {
@@ -809,7 +820,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       workbookYears.current.set(saved.workbook.target_year, saved.workbook)
       warmAfterPaint.current = true
       setFile(saved.file); setWorkbook(saved.workbook); setYear(saved.workbook.target_year)
-      if (saved.draft) restoreDraft(saved.draft)
+      restoreDraft(saved)
     }).catch((problem: unknown) => {
       if (!cancelled) setStorageError(problem instanceof Error ? problem.message : 'The saved workbook could not be restored.')
     }).finally(() => { if (!cancelled) setLoading(null) })
@@ -818,7 +829,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   useEffect(() => () => { activeImport.current?.abort(); clearYearCache() }, [clearYearCache])
   useEffect(() => {
     if (!restoring && currentSession.current) persistCurrent()
-  }, [file, workbook, draftMemory.savedResult, restoring, persistCurrent])
+  }, [file, workbook, draftMemory.savedResult, draftMemory.remarks, restoring, persistCurrent])
   const hasDraft = isUsableDraft(draftState.draft)
   const exportController = useRef<AbortController | null>(null)
   useEffect(() => () => { exportController.current?.abort() }, [])
@@ -843,11 +854,11 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
             ? labels.data : await evaluateHistory(cached, reviews.store, controller.signal, 'schedule') }
           : await prepareYear(workbook, latest, reviews.store, controller.signal)
         if (!current()) return
-        const { blob } = await exportCurrentWorkbook(originalFile, target.workbook, draft, target.labels, controller.signal)
+        const { blob } = await exportCurrentWorkbook(originalFile, target.workbook, draft, target.labels, controller.signal, getRemarks())
         if (current()) downloadWorkbook(blob, originalFile.name, latest, draft ? 'Draft' : 'Current')
       } else {
         const year = latest + 1
-        const blob = await prepareNextWorkbook(originalFile, year, reviews.store, draft, controller.signal)
+        const blob = await prepareNextWorkbook(originalFile, year, reviews.store, draft, controller.signal, getRemarks())
         if (current()) downloadWorkbook(blob, originalFile.name, year, 'Prepared')
       }
     } catch (problem) {
@@ -970,11 +981,12 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       if (nextYear === undefined) {
         clearYearCache()
         warmAfterPaint.current = true
-        draftMemory.discard()
+        draftMemory.discard('', result.remarks ?? {})
         setSessionId(id => id + 1)
         clearFilters(); setHistoryResident({ query: '', visit: 0 })
         if (session) visit('Schedule')
       }
+      delete result.remarks
       selectWorkbook(nextFile, result)
     } catch (problem: unknown) {
       if (controller.signal.aborted) return
@@ -1097,7 +1109,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         </div>
       </section>}
       <div className="import-feedback">
-        <p role="status" className={openingWorkbook ? 'sr-only' : undefined}>{openingWorkbook ? 'Loading schedule' : draftMemory.notice}</p>
+        <p role="status" className={openingWorkbook ? 'sr-only' : 'whitespace-pre-wrap wrap-anywhere'}>{openingWorkbook ? 'Loading schedule' : draftMemory.notice}</p>
         <span className="sr-only" role="status">{file && !busy && !error && `Loaded ${file.name}, ${fileSize}.${issueCount ? ` ${issueLabel}.` : ''}`}</span>
         {storageError && <p role="status" className="error-message">{storageError}</p>}
         {error && <p id="import-error" role="alert" className="error-message">{error}{file && ` Still using ${file.name} (${fileSize}).`}</p>}

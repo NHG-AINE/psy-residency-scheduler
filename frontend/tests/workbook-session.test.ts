@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { draftBaseline, draftBlockUndoTarget, draftUndoHistory, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit } from '../src/lib/draft-edit-history.ts'
-import { parseSession, sessionWriter } from '../src/lib/workbook-session.ts'
+import { movePostingRemarks, draftBaseline, draftBlockUndoTarget, draftUndoHistory, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit } from '../src/lib/draft-edit-history.ts'
+import { detachDraftRemarks, parseSession, sessionWriter } from '../src/lib/workbook-session.ts'
 import type { WorkbookSession } from '../src/lib/workbook-session.ts'
 import type { DraftChange, DraftChangeIssue, DraftSchedule } from '../src/lib/draft-schedule.ts'
 import { filterRequestResidents, requestTotals, settleDraftAttempt, validateDraftChange } from '../src/lib/draft-schedule.ts'
@@ -85,6 +85,28 @@ const withoutReplay = () => { throw new Error('Unexpected replay') }
 const postingEdit = (start: string, option: number) => ({
   kind: 'edit', resident, start, posting: 'Posting', institution: 'Site', offering: { sheet: 'Postings', row: 2, column: String(option) },
 }) as const
+
+test('an invalidated draft leaves history intact and its remarks readable for recovery', () => {
+  const { saved } = draftHistoryFixture()
+  saved.draft!.data.residents[0].name = 'Resident A'
+  const history = { Old: { '2:2026-07': 'Keep' } }
+  const detached = detachDraftRemarks(saved.workbook, saved.draft, { ...history, Latest: { '2:2027-07': 'Orientation' } })
+  assert.deepEqual(detached.remarks, history)
+  assert.match(detached.recovery, /Resident A.*2027-07.*Posting.*Orientation/s)
+})
+
+test('posting remarks follow a swap, reload and undo including later text edits', async () => {
+  const { saved, planned } = draftHistoryFixture()
+  const draft = await prepareDraftEdit(saved.draft!, swapA, planned([2, 1, 3, 4]), withoutReplay)
+  const remarks = movePostingRemarks({ Latest: { '2:2027-07': 'Orientation' } }, draft.data, resident, [august, july, september, october])
+  const reopened = parseSession(structuredClone({ ...saved, draft, remarks }))!
+  assert.deepEqual(reopened.remarks, { Latest: { '2:2027-08': 'Orientation' } })
+  reopened.remarks!.Latest['2:2027-08'] = 'Updated'
+  const restored = undoDraftEdit(reopened.draft)!
+  const preview = draftUndoPreview(draft, restored.data)!
+  assert.deepEqual(movePostingRemarks(reopened.remarks!, restored.data, resident, preview.positions),
+    { Latest: { '2:2027-07': 'Updated' } })
+})
 
 test('after reopening an older edited draft, only a missing-baseline response sends original Undo placements', async (context) => {
   const { saved, planned } = draftHistoryFixture()
