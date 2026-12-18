@@ -163,7 +163,9 @@ See `_posting_count` and the posting-balance builder in [PR #35](https://github.
 Each stage receives the best timetable found so far as a starting suggestion.
 The solver can change assignments while preserving scores already proved optimal.
 
-OR-Tools chooses the number of workers automatically. The workers try different
+Set `SOLVER_WORKERS` to an integer from 1 to 32 before starting the backend
+to choose the number of search workers. With zero, an invalid value or no
+setting, OR-Tools chooses automatically. The workers try different
 search strategies on the same timetable, so they can account for mixed-year
 residents and shared constraints. Even with the same workbook and random seed,
 repeated runs can find different drafts before time runs out.
