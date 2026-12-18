@@ -138,6 +138,8 @@ test('draft request sends the original workbook, saved decisions and cancellatio
   assert.equal(timeout.mock.calls[1].arguments[0], 181_000)
   context.mock.method(globalThis, 'fetch', async () => new Response('invalid json'))
   await assert.rejects(generateDraft(workbook, store, controller.signal), /Draft generation failed/)
+  context.mock.method(globalThis, 'fetch', async () => new Response('Too Many Requests', { status: 429 }))
+  await assert.rejects(generateDraft(workbook, store, new AbortController().signal, 'token'), /generate a draft.*minute/)
 })
 
 

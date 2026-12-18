@@ -60,6 +60,8 @@ test('reports server validation, unreachable backend and non-JSON responses', as
   const file = new File(['workbook'], 'programme.xlsx')
   t.mock.method(globalThis, 'fetch', async () => Response.json({ detail: 'Missing required worksheet.' }, { status: 400 }))
   await assert.rejects(importWorkbook(file, 2027), /Missing required worksheet/)
+  t.mock.method(globalThis, 'fetch', async () => new Response('Too Many Requests', { status: 429 }))
+  await assert.rejects(importWorkbook(file, 2027), /workbook imports.*minute/)
   t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('Failed to fetch') })
   await assert.rejects(importWorkbook(file, 2027), /Could not reach/)
   t.mock.method(globalThis, 'fetch', async () => new Response('<html>Vite fallback</html>'))

@@ -289,6 +289,7 @@ export async function generateDraft(workbook: Workbook, store: ReviewStore, sign
     if (error instanceof DOMException && error.name === 'TimeoutError') throw new Error('Draft generation timed out. Check the connection and retry.')
     throw new Error('Could not reach the backend to generate a draft. Check the connection and retry.')
   }
+  if (response.status === 429) throw new Error('Too many requests to generate a draft. Please try again in a minute.')
   const data = await response.json().catch(() => null)
   if (!response.ok || !data || !['blocked', 'infeasible', 'unknown', 'model_invalid', 'feasible', 'optimal'].includes(data.status)
     || !Array.isArray(data.residents) || !Array.isArray(data.blockers)) {
