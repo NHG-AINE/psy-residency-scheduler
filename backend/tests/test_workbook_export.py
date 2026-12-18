@@ -70,6 +70,18 @@ def reopen_request_export(outcome, assignments, *, july_note=None):
 
 
 class ExportTests(unittest.TestCase):
+    def test_manual_leave_round_trips_alongside_recorded_leave(self):
+        content, draft = fixture()
+        before = parse_workbook(content)
+        draft['residents'][0]['months'][4].update(status='loa', interrupted=draft['residents'][0]['months'][3]['target'])
+        output, _ = export_workbook(content, 2027, draft)
+        after = parse_workbook(output)
+        postings = after['residents'][0]['postings']
+        self.assertEqual(postings[4]['status'], 'loa')
+        self.assertEqual(postings[0], before['residents'][0]['postings'][0])
+        self.assertEqual(postings[3]['status'], 'posting')
+        self.assertEqual(after['histories'], before['histories'])
+
     def test_posting_remarks(self):
         content, draft = fixture()
         title = 'Jul 2027 - Jun 2028'

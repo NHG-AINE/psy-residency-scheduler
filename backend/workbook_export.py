@@ -415,17 +415,22 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None):
                 if len(person['months']) != 12 or {m['month'] for m in person['months']} != months.keys():
                     raise WorkbookError('Draft months do not match the uploaded planning year.')
                 preserve_row = False
+                assignments = {}
                 for month in person['months']:
                     if month['status'] not in {'posting', 'loa', 'outside_draft_scope', 'requirements_completed'}:
                         raise WorkbookError('Invalid draft month status.')
                     old = next(m for m in resident['postings'] if m['month'] == month['month'])
-                    if month['status'] != 'posting' or old['status'] == 'loa':
+                    interrupted_target = month.get('interrupted') if month['status'] == 'loa' else None
+                    if old['status'] == 'loa' or (month['status'] != 'posting' and not interrupted_target):
                         continue
-                    target = month.get('target') or {}
-                    if not any(o['source'] == target.get('source') and o['category'] == target.get('category')
-                               and o['residency_year'] == target.get('residency_year') and o['label'] == month.get('label') for o in catalogue):
+                    target = interrupted_target or month.get('target') or {}
+                    label = target.get('label') if interrupted_target else month.get('label')
+                    option = next((o for o in catalogue if o['source'] == target.get('source') and o['category'] == target.get('category')
+                                   and o['residency_year'] == target.get('residency_year') and o['label'] == label), None)
+                    if option is None:
                         raise WorkbookError('Draft posting references do not match the workbook catalogue.')
                     coord = f"{months[month['month']]}{row}"
+                    assignments[coord] = 'LOA' if interrupted_target else label + (' (Elective)' if option['category'] == 'elective' else '')
                     for merged in sheet.merged_cells.ranges:
                         if coord not in merged:
                             continue
@@ -444,13 +449,7 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None):
                         raise WorkbookError('Invalid projected residency year.')
                     xml = _set_cell(xml, f"{get_column_letter(columns['residency year'])}{row}", projected)
                 inherited_styles = {}
-                for month in person['months']:
-                    if month['status'] not in {'posting', 'loa', 'outside_draft_scope', 'requirements_completed'}:
-                        raise WorkbookError('Invalid draft month status.')
-                    coord = f"{months[month['month']]}{row}"
-                    old = next(m for m in resident['postings'] if m['month'] == month['month'])
-                    if month['status'] != 'posting' or old['status'] == 'loa':
-                        continue
+                for coord, label in assignments.items():
                     inherited_style = None
                     for merged in sheet.merged_cells.ranges:
                         if coord not in merged:
@@ -464,11 +463,6 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None):
                         if str(merged) not in unmerged:
                             xml = re.sub(rf'<(?:\w+:)?mergeCell\b(?=[^>]*\bref="{merged}")[^>]*/>', '', xml, count=1)
                             unmerged.add(str(merged))
-                    target = month.get('target') or {}
-                    option = next((o for o in catalogue if o['source'] == target.get('source') and o['category'] == target.get('category') and o['residency_year'] == target.get('residency_year') and o['label'] == month.get('label')), None)
-                    if option is None:
-                        raise WorkbookError('Draft posting references do not match the workbook catalogue.')
-                    label = option['label'] + (' (Elective)' if option['category'] == 'elective' else '')
                     xml = _set_cell(xml, coord, label, style=inherited_style)
                     if inherited_style is not None:
                         inherited_styles[coord] = inherited_style
