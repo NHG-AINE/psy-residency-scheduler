@@ -3,8 +3,8 @@ import type { KeyboardEvent, RefObject } from 'react'
 
 export type ExcelExport = 'current' | 'next'
 
-export default function ExportMenu({ latestYear, hasDraft, includeDraft, disabled, exporting, onExport, buttonRef }: {
-  latestYear: number; hasDraft: boolean; includeDraft: boolean; disabled: boolean; exporting: ExcelExport | null
+export default function ExportMenu({ exportSummary, latestYear, hasDraft, includeDraft, disabled, exporting, onExport, buttonRef }: {
+  exportSummary?: string; latestYear: number; hasDraft: boolean; includeDraft: boolean; disabled: boolean; exporting: ExcelExport | null
   onExport: (kind: ExcelExport) => void; buttonRef: RefObject<HTMLButtonElement | null>
 }) {
   const id = useId()
@@ -86,10 +86,11 @@ export default function ExportMenu({ latestYear, hasDraft, includeDraft, disable
       }}>
       <button type="button" role="menuitem" tabIndex={-1} disabled={unavailable} onClick={() => choose('current')}>
         Export current workbook
+        {exportSummary && <small>{exportSummary}</small>}
       </button>
       <button type="button" role="menuitem" tabIndex={-1} disabled={unavailable} onClick={() => choose('next')}>
         Prepare {followingYear} workbook
-        <small>{includeDraft ? 'Carry residents forward from the latest draft.' : 'Carry residents forward from the latest worksheet.'}</small>
+        <small>Carry {exportSummary && 'all eligible '}residents forward from the latest {includeDraft ? 'draft' : 'worksheet'}.</small>
         <small>Start with blank postings and requests.</small>
       </button>
     </div>

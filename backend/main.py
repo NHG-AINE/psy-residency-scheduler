@@ -364,7 +364,8 @@ class ExportRoute(APIRoute):
 
 
 async def export_current(originalFile: UploadFile = File(...), target_year: int = Form(...),
-                         breakdown: str = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None)):
+                         breakdown: str = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None),
+                         row_filter: str | None = Form(None)):
     try:
         if not originalFile.filename or not originalFile.filename.lower().endswith(".xlsx"):
             raise HTTPException(400, "Choose an .xlsx workbook")
@@ -376,7 +377,9 @@ async def export_current(originalFile: UploadFile = File(...), target_year: int 
             snapshot = json.loads(breakdown)
             if not isinstance(snapshot, dict):
                 raise ValueError('Invalid monthly breakdown')
-            output, retained = await run_in_threadpool(export_workbook, content, target_year, data, snapshot, remarks=json.loads(remarks) if remarks else None)
+            output, retained = await run_in_threadpool(
+                export_workbook, content, target_year, data, snapshot, remarks=json.loads(remarks) if remarks else None,
+                row_filter=json.loads(row_filter) if row_filter else None)
         except (WorkbookError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
             raise HTTPException(422, str(exc) if isinstance(exc, WorkbookError) else "The current workbook export data is incomplete. Retry exporting the current workbook.") from exc
         basename = originalFile.filename.replace("\\", "/").split("/")[-1][:-5]

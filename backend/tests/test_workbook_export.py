@@ -70,6 +70,27 @@ def reopen_request_export(outcome, assignments, *, july_note=None):
 
 
 class ExportTests(unittest.TestCase):
+    def test_filtered_export_hides_rows_but_reimports_the_full_draft(self):
+        content, draft = fixture()
+        title = 'Jul 2027 - Jun 2028'
+        original = load_workbook(BytesIO(content))
+        original[title].row_dimensions[4].hidden = True
+        source = BytesIO()
+        original.save(source)
+        fields = {'target_year': '2027', 'breakdown': EMPTY_BREAKDOWN, 'draft': json.dumps(draft),
+                  'row_filter': json.dumps({'sheet': title, 'rows': [4]})}
+        response = authenticated_client(self).post('/api/export', files={'originalFile': ('Example.xlsx', source.getvalue())}, data=fields)
+        self.assertEqual(response.status_code, 200)
+        sheet = load_workbook(BytesIO(response.content))[title]
+        self.assertTrue(sheet.row_dimensions[3].hidden)
+        self.assertFalse(sheet.row_dimensions[4].hidden)
+        residents = parse_workbook(response.content)['residents']
+        self.assertEqual([r['source']['row'] for r in residents], [3, 4])
+        self.assertEqual(len(residents[0]['postings']), 12)
+        expected = draft['residents'][0]['months'][3]['label'] + ' (Elective)'
+        self.assertEqual(residents[0]['postings'][3]['value'], expected)
+        self.assertEqual(sheet['G4'].value, 'Original posting')
+
     def test_manual_leave_round_trips_alongside_recorded_leave(self):
         content, draft = fixture()
         before = parse_workbook(content)
