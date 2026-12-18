@@ -1,5 +1,6 @@
 """Shared draft model and optimisation for R1-R5."""
 from collections import Counter, defaultdict
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
 from math import isfinite, gcd, floor
@@ -41,6 +42,9 @@ DESTINATION_COUNT_SECONDS = 0.5
 SOLVER_WORKERS = 0
 SOLVER_RANDOM_SEED = 0
 CANCEL_POLL_SECONDS = 0.05
+
+# The API's request context follows the solve into the worker thread.
+draft_progress = ContextVar("draft_progress", default=None)
 
 
 def _allocation_targets(size, sites):
@@ -718,13 +722,16 @@ def _destination_pins(best, candidates, variables, placements, allow_r2_sites=Fa
 
 class _BestScoreTime(cp_model.CpSolverSolutionCallback):
     """Record the first observation of the best score, including presolve time."""
-    def __init__(self):
+    def __init__(self, report=None):
         super().__init__()
+        self.report = report
         self.best_score = None
         self.best_time = None
 
     def on_solution_callback(self):
         score = self.objective_value
+        if self.best_score is None and self.report:
+            self.report("first_feasible")
         if self.best_score is None or score < self.best_score:
             self.best_score = score
             self.best_time = self.wall_time
@@ -804,6 +811,8 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
     """Find a fallback, then lock only proven preference scores within one budget."""
     started = monotonic()
     deadline = started + max_seconds
+    # Nested bound searches belong to the parent stage.
+    report = draft_progress.get() if initial_feasibility else None
     best, best_scores = None, None
     stages = []
     status = cp_model.UNKNOWN
@@ -811,6 +820,19 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
     posting_projections = None
     allocation_lower_bound = None
     variables = list({variable.index: variable for variable in variables}.values())
+
+    def start_stage(name):
+        if search and initial_feasibility:
+            search.priority = name
+        if report:
+            report("stage_start", stage=name)
+        return monotonic()
+
+    def end_stage():
+        stage = stages[-1]
+        stage["wall_time_seconds"] = monotonic() - stage_started
+        if report:
+            report("stage_end", stage=stage["priority"], status=stage["status"], stage_s=round(stage["wall_time_seconds"], 3))
 
     def proven_scores():
         return {stage["priority"]: stage["score"] for stage in stages if stage["status"] == "optimal"}
@@ -823,13 +845,11 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
     if stopping():
         return None, "unknown", stages, monotonic() - started
     if initial_feasibility and deadline > monotonic():
-        if search:
-            search.priority = "initial_feasibility"
-        stage_started = monotonic()
+        stage_started = start_stage("initial_feasibility")
         model.clear_objective()
         solver = _search_solver(deadline - monotonic())
         solver.parameters.stop_after_first_solution = True
-        callback = _BestScoreTime()
+        callback = _BestScoreTime(report)
         feasibility_status = _solve_model(solver, model, callback, cancel, search)
         valid = feasibility_status in {cp_model.OPTIMAL, cp_model.FEASIBLE}
         stages.append({"priority": "initial_feasibility",
@@ -842,7 +862,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             _hint_solution(model, variables, solver)
             if callback.best_time is not None:
                 stages[-1]["first_solution_time_seconds"] = callback.best_time
-        stages[-1]["wall_time_seconds"] = monotonic() - stage_started
+        end_stage()
         if not valid:
             stopping()
             return None, solver.status_name(feasibility_status).lower(), stages, monotonic() - started
@@ -853,9 +873,7 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
         remaining = deadline - monotonic()
         if remaining <= 0:
             break
-        if search and initial_feasibility:
-            search.priority = name
-        stage_started = monotonic()
+        stage_started = start_stage(name)
         pending_stage = name
         if callable(objective):
             objective = objective()
@@ -977,8 +995,8 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             best_time = callback.best_time
             if best_time is not None and relaxation:
                 best_time += relaxation["wall_time_seconds"]
-        stages.append({"priority": name, "status": solver.status_name(status).lower(),
-                       "wall_time_seconds": monotonic() - stage_started})
+        stages.append({"priority": name, "status": solver.status_name(status).lower()})
+        end_stage()
         pending_stage = None
         if relaxation is not None:
             metadata = {"posting_balance": "posting_relaxation", "inpatient_allocation": "allocation_relaxation",
@@ -1004,7 +1022,8 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
         _hint_solution(model, variables, best)
         completed += 1
     if pending_stage is not None:
-        stages.append({"priority": pending_stage, "status": "unknown", "wall_time_seconds": monotonic() - stage_started})
+        stages.append({"priority": pending_stage, "status": "unknown"})
+        end_stage()
     complete = completed == len(objectives) and status == cp_model.OPTIMAL
     if complete and initial_feasibility and search:
         search.finished_early = False

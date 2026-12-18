@@ -1,4 +1,7 @@
+import json
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from threading import Event, Thread
 from unittest.mock import patch
 
@@ -8,6 +11,28 @@ from tests.test_r1_solver import r1_book
 
 
 class DraftApiTests(unittest.TestCase):
+    def test_draft_timings_correlate_without_logging_tokens_or_workbook_data(self):
+        book = r1_book()
+        book["residents"][0]["name"] = "Private Resident"
+        with authenticated_client(self) as client, redirect_stdout(StringIO()) as output:
+            token = client.post("/api/draft/start").json()["token"]
+            for _ in range(3):
+                client.get(f"/api/draft/{token}/status")
+            response = client.post(f"/api/draft?token={token}", json={
+                "workbook": book, "store": {"version": 1, "decisions": []}, "max_seconds": 5,
+            })
+        self.assertEqual(response.status_code, 200)
+        logs = output.getvalue()
+        self.assertNotIn(token, logs)
+        self.assertNotIn("Private Resident", logs)
+        events = [json.loads(line) for line in logs.splitlines() if "draft_perf" in line]
+        self.assertEqual(len({event["run"] for event in events}), 1)
+        self.assertEqual(sum(event["action"] == "status" for event in events), 1)
+        self.assertIn("first_feasible", [event["action"] for event in events])
+        self.assertEqual([(e["stage"], e["stage_s"]) for e in events if e["action"] == "stage_end"],
+                         [(s["priority"], round(s["wall_time_seconds"], 3)) for s in response.json()["optimisation_stages"]])
+        self.assertEqual(events[-1]["outcome"], response.json()["status"])
+
     def test_supplied_workbook_and_review_store_reach_solver_without_overrides(self):
         workbook = r1_book()
         store = {"version": 1, "decisions": []}
