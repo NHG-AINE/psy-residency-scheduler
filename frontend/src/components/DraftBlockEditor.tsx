@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useDialogBackdrop } from '../lib/use-dialog-backdrop'
 import { draftContinuationText, draftPostingChoices, draftSwapOutcome, monthRanges } from '../lib/draft-schedule'
 import type { DraftChangeIssue, DraftChangeResult, DraftEditOption, RequestOutcome } from '../lib/draft-schedule'
 import type { DraftBlock } from '../lib/use-draft-block-editing'
@@ -83,12 +84,6 @@ export function DraftMoveFeedback({ anchor, kind, checking, preview, proposal, c
   </div>
 }
 
-function onBackdrop(event: MouseEvent<HTMLDialogElement>) {
-  if (event.target !== event.currentTarget) return false
-  const rect = event.currentTarget.getBoundingClientRect()
-  return event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom
-}
-
 export default function DraftBlockEditor({ block, options, current, years, checking, canApply, issues, onSelect, onLeave, onApply, onClose }: {
   block: DraftBlock & { request?: RequestOutcome; warnings: DraftChangeIssue[] }
   options: DraftEditOption[]; current?: Source; years: string; checking: boolean; canApply: boolean
@@ -97,7 +92,7 @@ export default function DraftBlockEditor({ block, options, current, years, check
 }) {
   const id = useId()
   const dialog = useRef<HTMLDialogElement>(null)
-  const startedOnBackdrop = useRef(false)
+  const backdrop = useDialogBackdrop(onClose)
   const choices = draftPostingChoices(options, years)
   const original = choices.find(choice => choice.offers.some(offer => sameSource(offer.source, current) && offer.source.column === current?.column))
   const [posting, setPosting] = useState(original?.key ?? '')
@@ -131,8 +126,7 @@ export default function DraftBlockEditor({ block, options, current, years, check
 
   return <dialog className="draft-block-editor" ref={dialog} aria-labelledby={`${id}-title`} aria-describedby={`${id}-context`}
     onCancel={(event) => { event.preventDefault(); onClose() }}
-    onPointerDown={(event) => { startedOnBackdrop.current = onBackdrop(event) }}
-    onClick={(event) => { if (startedOnBackdrop.current && onBackdrop(event)) onClose() }}>
+    {...backdrop}>
     <header>
       <div><h3 id={`${id}-title`}>{block.editable ? 'Edit block' : block.label}</h3><p id={`${id}-context`}>{block.name} · {monthRanges(block.interrupted ? block.visibleMonths : block.months)}
         {continuation > 0 && !block.interrupted && !changingLeave && <><br />{block.months.length + continuation} training months. {draftContinuationText(continuation)}.</>}

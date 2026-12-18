@@ -527,6 +527,18 @@ body:has(dialog.draft-block-editor[open]) { overflow: hidden; }
 .draft-review-count { display: grid; place-items: center; min-width: 1.25rem; min-height: 1.25rem; margin-left: .375rem; padding-inline: .25rem; border-radius: 999px; background: var(--color-surface); font-variant-numeric: tabular-nums; }
 .draft-review-panel { position: fixed; inset: 0 0 0 auto; width: min(30rem, 100%); max-width: none; max-height: none; height: 100dvh; margin: 0; padding: 1.5rem; overflow: auto; overscroll-behavior: contain; border-radius: 1rem 0 0 1rem; background: var(--color-surface); color: var(--color-ink); box-shadow: -12px 0 40px #29252426; font-size: .875rem; line-height: 1.5; }
 .draft-review-panel::backdrop { background: #29252435; }
+@media (prefers-reduced-motion: no-preference) {
+  .draft-review-panel, .draft-review-panel::backdrop {
+    transition: transform 220ms cubic-bezier(.2, .8, .2, 1), opacity 200ms ease,
+      display 220ms allow-discrete, overlay 220ms allow-discrete;
+  }
+  .draft-review-panel:not([open]) { transform: translateX(100%); }
+  .draft-review-panel:not([open])::backdrop { opacity: 0; }
+  @starting-style {
+    .draft-review-panel[open] { transform: translateX(100%); }
+    .draft-review-panel[open]::backdrop { opacity: 0; }
+  }
+}
 .draft-review-panel header { display: flex; justify-content: space-between; align-items: start; gap: 1rem; padding-bottom: 1.25rem; }
 .draft-review-panel h3 { font-size: 1.25rem; font-weight: 500; }
 .draft-review-panel header p { margin-top: .25rem; font-size: .8125rem; }
