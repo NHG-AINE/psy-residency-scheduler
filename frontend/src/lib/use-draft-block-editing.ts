@@ -10,7 +10,8 @@ import type { Source, Workbook } from './workbook'
 import type { SavedDraft } from './workbook-session'
 
 export type DraftCell = { source: Source; start: string; months: string[]; continuation?: { months: number; ambiguous: boolean }; leave?: boolean; label: string }
-export type DraftBlock = DraftCell & { name: string; id: string; editable: boolean; remark: string; request?: RequestOutcome; anchor: HTMLButtonElement }
+export type DraftBlock = DraftCell & { name: string; id: string; editable: boolean; remark: string; request?: RequestOutcome; anchor: HTMLButtonElement
+  visibleMonths: string[]; warnings: DraftChangeIssue[]; interrupted?: string }
 export type DraftDestination = DraftCell & { side?: DraftInsertionSide }
 type ReleasedMove = { from: DraftBlock; focus: DraftBlock; anchor: HTMLElement; keyboard: boolean; kind: 'insert' | 'swap'; blocks: (string | undefined)[] | null; description: string; crossesCutoff: boolean }
 

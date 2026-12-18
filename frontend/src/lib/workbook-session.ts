@@ -79,7 +79,7 @@ export function parseSession(value: unknown): WorkbookSession | null {
   if (draft && draft.undoChanges !== undefined) {
     const changes = draft.undoChanges
     if (!Array.isArray(changes) || changes.length !== (draft.undo?.length ?? 0) || changes.some((change) =>
-      change !== null && (!change?.resident || typeof change.start !== 'string' || !['edit', 'swap', 'insert'].includes(change.kind)))) {
+      change !== null && (!change?.resident || typeof change.start !== 'string' || !['edit', 'swap', 'insert', 'loa', 'restore'].includes(change.kind)))) {
       draft = { ...draft, undoChanges: (draft.undo ?? []).map(() => null) }
     }
   }

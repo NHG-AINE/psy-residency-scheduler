@@ -44,7 +44,7 @@ export type DraftSchedule = {
   historical_cluster_warnings?: ResidentWarning[]
   residents: { source: Source; name: string | null; mcr: string | null; route?: string; projected_year?: string; recorded_year?: string
     requests?: RequestOutcome[]
-    months: { month: string; status: 'posting' | 'loa' | 'outside_draft_scope' | 'requirements_completed'; label: string | null; block_start?: string; target?: { category: 'core' | 'elective'; residency_year?: string; source?: Source; requirement_id?: string; institution?: string } | null }[]
+    months: { month: string; status: 'posting' | 'loa' | 'outside_draft_scope' | 'requirements_completed'; label: string | null; block_start?: string; interrupted?: { source: Source; label: string }; target?: { category: 'core' | 'elective'; residency_year?: string; source?: Source; requirement_id?: string; institution?: string } | null }[]
     carryforward: DraftCarryforward[] }[]
   soft_priority?: string[]
   wall_time_seconds?: number
@@ -54,6 +54,7 @@ export type DraftSchedule = {
 
 export type DraftInsertionSide = 'before' | 'after'
 export type DraftChange = { resident: Source; start: string } & (
+  { kind: 'loa' | 'restore'; from_month: string; through: string } |
   { kind: 'edit'; posting: string; institution: string; offering: Source } | { kind: 'swap'; destination: string } |
   { kind: 'insert'; destination: string; side: DraftInsertionSide })
 export type DraftChangeIssue = { severity: 'hard' | 'soft'; code: string; message: string; affected: { source: Source; month: string }[] }
@@ -65,6 +66,10 @@ export function draftSwapOutcome(result: DraftChangeResult) {
 }
 
 type DraftMonths = DraftSchedule['residents'][number]['months']
+
+export function blockStarts(months: DraftMonths) {
+  return months.map(month => month?.status === 'posting' ? month.block_start : undefined)
+}
 
 export function draftContinuation(months: DraftMonths, carryforward: DraftCarryforward[], start: string) {
   const explicit = carryforward.filter((row) => row.block_start === start)
@@ -100,13 +105,13 @@ export function draftContinuationText(months: number) {
 
 function movedLayout(months: DraftMonths, start: string, destination: string,
   carryforward: DraftCarryforward[], side?: DraftInsertionSide) {
-  const blocks = months.map((month) => month?.status === 'posting' ? month.block_start : undefined)
+  const blocks = blockStarts(months)
   const from = blocks.indexOf(start)
   const target = blocks.indexOf(destination)
   if (from < 0 || target < 0 || from === target) return null
   const first = Math.min(from, target)
   const last = Math.max(blocks.lastIndexOf(start), blocks.lastIndexOf(destination))
-  if (months.slice(first, last + 1).some((month) => month.status !== 'posting' && month.status !== 'loa')) return null
+  if (months.slice(first, last + 1).some((month) => month.interrupted || (month.status !== 'posting' && month.status !== 'loa'))) return null
   const training = blocks.slice(first, last + 1).flatMap((block) => block ? [block] : [])
   const order = [...new Set(training)]
   const lengths = new Map<string, number>()
@@ -198,7 +203,7 @@ export function requestSummary(resident: Resident, draft: DraftSchedule | null) 
     ? draft.residents.find((person) => sameSource(person.source, resident.source))?.requests?.filter((row) => row.duplicate_of === undefined) || [] : []
   const counts = { met: 0, not_met: 0, pending: 0 }
   for (const row of rows) counts[row.status]++
-  const indicator = (month: string) => rows.find((row) => row.matched_months?.includes(month)) || rows.find((row) => row.replacement_months?.includes(month))
+  const indicator = (month: string) => rows.find((row) => row.replacement_months?.includes(month)) || rows.find((row) => row.matched_months?.includes(month))
   return { rows, counts, indicator }
 }
 
@@ -332,6 +337,9 @@ export function draftPostings(resident: Resident, draft: DraftSchedule | null, c
   }
   return resident.postings.map((posting) => {
     const month = person.months.find((candidate) => candidate.month === posting.month)
+    if (month?.status === 'loa' && month.interrupted && posting.status !== 'loa') {
+      return { ...posting, status: 'loa', value: 'LOA', draft: true, draftBlockStart: month.block_start }
+    }
     if (posting.status === 'blank' && month?.status === 'requirements_completed') {
       return { ...posting, status: 'requirements_completed', draft: true }
     }

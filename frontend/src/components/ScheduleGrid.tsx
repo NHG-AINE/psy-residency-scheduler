@@ -1,26 +1,11 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 
 function isTruncated(label: Element) {
   return label.scrollWidth > label.clientWidth
 }
 
-const triggerSelector = '[data-status-tooltip], [data-posting-tooltip]'
-
-export function PostingStatus({ className, label, details, children, descriptionId, interactive = false }: {
-  className: string; label: string; details: ReactNode; children: ReactNode; descriptionId?: string; interactive?: boolean
-}) {
-  const id = useId()
-  const tooltipId = descriptionId ?? id
-  return <>
-    <button type="button" className={className} aria-label={label}
-      aria-describedby={interactive ? undefined : tooltipId} aria-haspopup={interactive ? 'dialog' : undefined}
-      aria-expanded={interactive ? false : undefined}
-      data-status-tooltip={tooltipId}>{children}</button>
-    <div id={tooltipId} className="posting-tooltip posting-status-tooltip" popover="manual"
-      role={interactive ? 'dialog' : 'tooltip'} aria-label={interactive ? label : undefined}>{details}</div>
-  </>
-}
+const triggerSelector = '[data-posting-tooltip]'
 
 export default function ScheduleGrid({ children, suppressTooltip = false }: { children: ReactNode; suppressTooltip?: boolean }) {
   const grid = useRef<HTMLDivElement>(null)
@@ -73,7 +58,6 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
     const panel = id ? document.getElementById(id) : popup.current
     const scrollArea = grid.current
     if (!active?.isConnected || !panel || !scrollArea) return
-    const statusButton = !active.dataset.postingTooltip && active.hasAttribute('aria-haspopup')
     visiblePanel.current = panel
     const viewport = document.documentElement
     const position = () => {
@@ -84,12 +68,10 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
         rect.bottom <= Math.max(clip.top, 0) || rect.top >= Math.min(clip.bottom, viewport.clientHeight)
       if ((!id && (!label || !isTruncated(label))) || outside) {
         panel.hidePopover()
-        if (statusButton) active.setAttribute('aria-expanded', 'false')
         return
       }
       if (!id) panel.textContent = active.dataset.postingTooltip ?? ''
       if (!panel.matches(':popover-open')) panel.showPopover()
-      if (statusButton) active.setAttribute('aria-expanded', 'true')
       const margin = 8
       const above = rect.top - margin
       const below = viewport.clientHeight - rect.bottom - margin
@@ -121,7 +103,6 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
     window.addEventListener('resize', onScroll)
     return () => {
       panel.hidePopover()
-      if (statusButton) active.setAttribute('aria-expanded', 'false')
       visiblePanel.current = null
       observer.disconnect()
       document.removeEventListener('keydown', dismiss)
@@ -185,9 +166,6 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
     onClick={(event) => {
       const anchor = anchorAt(event.target)
       if (!anchor?.dataset.statusTooltip) { clear(); return }
-      if (event.detail === 0 && !anchor.dataset.postingTooltip && anchor.contains(event.target as Node)) {
-        visiblePanel.current?.querySelector('summary')?.focus()
-      }
     }}
     onDragStart={clear}>
     {children}
