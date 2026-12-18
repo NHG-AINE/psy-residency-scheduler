@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { DEFAULT_SEARCH_SECONDS, MAX_SEARCH_SECONDS, canGenerateDraft, cancelDraft, checkDraftStatus, finishDraft, generateDraft, settleDraftAttempt, startDraft } from './draft-schedule'
-import type { DraftResult } from './draft-schedule'
+import { DEFAULT_SEARCH_SECONDS, MAX_SEARCH_SECONDS, canGenerateDraft, cancelDraft, checkDraftStatus, finishDraft, generateDraft, settleDraftAttempt, startDraft, validateDraftChange } from './draft-schedule'
+import type { DraftChange, DraftResult } from './draft-schedule'
 import { draftPhase } from './draft-timing'
 import { detachDraftRemarks, type SavedDraft, type WorkbookSession } from './workbook-session'
 import { readReviewStore, reviewSignature, REVIEW_CHANGED, STORAGE_KEY } from './history-review'
-import { movePostingRemarks } from './draft-edit-history'
+import { movePostingRemarks, draftBaseline, pendingDraftLoa, verifyDraftLoa } from './draft-edit-history'
 import { postingRemarkKey, type Source, type PostingRemarks, type Workbook } from './workbook'
 
 export function useDraftSchedule(workbook: Workbook | null, importing: boolean, selectedYear: number | undefined) {
@@ -126,6 +126,29 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
     return true
   }, [updateResult])
   const canGenerate = canGenerateDraft(workbook, selectedYear, importing)
+  const { change: head, base } = pendingDraftLoa(result.saved) ?? {}
+  const [loaRetry, setLoaRetry] = useState<{ change: DraftChange; status: 'failed' | 'retrying' } | null>(null)
+  const retryStatus = loaRetry?.change === head ? loaRetry?.status : undefined
+  const loaFailed = retryStatus === 'failed'
+  useEffect(() => {
+    const saved = getSavedResult()
+    if (!workbook || !canGenerate || busy || loaFailed || !head || !base || !saved || saved.year !== workbook.target_year) return
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const { store, error } = readReviewStore(window.localStorage)
+        if (error || reviewSignature(store) !== saved.reviewSignature) throw new Error(REVIEW_CHANGED)
+        const { draft } = await validateDraftChange(workbook, store, base, head, controller.signal, draftBaseline(saved))
+        if (!draft) throw new Error('LOA could not be verified')
+        const current = getSavedResult()
+        const next = verifyDraftLoa(current, head, draft)
+        if (!controller.signal.aborted && current && next) applyChange(current, next)
+      } catch {
+        if (!controller.signal.aborted && pendingDraftLoa(getSavedResult())?.change === head) setLoaRetry({ change: head, status: 'failed' })
+      }
+    })()
+    return () => controller.abort()
+  }, [workbook, canGenerate, busy, head, base, loaFailed, getSavedResult, applyChange])
   async function generate() {
     if (!workbook || !canGenerate || importing || active.current || searchLimit.invalid) return
     const operation = {
@@ -177,6 +200,8 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
   const visible = canGenerate && result.saved?.year === workbook?.target_year ? result.saved : null
   const onOriginYear = canGenerate && originYear === selectedYear
   return { remarks: result.remarks ?? {}, getRemarks, saveRemark, savedResult: result.saved, getSavedResult, restore, notice, searchLimit, draft: visible?.data ?? null, busy: busy && onOriginYear, pending: busy, cancelling: cancelling && onOriginYear, ready: ready && onOriginYear, phase, finishing: finishing && onOriginYear, error: onOriginYear ? error : '', failedAttempt: onOriginYear ? result.failure : null, canGenerate, generate, discard, cancelGeneration, finishGeneration, startedAt: onOriginYear ? startedAt : null, applyChange, canUndo: !!visible?.undo?.length,
+    loaFailed, retryingLoa: retryStatus === 'retrying',
+    retryLoa: () => { if (head) setLoaRetry({ change: head, status: 'retrying' }) },
     cancelled: cancelled && onOriginYear, elapsedSeconds: visible?.elapsedSeconds ?? null }
 }
 export type DraftState = ReturnType<typeof useDraftSchedule>

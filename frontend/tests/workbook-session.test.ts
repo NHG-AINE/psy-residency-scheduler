@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { movePostingRemarks, draftBaseline, draftBlockUndoTarget, draftUndoHistory, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit } from '../src/lib/draft-edit-history.ts'
+import { applyDraftLoa, movePostingRemarks, draftBaseline, draftBlockUndoTarget, draftUndoHistory, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit, verifyDraftLoa } from '../src/lib/draft-edit-history.ts'
 import { detachDraftRemarks, parseSession, sessionWriter } from '../src/lib/workbook-session.ts'
 import type { WorkbookSession } from '../src/lib/workbook-session.ts'
 import type { DraftChange, DraftChangeIssue, DraftSchedule } from '../src/lib/draft-schedule.ts'
-import { filterRequestResidents, requestTotals, settleDraftAttempt, validateDraftChange } from '../src/lib/draft-schedule.ts'
+import { draftPostings, filterRequestResidents, requestTotals, settleDraftAttempt, validateDraftChange } from '../src/lib/draft-schedule.ts'
 import type { Resident } from '../src/lib/workbook.ts'
 import { reviewSignature } from '../src/lib/history-review.ts'
 import type { ReviewStore } from '../src/lib/history-review.ts'
@@ -196,6 +196,30 @@ function draftHistoryFixture(other?: { sheet: string; row: number }) {
   saved.draft!.data = planned([1, 2, 3, 4], 'feasible')
   return { saved, planned }
 }
+
+test('two LOA months show immediately without moving later postings and Undo survives a late warning', async () => {
+  const { saved } = draftHistoryFixture()
+  const original = saved.draft!
+  const months = original.data.residents[0].months
+  months[1] = { ...months[0], month: august }
+  months[2].label = 'Clinic'
+  months[3].label = 'Medicine'
+  const person = { source: resident, postings: months.map(({ month }) => ({ month, status: 'blank', source: resident, value: null })) } as Resident
+  const change = { kind: 'loa', resident, start: july, from_month: july, through: august } as const
+  let current = applyDraftLoa(original, change)
+  const response = Promise.withResolvers<DraftSchedule>()
+  const pending = response.promise.then(data => verifyDraftLoa(current, change, data))
+  const visible = () => draftPostings(person, current.data).map(({ month, value }) => [month, value])
+  assert.deepEqual(visible(), [[july, 'LOA'], [august, 'LOA'], [september, 'Clinic'], [october, 'Medicine']])
+  const late = current.data
+  current = undoDraftEdit(current)!
+  const restored = [[july, 'Posting'], [august, 'Posting'], [september, 'Clinic'], [october, 'Medicine']]
+  assert.deepEqual(visible(), restored)
+  response.resolve({ ...late, edit_warnings: [{ severity: 'soft', code: 'incomplete_training', message: 'Interrupted', affected: [{ source: resident, month: july }] }] })
+  current = await pending ?? current
+  assert.deepEqual(visible(), restored)
+  assert.equal(current.data.edit_warnings, undefined)
+})
 
 test('history protects superseded edits and targets the remaining block of a swap', () => {
   const { saved, planned } = draftHistoryFixture()

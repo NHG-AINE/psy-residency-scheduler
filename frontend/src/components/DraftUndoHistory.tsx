@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DraftUndoEntry } from '../lib/draft-edit-history'
 
-export default function DraftUndoHistory({ entries, hidden, disabled, status, onUndo }: {
-  entries: DraftUndoEntry[]; hidden: boolean; disabled: boolean; status?: string; onUndo: (entry: DraftUndoEntry) => void
+export default function DraftUndoHistory({ entries, hidden, disabled, latestOnly, status, onUndo }: {
+  entries: DraftUndoEntry[]; hidden: boolean; disabled: boolean; latestOnly: boolean; status?: string; onUndo: (entry: DraftUndoEntry) => void
 }) {
   const [view, setView] = useState<'latest' | 'expanded' | 'dismissed'>('latest')
   const [count, setCount] = useState(entries.length)
@@ -46,7 +46,7 @@ export default function DraftUndoHistory({ entries, hidden, disabled, status, on
       <div>{entry.name}<small>{entry.detail}</small></div>
       {index && !entry.target ? <small>Superseded</small> :
         <button type="button" aria-label={`Undo ${entry.detail} for ${entry.name}`} data-draft-undo
-          disabled={disabled} onClick={() => {
+          disabled={disabled || (latestOnly && index > 0)} onClick={() => {
             if (expanded) toggle.current?.focus({ preventScroll: true })
             onUndo(entry)
           }}>Undo</button>}
