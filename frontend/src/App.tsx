@@ -679,7 +679,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
             const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark,
               request: indicator, warnings: savedIssues, visibleMonths: cellMonths, interrupted })
-            if (status !== 'posting' && !interrupted) return <td key={block[0].month} colSpan={block.length}
+            if (status !== 'posting' && status !== 'loa') return <td key={block[0].month} colSpan={block.length}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}
               className={`draft-static-destination ${issueStyle}`}><div className={blockClass} role="group"
                 data-posting-tooltip={`${projection}${hoverName} · ${hoverRange}`}
