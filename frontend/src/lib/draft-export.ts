@@ -1,7 +1,7 @@
 import { apiFetch } from './auth.ts'
 import type { DraftSchedule } from './draft-schedule'
 import { monthlyBreakdown } from './monthly-breakdown.ts'
-import type { Workbook } from './workbook'
+import type { PostingRemarks, Workbook } from './workbook'
 import type { HistoryReview, ReviewStore } from './history-review'
 
 async function requestExport(path: string, form: FormData, signal?: AbortSignal) {
@@ -20,7 +20,7 @@ async function requestExport(path: string, form: FormData, signal?: AbortSignal)
 }
 
 export async function exportCurrentWorkbook(file: File, workbook: Workbook, draft: DraftSchedule | null,
-  labels: Pick<HistoryReview, 'entries' | 'completed_months'>, signal?: AbortSignal): Promise<{ blob: Blob; retainedResidents: string[] }> {
+  labels: Pick<HistoryReview, 'entries' | 'completed_months'>, signal?: AbortSignal, remarks?: PostingRemarks): Promise<{ blob: Blob; retainedResidents: string[] }> {
   const breakdown = Object.fromEntries(['R1', 'R2', 'R3', 'R4', 'R5'].map(year => [
     year, monthlyBreakdown(workbook, draft, labels.entries, year, labels.completed_months).map(group => ({
       label: group.label, counts: group.counts,
@@ -34,6 +34,7 @@ export async function exportCurrentWorkbook(file: File, workbook: Workbook, draf
   form.append('originalFile', file)
   form.append('target_year', String(workbook.target_year))
   form.append('breakdown', JSON.stringify(breakdown))
+  if (remarks) form.append('remarks', JSON.stringify(remarks))
   if (draft) form.append('draft', JSON.stringify({ ...draft, edit_baseline: undefined }))
   const response = await requestExport('/api/export', form, signal)
   const retained: unknown = JSON.parse(response.headers.get('X-Export-Retained-Residents') || '[]')
@@ -41,11 +42,12 @@ export async function exportCurrentWorkbook(file: File, workbook: Workbook, draf
   return { blob: await response.blob(), retainedResidents: retained }
 }
 
-export async function prepareNextWorkbook(file: File, targetYear: number, store: ReviewStore, draft: DraftSchedule | null, signal?: AbortSignal) {
+export async function prepareNextWorkbook(file: File, targetYear: number, store: ReviewStore, draft: DraftSchedule | null, signal?: AbortSignal, remarks?: PostingRemarks) {
   const form = new FormData()
   form.append('originalFile', file)
   form.append('target_year', String(targetYear))
   form.append('store', JSON.stringify(store))
+  if (remarks) form.append('remarks', JSON.stringify(remarks))
   if (draft) form.append('draft', JSON.stringify({ ...draft, edit_baseline: undefined }))
   const response = await requestExport('/api/export/prepare-next-year', form, signal)
   return response.blob()

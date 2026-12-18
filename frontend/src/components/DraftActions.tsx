@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 import type { DraftState } from '../lib/use-draft-schedule'
 import type { Source, Workbook } from '../lib/workbook'
 import DraftReview from './DraftReview'
@@ -6,6 +6,8 @@ import DraftSearchLimit from './DraftSearchLimit'
 import DraftTimer from './DraftTimer'
 import ExportMenu from './ExportMenu'
 import type { ExcelExport } from './ExportMenu'
+
+type DraftAction = 'Generate' | 'Regenerate' | 'Discard'
 
 export function LoadingDraftActions({ state }: { state: DraftState }) {
   return <div className="draft-actions">
@@ -74,15 +76,35 @@ export default function DraftActions({ state, workbook, yearLabel, exporting, ch
     }
   }, [state.draft, state.busy, state.canGenerate])
 
-  function generate() {
+  const warning = useRef<HTMLDialogElement>(null)
+  const [action, setAction] = useState<DraftAction>('Generate')
+  const count = Object.keys(state.remarks[workbook.target_sheet ?? ''] ?? {}).length
+
+  function confirm(next: DraftAction) {
+    menu.current?.hidePopover()
+    if (!count) return apply(next)
+    setAction(next)
+    warning.current?.showModal()
+  }
+
+  function apply(next: DraftAction) {
     focusAction.current = true
-    void state.generate()
+    if (next === 'Discard') onDiscard()
+    else void state.generate()
   }
 
   const exportMenu = <ExportMenu latestYear={latestYear} hasDraft={!!state.draft} includeDraft={includeDraft}
     disabled={state.pending || checkingUndo || loading} exporting={exporting} onExport={onExport}
     buttonRef={state.draft ? primary : exportButton} />
   return <div className={state.busy ? 'draft-actions is-generating' : 'draft-actions'} ref={actions}>
+    <dialog ref={warning} className="draft-block-editor" aria-labelledby="warning-title" aria-describedby="warning-body">
+      <h3 id="warning-title">{action} draft?</h3>
+      <p className="mt-3" id="warning-body">{action === 'Discard' ? 'Discarding this draft' : 'Generating a new draft'} will remove {count === 1 ? '1 posting remark' : 'all ' + count + ' posting remarks'} for {yearLabel}. Remarks from previous years will stay.</p>
+      <form method="dialog"><footer className="gap-2">
+        <button className="button button-secondary">Cancel</button>
+        <button className="button" onClick={() => apply(action)}>{action} draft</button>
+      </footer></form>
+    </dialog>
     <span className="sr-only" role="status">{state.busy && !state.cancelling
       ? state.finishing ? 'Preparing draft…' : state.ready ? 'A feasible draft is ready to use.' : '' : ''}</span>
     {!state.canGenerate ? exportMenu : state.busy ? <>
@@ -122,14 +144,14 @@ export default function DraftActions({ state, workbook, yearLabel, exporting, ch
       <div className="draft-menu" id={menuId} ref={menu} popover="auto">
         <div className="draft-menu-content">
           <DraftSearchLimit {...state.searchLimit} disabled={unavailable} />
-          <button type="button" disabled={unavailable || state.searchLimit.invalid} onClick={() => { menu.current?.hidePopover(); generate() }}>Regenerate draft</button>
-          <button type="button" onClick={() => { menu.current?.hidePopover(); focusAction.current = true; onDiscard() }}>Discard draft</button>
+          <button type="button" disabled={unavailable || state.searchLimit.invalid} onClick={() => confirm('Regenerate')}>Regenerate draft</button>
+          <button type="button" onClick={() => confirm('Discard')}>Discard draft</button>
         </div>
       </div>
     </> : <>
       {exportMenu}
       <DraftSearchLimit {...state.searchLimit} disabled={unavailable} />
-      <button ref={primary} type="button" className="button" disabled={unavailable || state.searchLimit.invalid} onClick={generate}>Generate draft</button>
+      <button ref={primary} type="button" className="button" disabled={unavailable || state.searchLimit.invalid} onClick={() => confirm('Generate')}>Generate draft</button>
     </>}
   </div>
 }

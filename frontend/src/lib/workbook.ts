@@ -22,7 +22,14 @@ export type ImportIssue = {
   values?: string[]; sources?: Source[]
 }
 export type AnnualSheet = { year: number; sheet: string; months: Month[]; residents: Resident[] }
+export type PostingRemarks = Record<string, Record<string, string>>
+
+export function postingRemarkKey(source: Source, month: string) {
+  return `${source.row}:${month}`
+}
+
 export type Workbook = {
+  remarks?: PostingRemarks
   target_year: number; available_years: { year: number; sheet: string }[]
   target_sheet: string | null; months: Month[]; residents: Resident[]
   histories: AnnualSheet[]

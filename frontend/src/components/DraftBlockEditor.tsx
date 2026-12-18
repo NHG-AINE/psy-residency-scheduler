@@ -4,6 +4,7 @@ import type { DraftChangeIssue, DraftChangeResult, DraftEditOption } from '../li
 import type { DraftBlock } from '../lib/use-draft-block-editing'
 import { sameSource } from '../lib/workbook'
 import type { Source } from '../lib/workbook'
+import { RequestOutcomeDetails } from './RequestDetails'
 import { PostingStatus } from './ScheduleGrid'
 import { draftWarningLines } from '../lib/draft-warning-copy'
 
@@ -85,23 +86,26 @@ export function DraftMoveFeedback({ anchor, kind, checking, preview, proposal, c
 
 export default function DraftBlockEditor({ block, options, current, years, checking, canApply, issues, onSelect, onApply, onClose }: {
   block: DraftBlock; options: DraftEditOption[]; current?: Source; years: string; checking: boolean; canApply: boolean
-  issues: DraftChangeIssue[]; onSelect: (option: DraftEditOption | null) => void; onApply: () => void; onClose: () => void
+  issues: DraftChangeIssue[]; onSelect: (option: DraftEditOption | null) => void; onApply: (text: string, change: boolean) => void; onClose: () => void
 }) {
   const id = useId()
   const dialog = useRef<HTMLDialogElement>(null)
-  const postingSelect = useRef<HTMLSelectElement>(null)
-  const [posting, setPosting] = useState('')
-  const [site, setSite] = useState('')
   const choices = draftPostingChoices(options, years)
+  const original = choices.find(choice => choice.offers.some(offer => sameSource(offer.source, current) && offer.source.column === current?.column))
+  const [posting, setPosting] = useState(original?.key ?? '')
+  const [site, setSite] = useState(original ? JSON.stringify(current) : '')
+  const [remarks, setRemarks] = useState(block.remark)
+  const changed = posting !== (original?.key ?? '') || site !== (original ? JSON.stringify(current) : '')
   const offers = choices.find((choice) => choice.key === posting)?.offers ?? []
   const picked = offers.find((offer) => JSON.stringify(offer.source) === site)
+  const ready = changed ? picked && canApply && !checking : remarks.trim() !== block.remark
   const continuation = block.continuation?.months ?? 0
 
   useLayoutEffect(() => {
     const panel = dialog.current
     if (!panel) return
     panel.showModal()
-    postingSelect.current?.focus({ preventScroll: true })
+    panel.querySelector('textarea')?.focus({ preventScroll: true })
     return () => panel.close()
   }, [])
 
@@ -113,15 +117,19 @@ export default function DraftBlockEditor({ block, options, current, years, check
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose()
     }}>
     <header>
-      <div><h3 id={`${id}-title`}>Edit posting block</h3><p id={`${id}-context`}>{block.name} · {monthRanges(block.months)}
+      <div><h3 id={`${id}-title`}>{block.editable ? 'Edit posting block' : block.label}</h3><p id={`${id}-context`}>{block.name} · {monthRanges(block.months)}
         {continuation > 0 && <><br />{block.months.length + continuation} training months. {draftContinuationText(continuation)}.</>}
       </p></div>
       <button type="button" className="draft-editor-close" aria-label="Close posting editor" onClick={onClose}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
       </button>
     </header>
-    <form onSubmit={(event) => { event.preventDefault(); if (canApply && picked && !checking) onApply() }}>
-      <label>Posting<select ref={postingSelect} value={posting} onChange={(event) => {
+    {block.request && <div className="posting-status-tooltip mt-3 text-xs [@media(hover:hover)]:hidden">
+      <RequestOutcomeDetails row={block.request} />
+    </div>}
+    <form onSubmit={(event) => { event.preventDefault(); if (ready) onApply(remarks.trim(), changed) }}>
+      {!block.editable ? <p className="mt-3 text-xs text-muted">Only remarks can be changed.</p> : <>
+      <label>Posting<select value={posting} onChange={(event) => {
         setPosting(event.target.value); setSite(''); onSelect(null)
       }}>
         <option value="">Choose a posting</option>
@@ -139,11 +147,13 @@ export default function DraftBlockEditor({ block, options, current, years, check
           return <option key={key} value={key}>{option.institution}{multiple ? ` (${option.residency_year})` : ''}</option>
         })}
       </select></label>}
+      </>}
+      <label>Remarks<textarea rows={4} placeholder="Add a remark…" value={remarks} onChange={event => setRemarks(event.target.value)} /></label>
       <div className="draft-editor-feedback" role="status">
         {checking && <p>Checking posting change…</p>}
         <DraftIssueMessages issues={issues} />
       </div>
-      <footer><button type="submit" className="button" disabled={!picked || !canApply || checking}>Apply edit</button></footer>
+      <footer><button type="submit" className="button" disabled={!ready}>Save changes</button></footer>
     </form>
   </dialog>
 }

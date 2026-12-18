@@ -12,10 +12,10 @@ from openpyxl.utils import column_index_from_string, get_column_letter
 
 if __package__:
     from .request_preferences import MONTHS
-    from .workbook_import import WorkbookError, header, month_number, normalized_posting_label, parse_workbook, posting_catalogue
+    from .workbook_import import POSTING_REMARK, REMARK_START, REMARK_END, WorkbookError, header, month_number, normalized_posting_label, parse_workbook, posting_catalogue
 else:
     from request_preferences import MONTHS
-    from workbook_import import WorkbookError, header, month_number, normalized_posting_label, parse_workbook, posting_catalogue
+    from workbook_import import POSTING_REMARK, REMARK_START, REMARK_END, WorkbookError, header, month_number, normalized_posting_label, parse_workbook, posting_catalogue
 
 MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
 REL = 'http://schemas.openxmlformats.org/package/2006/relationships'
@@ -222,9 +222,9 @@ def _notes(person):
     return '\n\n'.join(result), unmet, missed_requests
 
 
-def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False):
+def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False, remarks=None):
     rel_path = posixpath.join(posixpath.dirname(sheet_path), '_rels', posixpath.basename(sheet_path) + '.rels')
-    if not notes and not (replace and rel_path in parts):
+    if not notes and not remarks and not (replace and rel_path in parts):
         return sheet_xml
     rel_xml = parts.get(rel_path, f'<Relationships xmlns="{REL}"></Relationships>')
     relationships = ET.fromstring(rel_xml)
@@ -239,6 +239,11 @@ def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False):
         fragment = f'<Relationship Id="{rid}" Type="{DOCREL}/{kind}" Target={quoteattr(posixpath.relpath(target, posixpath.dirname(sheet_path)))}/>'
         rel_xml = _append(rel_xml, 'Relationships', fragment)
         return rid
+    for coord, remark in (remarks or {}).items():
+        body = notes.get(coord, '')
+        if remark:
+            body += ('\n\n' if body else '') + REMARK_START + remark + REMARK_END
+        notes[coord] = body
     comment_rel, vml_rel = existing('comments'), existing('vmlDrawing')
     threaded_rel = existing('threadedComment')
     if threaded_rel is not None:
@@ -248,7 +253,10 @@ def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False):
             pattern = rf'<(?:\w+:)?threadedComment\b(?=[^>]*\bref="{coord}")[^>]*>.*?</(?:\w+:)?threadedComment>'
             match = re.search(pattern, threaded, re.DOTALL)
             if match:
-                replacement = _append(match[0], 'text', escape('\n\nDraft export\n' + note))
+                replacement = POSTING_REMARK.sub('', match[0]) if coord in (remarks or {}) else match[0]
+                if note:
+                    prefix = '\n\n' if coord in (remarks or {}) else '\n\nDraft export\n'
+                    replacement = _append(replacement, 'text', escape(prefix + note))
                 threaded = threaded[:match.start()] + replacement + threaded[match.end():]
         parts[threaded_path] = threaded
     # New part names avoid collisions with any workbook objects already present.
@@ -279,6 +287,36 @@ def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False):
             # Retain rich original note runs and append plain text to their text node.
             pattern = rf'<(?:\w+:)?comment\b(?=[^>]*\bref="{coord}")[^>]*>.*?</(?:\w+:)?comment>'
             match = re.search(pattern, comments, re.DOTALL)
+            if coord in (remarks or {}):
+                comment = existing_notes[coord]
+                runs = list(comment.iter(f'{{{MAIN}}}t'))
+                original = ''.join(run.text or '' for run in runs)
+                previous = POSTING_REMARK.search(original)
+                if previous:
+                    # Keep unrelated text and formatting when Excel splits the remark across runs.
+                    offset = 0
+                    for run in runs:
+                        value = run.text or ''
+                        left = max(0, previous.start() - offset)
+                        right = max(0, previous.end() - offset)
+                        run.text = value[:left] + value[right:]
+                        offset += len(value)
+                    body = POSTING_REMARK.sub('', original)
+                    if note and note not in body:
+                        runs[-1].text += ('\n\n' if body else '') + note
+                        body += note
+                    replacement = ET.tostring(comment, encoding='unicode')
+                    if not body:
+                        replacement = ''
+                        row = int(re.search(r'\d+$', coord)[0]) - 1
+                        col = column_index_from_string(re.match(r'[A-Z]+', coord)[0]) - 1
+                        def remove_shape(shape):
+                            return '' if 'ObjectType="Note"' in shape[0] and re.search(rf'<(?:\w+:)?Row>{row}</.*?<(?:\w+:)?Column>{col}</', shape[0], re.S) else shape[0]
+                        vml = re.sub(r'<(?:\w+:)?shape\b.*?</(?:\w+:)?shape>', remove_shape, vml, flags=re.S)
+                    comments = comments[:match.start()] + replacement + comments[match.end():]
+                    continue
+            if note and note in ''.join(existing_notes[coord].itertext()):
+                continue
             added = escape(chr(10) + chr(10) + note)
             if re.search(r'<(?:\w+:)?r\b', match[0]):
                 replacement = _append(match[0], 'text', f'<r><t xml:space="preserve">{added}</t></r>')
@@ -341,9 +379,9 @@ def insert_sheet(xml, after_index, title, sheet_id, rid):
     return re.sub(rf'<{prefix}(?P<tag>workbookView|definedName)(?=[\s/>])[^>]*>', shift_indexes, xml)
 
 
-def export_workbook(content, target_year, draft, breakdown=None):
+def export_workbook(content, target_year, draft, breakdown=None, remarks=None):
     workbook = parse_workbook(content)
-    if target_year != workbook['target_year'] or (draft is None and breakdown is None):
+    if target_year != workbook['target_year'] or (draft is None and breakdown is None and remarks is None):
         raise WorkbookError('Export requires data for the latest planning year.')
     if draft is not None and (draft.get('status') not in {'optimal', 'feasible', 'edited'} or draft.get('cutoff') != f'{target_year}-06'):
         raise WorkbookError('Export requires a completed draft for the latest planning year.')
@@ -363,6 +401,7 @@ def export_workbook(content, target_year, draft, breakdown=None):
             xml = parts[sheet_path].decode('utf-8')
             styles = parts['xl/styles.xml'].decode('utf-8')
             notes, seen, unmerged, retained = {}, set(), set(), []
+            retained_rows = set()
             shaded_styles = {}
             for person in draft['residents'] if draft is not None else []:
                 identity = _ref(person['source'])
@@ -396,6 +435,7 @@ def export_workbook(content, target_year, draft, breakdown=None):
                         if sheet.cell(merged.min_row, merged.min_col).value is not None:
                             preserve_row = True
                 if preserve_row:
+                    retained_rows.add(row)
                     retained.append(resident.get('name') or resident.get('mcr') or f'Row {row}')
                     continue
                 projected = person.get('projected_year')
@@ -462,12 +502,31 @@ def export_workbook(content, target_year, draft, breakdown=None):
                     xml = re.sub(r'<(?:\w+:)?mergeCells\b[^>]*>\s*</(?:\w+:)?mergeCells>', '', xml)
             # The parts dictionary stays bytes except for the handful of XML parts changed here.
             touched = {sheet_path: xml, 'xl/styles.xml': styles}
-            rel_path = posixpath.join(posixpath.dirname(sheet_path), '_rels', posixpath.basename(sheet_path) + '.rels')
-            for name in [rel_path, '[Content_Types].xml', *[n for n in parts if n.endswith('.vml') or re.search(r'/comments[^/]*\.xml$', n) or '/comments/' in n or '/threadedComments/' in n]]:
+            for name in ['[Content_Types].xml', *[n for n in parts if n.endswith('.vml') or re.search(r'/comments[^/]*\.xml$', n) or '/comments/' in n or '/threadedComments/' in n]]:
                 if name in parts:
                     touched[name] = parts[name].decode('utf-8')
             before = {name: parts[name].decode('utf-8') for name in touched if name in parts}
-            touched[sheet_path] = _add_notes(touched, sheet_path, xml, notes)
+            for annual in workbook['annual_sheets']:
+                title = annual['sheet']
+                old = workbook['remarks'].get(title, {})
+                current = remarks.get(title, {}) if remarks is not None else old
+                changes = {}
+                if old != current:
+                    for resident in annual['residents']:
+                        row = resident['source']['row']
+                        if title == sheet.title and row in retained_rows:
+                            continue
+                        for month in annual['months']:
+                            key = f"{row}:{month['month']}"
+                            if old.get(key) != current.get(key):
+                                changes[f"{month['source']['column']}{row}"] = current.get(key, '')
+                requests = notes if title == sheet.title else {}
+                if changes or requests:
+                    path = worksheet_path(book, rels, title)
+                    relation = posixpath.join(posixpath.dirname(path), '_rels', posixpath.basename(path) + '.rels')
+                    if relation in parts:
+                        touched[relation] = parts[relation].decode('utf-8')
+                    touched[path] = _add_notes(touched, path, touched.get(path) or parts[path].decode('utf-8'), requests, remarks=changes)
             if breakdown is not None:
                 _add_breakdown(touched, parts, book, rels, original, sheet.title, workbook['months'], breakdown)
             output = BytesIO()

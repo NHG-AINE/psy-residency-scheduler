@@ -112,6 +112,17 @@ def edited_draft(content):
 
 
 class WorkbookRolloverTests(unittest.TestCase):
+    def test_prepare_preserves_remarks_only_on_the_first_month_in_each_original_year(self):
+        content = fixture()
+        earlier = 'Jul 2023 - Jun 2024'
+        remarks = {earlier: {'3:2023-07': 'Past'}, LATEST: {'3:2027-07': 'Recent'}}
+        for draft in (None, edited_draft(content)):
+            output, _, _ = prepare_next_workbook(content, STORE, draft, remarks=remarks)
+            self.assertEqual(parse_workbook(output)['remarks'], remarks)
+            sheet = load_workbook(BytesIO(output))[earlier]
+            self.assertIn('Remarks', sheet['G3'].comment.text)
+            self.assertIsNone(sheet['H3'].comment)
+
     def test_edited_draft_round_trips_with_clean_roster_and_preserved_history(self):
         comments_path = 'xl/comments/comment2.xml'
         drawing_path = 'xl/drawings/commentsDrawing2.vml'

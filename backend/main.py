@@ -358,7 +358,7 @@ class ExportRoute(APIRoute):
 
 
 async def export_current(originalFile: UploadFile = File(...), target_year: int = Form(...),
-                         breakdown: str = Form(...), draft: str | None = Form(None)):
+                         breakdown: str = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None)):
     try:
         if not originalFile.filename or not originalFile.filename.lower().endswith(".xlsx"):
             raise HTTPException(400, "Choose an .xlsx workbook")
@@ -370,7 +370,7 @@ async def export_current(originalFile: UploadFile = File(...), target_year: int 
             snapshot = json.loads(breakdown)
             if not isinstance(snapshot, dict):
                 raise ValueError('Invalid monthly breakdown')
-            output, retained = await run_in_threadpool(export_workbook, content, target_year, data, snapshot)
+            output, retained = await run_in_threadpool(export_workbook, content, target_year, data, snapshot, remarks=json.loads(remarks) if remarks else None)
         except (WorkbookError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
             raise HTTPException(422, str(exc) if isinstance(exc, WorkbookError) else "The current workbook export data is incomplete. Retry exporting the current workbook.") from exc
         basename = originalFile.filename.replace("\\", "/").split("/")[-1][:-5]
@@ -385,7 +385,7 @@ async def export_current(originalFile: UploadFile = File(...), target_year: int 
 app.router.add_api_route("/api/export", export_current, methods=["POST"], route_class_override=ExportRoute)
 
 
-async def export_next_year(originalFile: UploadFile = File(...), target_year: int = Form(...), store: str = Form(...), draft: str | None = Form(None)):
+async def export_next_year(originalFile: UploadFile = File(...), target_year: int = Form(...), store: str = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None)):
     try:
         if not originalFile.filename or not originalFile.filename.lower().endswith(".xlsx"):
             raise HTTPException(400, "Choose an .xlsx workbook")
@@ -395,7 +395,7 @@ async def export_next_year(originalFile: UploadFile = File(...), target_year: in
         try:
             reviews = ReviewStore.model_validate_json(store)
             data = json.loads(draft) if draft is not None else None
-            output, target_year, warnings = await run_in_threadpool(prepare_next_workbook, content, reviews, data, target_year=target_year)
+            output, target_year, warnings = await run_in_threadpool(prepare_next_workbook, content, reviews, data, target_year=target_year, remarks=json.loads(remarks) if remarks else None)
         except (WorkbookError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
             raise HTTPException(422, str(exc) if isinstance(exc, WorkbookError) else "The workbook could not be prepared. Check the workbook and saved review data, then retry.") from exc
         basename = originalFile.filename.replace("\\", "/").split("/")[-1][:-5]

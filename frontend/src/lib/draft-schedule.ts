@@ -1,6 +1,6 @@
 import { apiFetch } from './auth.ts'
 import { sameSource, sourceLabel, monthLabel } from './workbook.ts'
-import type { Resident, Source, Workbook } from './workbook.ts'
+import type { PostingRemarks, Resident, Source, Workbook } from './workbook.ts'
 import { reasonLabel, resolvedCatalogueTarget } from './history-review.ts'
 import { postingHistoryEntry } from './posting-blocks.ts'
 import type { HistoryEntry, RecordedCompletion, ReviewStore } from './history-review.ts'
@@ -181,12 +181,16 @@ export function isUsableDraft(draft: DraftSchedule | null | undefined): draft is
   return !!draft && ['optimal', 'feasible', 'edited'].includes(draft.status)
 }
 
-export type DraftResult = { saved: SavedDraft | null; failure: DraftSchedule | null }
+export type DraftResult = { remarks?: PostingRemarks; saved: SavedDraft | null; failure: DraftSchedule | null }
 
-export function settleDraftAttempt(current: DraftResult, attempt: SavedDraft, operation: { cancelled: boolean; invalidated: boolean }): DraftResult {
+export function settleDraftAttempt(current: DraftResult, attempt: SavedDraft, operation: { cancelled: boolean; invalidated: boolean }, sheet?: string | null): DraftResult {
   if (operation.cancelled || operation.invalidated) return current
-  if (attempt.data.status === 'optimal' || attempt.data.status === 'feasible') return { saved: attempt, failure: null }
-  return { saved: current.saved, failure: attempt.data }
+  if (attempt.data.status === 'optimal' || attempt.data.status === 'feasible') {
+    const remarks = { ...current.remarks }
+    if (sheet) delete remarks[sheet]
+    return { saved: attempt, failure: null, remarks }
+  }
+  return { ...current, failure: attempt.data }
 }
 
 export function requestSummary(resident: Resident, draft: DraftSchedule | null) {

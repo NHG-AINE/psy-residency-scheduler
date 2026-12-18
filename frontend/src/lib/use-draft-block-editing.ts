@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { draftWarningLines } from './draft-warning-copy'
 import { draftBaseline, prepareDraftEdit } from './draft-edit-history'
 import { draftContinuation, draftContinuationText, draftDropEdges, draftInsertion, draftSwapLayout, draftSwapOutcome, monthRanges, validateDraftChange } from './draft-schedule'
-import type { DraftChange, DraftChangeIssue, DraftChangeResult, DraftInsertionSide, DraftSchedule } from './draft-schedule'
+import type { DraftChange, DraftChangeIssue, DraftChangeResult, DraftInsertionSide, DraftSchedule, RequestOutcome } from './draft-schedule'
 import type { ReviewStore } from './history-review'
 import type { DraftState } from './use-draft-schedule'
 import { sameSource } from './workbook'
@@ -10,7 +10,7 @@ import type { Source, Workbook } from './workbook'
 import type { SavedDraft } from './workbook-session'
 
 export type DraftCell = { source: Source; start: string; months: string[]; continuation?: { months: number; ambiguous: boolean }; leave?: boolean; label: string }
-export type DraftBlock = DraftCell & { name: string; id: string; anchor: HTMLButtonElement }
+export type DraftBlock = DraftCell & { name: string; id: string; editable: boolean; remark: string; request?: RequestOutcome; anchor: HTMLButtonElement }
 export type DraftDestination = DraftCell & { side?: DraftInsertionSide }
 type ReleasedMove = { from: DraftBlock; focus: DraftBlock; anchor: HTMLElement; keyboard: boolean; kind: 'insert' | 'swap'; blocks: (string | undefined)[] | null; description: string; crossesCutoff: boolean }
 
@@ -177,9 +177,9 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
     }
   }
 
-  function apply(block: DraftBlock) {
+  function apply(block: DraftBlock, release?: ReleasedMove) {
     const prepared = active.current?.prepared
-    if (!prepared || !applyChange(prepared.previous, prepared.next)) return false
+    if (!prepared || !applyChange(prepared.previous, prepared.next, release && { resident: release.from.source, positions: release.blocks })) return false
     cancelMove(); setEditor(null); setReturning(null)
     const warnings = draftWarningLines(prepared.issues).map(({ title, description }) => title ? `${title}: ${description}` : description)
     announce([`${block.name}’s draft updated.`, ...warnings].join(' '))
@@ -194,7 +194,7 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
     await new Promise(requestAnimationFrame)
     const layer = release.anchor.closest('tr')?.querySelector('.draft-move-preview')
     await Promise.allSettled(layer?.getAnimations({ subtree: true }).map((animation) => animation.finished) ?? [])
-    return release.anchor.isConnected && active.current === operation && apply(release.focus)
+    return release.anchor.isConnected && active.current === operation && apply(release.focus, release)
   }
 
   function finishDrag() {

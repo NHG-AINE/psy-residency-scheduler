@@ -26,6 +26,7 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
   const grid = useRef<HTMLDivElement>(null)
   const popup = useRef<HTMLDivElement>(null)
   const visiblePanel = useRef<HTMLElement | null>(null)
+  const tabbing = useRef(false)
   const [hovered, setHovered] = useState<HTMLElement | null>(null)
   const [focused, setFocused] = useState<HTMLElement | null>(null)
   const [tapped, setTapped] = useState<HTMLElement | null>(null)
@@ -72,6 +73,7 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
     const panel = id ? document.getElementById(id) : popup.current
     const scrollArea = grid.current
     if (!active?.isConnected || !panel || !scrollArea) return
+    const statusButton = !active.dataset.postingTooltip && active.hasAttribute('aria-haspopup')
     visiblePanel.current = panel
     const viewport = document.documentElement
     const position = () => {
@@ -82,12 +84,12 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
         rect.bottom <= Math.max(clip.top, 0) || rect.top >= Math.min(clip.bottom, viewport.clientHeight)
       if ((!id && (!label || !isTruncated(label))) || outside) {
         panel.hidePopover()
-        if (active.hasAttribute('aria-haspopup')) active.setAttribute('aria-expanded', 'false')
+        if (statusButton) active.setAttribute('aria-expanded', 'false')
         return
       }
       if (!id) panel.textContent = active.dataset.postingTooltip ?? ''
       if (!panel.matches(':popover-open')) panel.showPopover()
-      if (active.hasAttribute('aria-haspopup')) active.setAttribute('aria-expanded', 'true')
+      if (statusButton) active.setAttribute('aria-expanded', 'true')
       const margin = 8
       const above = rect.top - margin
       const below = viewport.clientHeight - rect.bottom - margin
@@ -119,7 +121,7 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
     window.addEventListener('resize', onScroll)
     return () => {
       panel.hidePopover()
-      if (active.hasAttribute('aria-haspopup')) active.setAttribute('aria-expanded', 'false')
+      if (statusButton) active.setAttribute('aria-expanded', 'false')
       visiblePanel.current = null
       observer.disconnect()
       document.removeEventListener('keydown', dismiss)
@@ -129,6 +131,10 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
   }, [active, children])
 
   useLayoutEffect(() => {
+    // A dialog also restores :focus-visible on Escape. Only Tab should reopen the tooltip.
+    function trackTab(event: KeyboardEvent) {
+      tabbing.current = event.type === 'keydown' && event.key === 'Tab'
+    }
     function dismissOutside(event: PointerEvent) {
       if (!(event.target instanceof Element) || !grid.current?.contains(event.target)) { clear(); return }
       if (visiblePanel.current?.contains(event.target)) return
@@ -140,8 +146,14 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
         setTapped((previous) => previous === anchor ? null : anchor)
       }
     }
+    document.addEventListener('keydown', trackTab, true)
+    document.addEventListener('keyup', trackTab, true)
     document.addEventListener('pointerdown', dismissOutside)
-    return () => document.removeEventListener('pointerdown', dismissOutside)
+    return () => {
+      document.removeEventListener('keydown', trackTab, true)
+      document.removeEventListener('keyup', trackTab, true)
+      document.removeEventListener('pointerdown', dismissOutside)
+    }
   }, [])
 
   function anchorAt(target: EventTarget | null) {
@@ -149,19 +161,18 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
   }
 
   return <div className="table-scroll schedule" ref={grid}
-    onPointerOver={(event) => {
+    onPointerMove={(event) => {
+      // Closing a modal fires pointerover on the block beneath a stationary cursor.
+      if (event.pointerType === 'touch' || suppressTooltip) return
       const posting = anchorAt(event.target)
-      const label = posting?.querySelector('.posting-name')
-      if (event.pointerType !== 'touch' && posting !== anchorAt(event.relatedTarget)) {
-        setHovered(posting?.dataset.statusTooltip || (label && isTruncated(label)) ? posting : null)
-      }
+      if (posting !== hovered) setHovered(posting)
     }}
     onPointerOut={(event) => {
       if (event.pointerType !== 'touch' && anchorAt(event.target) !== anchorAt(event.relatedTarget)) setHovered(null)
     }}
     onFocus={(event) => {
       if (active && visiblePanel.current?.contains(event.target)) setFocused(active)
-      else if (event.target.matches(':focus-visible') && event.target.matches(triggerSelector)) setFocused(event.target)
+      else if (tabbing.current && event.target.matches(triggerSelector)) setFocused(event.target)
     }}
     onBlur={(event) => {
       if (event.relatedTarget instanceof Node && visiblePanel.current?.contains(event.relatedTarget)) return
@@ -174,7 +185,7 @@ export default function ScheduleGrid({ children, suppressTooltip = false }: { ch
     onClick={(event) => {
       const anchor = anchorAt(event.target)
       if (!anchor?.dataset.statusTooltip) { clear(); return }
-      if (event.detail === 0 && anchor.contains(event.target as Node)) {
+      if (event.detail === 0 && !anchor.dataset.postingTooltip && anchor.contains(event.target as Node)) {
         visiblePanel.current?.querySelector('summary')?.focus()
       }
     }}

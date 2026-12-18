@@ -593,7 +593,8 @@ test('failed regeneration leaves the saved draft and its timing available until 
     status: 'feasible', cutoff: '2027-06', residents: [], blockers: [],
     optimisation_stages: [{ priority: 'initial_feasibility', status: 'feasible', wall_time_seconds: 4 }],
   } }
-  const state = { saved: original, failure: null }
+  const history = { Earlier: { '2:2026-07': 'Keep' } }
+  const state = { saved: original, failure: null, remarks: { ...history, Latest: { '2:2027-07': 'Clear' } } }
   const active = { cancelled: false, invalidated: false }
   const blockers = [{ code: 'unresolved_history', source: { sheet: 'Annual schedule', row: 12 } }]
 
@@ -601,11 +602,12 @@ test('failed regeneration leaves the saved draft and its timing available until 
     const failed = { ...original, elapsedSeconds: 5, data: { ...original.data, status, blockers } }
     const afterFailure = settleDraftAttempt(state, failed, active)
     assert.equal(afterFailure.saved, original)
+    assert.deepEqual(afterFailure.remarks, state.remarks)
     assert.deepEqual(afterFailure.failure?.blockers, blockers)
     assert.equal(afterFailure.failure?.status, status)
     for (const replacementStatus of ['feasible', 'optimal'] as const) {
       const replacement = { ...original, elapsedSeconds: 269, data: { ...original.data, status: replacementStatus } }
-      assert.deepEqual(settleDraftAttempt(afterFailure, replacement, active), { saved: replacement, failure: null })
+      assert.deepEqual(settleDraftAttempt(afterFailure, replacement, active, 'Latest'), { saved: replacement, failure: null, remarks: history })
     }
   }
 })

@@ -432,6 +432,15 @@
   transition: transform 180ms cubic-bezier(.2,.75,.3,1), width 180ms cubic-bezier(.2,.75,.3,1), opacity 150ms ease-out; }
 .draft-move-preview .draft-insertion-gap { border: 2px dashed var(--color-focus); }
 .draft-block-button { cursor: grab; }
+.draft-block-button:not([draggable="true"]):not(:disabled) { cursor: pointer; }
+.draft-block-button:has(.note-marker) { position: relative; padding-left: 24px; }
+.draft-posting-cell:has(.draft-block-flag) .draft-block-button:has(.note-marker) { padding-left: 42px; }
+.draft-posting-cell:has(.draft-block-flag) .note-marker { left: 24px; }
+.draft-block-button .request-indicator, .note-marker { pointer-events: none; }
+.note-marker { position: absolute; width: 15px; height: 15px; left: 7px; top: calc(50% - 7.5px); }
+.draft-block-editor textarea { width: 100%; font-size: 14px; font-weight: 400; border: 1px solid #938c84; border-radius: 8px; padding: 10px 12px; resize: vertical; }
+.draft-block-editor textarea:focus { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.draft-block-editor textarea::placeholder { color: var(--color-muted); }
 .draft-block-button:active:not(:disabled) { cursor: grabbing; }
 .draft-block-button:disabled { cursor: default; }
 .draft-block-button:hover:not(:disabled) { filter: brightness(.975); }
