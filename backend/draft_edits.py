@@ -191,7 +191,9 @@ def _soft_issues(before, after):
         old = old_people[draft_source_key(person["source"])]
         changes = [m for old_source, m in zip(old["months"], person["months"])
                    if m.get("target") and old_source != m["target"]["source"]]
-        anchors = [{"month": m["month"], "source": person["source"]} for m in changes]
+        interrupted = [m for old_source, m in zip(old["months"], person["months"])
+                       if old_source and m.get("interrupted")]
+        anchors = [{"month": m["month"], "source": person["source"]} for m in changes + interrupted]
         changed.extend(anchors)
         if not anchors:
             continue
@@ -345,12 +347,30 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
                                           "affected": [{"source": person["source"], "month": month}
                                                        for month in (start, end) if month]}]}
 
+    # Validate the complete underlying plan, including the original placements
+    # interrupted by manual leave. Recorded workbook leave stays unavailable.
+    for row in fixed.values():
+        for month in row["months"]:
+            if month["status"] == "loa" and month.get("interrupted"):
+                month.update(status="posting", target=month["interrupted"], label=month["interrupted"]["label"])
     first = [m for m in person["months"] if m["status"] == "posting" and m.get("block_start") == start]
     if not first:
         return blocked("not_generated", "Only generated posting blocks can be changed.")
     kind = change["kind"]
+    leave_change = kind in {"loa", "restore"}
+    if leave_change:
+        begin, finish = change["from_month"], change["through"]
+        selected = [m for m in person["months"] if begin <= m["month"] <= finish]
+        if (not selected or selected[0]["month"] != begin or selected[-1]["month"] != finish
+                or any(m not in first or bool(m.get("interrupted")) != (kind == "restore") for m in selected)):
+            return blocked("invalid_range", "Choose consecutive months within this block.")
+        for month in selected:
+            if kind == "restore":
+                del month["interrupted"]
+            else:
+                month["interrupted"] = month["target"]
     span = first
-    order = [(start, first)]
+    order = [] if leave_change else [(start, first)]
     if kind in {"swap", "insert"}:
         second = [m for m in person["months"] if m["status"] == "posting" and m.get("block_start") == end]
         if any(m["month"] == end and m["status"] == "loa" for m in person["months"]):
@@ -366,6 +386,8 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
             (m for m in span if m["status"] == "posting"), key=lambda m: m["block_start"])]
     blocks = []
     continuation = None
+    if not leave_change and any(m.get("interrupted") for m in span):
+        return blocked("leave", "Restore the interrupted posting before moving or changing this block.")
     for key, months in order:
         tail, ambiguous = _block_continuation(person, months)
         if ambiguous:
@@ -462,6 +484,21 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
     if baseline is None:
         baseline = comparison
     edit_warnings = issues if baseline is comparison else _soft_issues(baseline, result)
+    for row in result["residents"]:
+        interrupted = [m for m in row["months"] if m.get("interrupted")]
+        for key, group in groupby(interrupted, key=lambda m: m["block_start"]):
+            leave = list(group)
+            label = leave[0]["interrupted"]["label"]
+            planned = sum(item["months"] for item in row["carryforward"] if item.get("block_start") == key)
+            message = f"{label} · {_amount(len(leave) + planned, 'month')} outstanding."
+            if planned:
+                message += f" This includes {_amount(planned, 'month')} already planned for next year."
+            warning = {"severity": "soft", "code": "incomplete_training",
+                       "message": message,
+                       "affected": [{"source": row["source"], "month": m["month"]} for m in leave]}
+            edit_warnings.append(warning)
+            if issues is not edit_warnings and leave_change and row["source"] == person["source"] and key == start:
+                issues.append(warning)
     # Restoring the generated placements can bring back preferences the original draft missed.
     if issues and not edit_warnings and [
         (p["source"], p["months"]) for p in baseline["residents"]

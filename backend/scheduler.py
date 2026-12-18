@@ -1685,17 +1685,39 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
     result["edit_options"] = [{key: option[key] for key in ("posting", "institution", "residency_year", "label", "source", "category", "requirement_id")}
                               for option in prepared["catalogue_options"] if option["valid"]]
     result["capacity_overflow_lower_bound"] = diagnostics["capacity_bound"]
+    # Retain the validated plan for restoration. Only active months count towards requests.
+    selected_placements = [[p for p in rows if solver.value(p["variable"])] for rows in placements]
+    active_placements = selected_placements.copy()
+    leave_by_person = {}
+    if fixed is not None:
+        for i, person in enumerate(selected):
+            planned = fixed[draft_source_key(person["source"])]["months"]
+            leave = {j for j, item in enumerate(planned) if item.get("interrupted")}
+            if leave:
+                leave_by_person[i] = leave
+                active_placements[i] = [{**p, "months": [m for m in p["months"] if m not in leave]}
+                                        for p in selected_placements[i]]
+        if leave_by_person and "resident_requests" in priorities:
+            result["preference_scores"]["resident_requests"] = add_request_objective(
+                None, request_outcomes, active_placements, solver.value)
     for i, person in enumerate(selected):
         choice = next(choice for j, choice in enumerate(candidates[i]) if solver.boolean_value(variables[i][j]))
         choice = deepcopy(choice)
-        chosen = [p for p in placements[i] if solver.value(p["variable"])]
+        original_placements = selected_placements[i]
+        chosen = active_placements[i]
         planned_months = fixed[draft_source_key(person["source"])]["months"] if fixed is not None else None
         block_starts = {month: person["availability"][run[0]]["month"] for _, run in _r1_blocks(choice["schedule"]) for month in run}
-        for placement in chosen:
+        for placement in original_placements:
             for month in placement["months"]:
                 assert choice["schedule"][month] is None
                 choice["schedule"][month] = placement["option"]
                 block_starts[month] = person["availability"][placement["months"][0]]["month"]
+        # Manual leave pauses training without repacking any later postings.
+        # Keep the validated block for restoration, but project only active months.
+        leave = leave_by_person.get(i, ())
+        future = choice["future"] + [_placement_future(p, person) for p in original_placements if p["remaining"]]
+        for j in leave:
+            choice["schedule"][j] = None
         completion_month = None
         if person["schedule_through"] >= 5 and not choice["carryforward"] and not any(p["remaining"] for p in chosen):
             projected = [
@@ -1707,6 +1729,11 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
                 completion_month = max((month for month, option in enumerate(choice["schedule"]) if option), default=-1)
         months = []
         for month, (availability, option) in enumerate(zip(person["availability"], choice["schedule"])):
+            if month in leave:
+                item = planned_months[month]
+                months.append({"month": availability["month"], "status": "loa", "target": None, "label": None,
+                               "interrupted": item["target"], "block_start": item["block_start"]})
+                continue
             status = "loa" if not availability["available"] else "posting" if option else "outside_draft_scope"
             if (status == "outside_draft_scope" and completion_month is not None and month > completion_month
                     and len(availability["evidence"]) == 1 and availability["evidence"][0]["status"] == "blank"):
@@ -1741,6 +1768,13 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
                                and any(m in requested_months for m in matching[0]['months']))
                 outcome['replacement_months'] = ([prepared['planning_months'][m]['month']
                                                    for m in matching[0]['months']] if replacement else [])
+                if leave and outcome['status'] == 'not_met':
+                    missed = [m for p in original_placements if placement_fulfils_request(p, outcome)
+                              for m in p['months'] if m in leave]
+                    if missed:
+                        outcome['replacement_months'].extend(prepared['planning_months'][m]['month'] for m in missed)
+                        outcome['reason_code'] = 'manual_leave'
+                        outcome['reason'] = 'LOA interrupts the requested posting.'
                 outcome['matched_months'] = [
                     prepared['planning_months'][m]['month'] for p in matching
                     if outcome['status'] == 'met'
@@ -1765,7 +1799,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
                                             for option in choice["schedule"] if option is not None]),
                                     },
                                     "credited_r1_months": choice["credited_r1_months"],
-                                    "carryforward": choice["future"] + [_placement_future(p, person) for p in chosen if p["remaining"]]})
+                                    "carryforward": future})
     for i, person, entry in retained_entries:
         for posting in entry["months"]:
             month = next((m for m, value in enumerate(prepared["planning_months"]) if value["month"] == posting["month"]), None)
@@ -1805,9 +1839,11 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
                 outcome["capacity"] = rows
     for person in result["residents"]:
         person["requests"] = grouped_request_outcomes(person["requests"])
+    overflow = sum(row["assigned"] - row["max"] for row in result["capacity_overflows"])
+    result["preference_scores"]["capacity_overflow"] = overflow
     result["soft_results"] = {
         "site_allocations": diagnostics["site_allocations"],
-        "capacity_overflow": diagnostics["objectives"]["capacity_overflow"],
+        "capacity_overflow": overflow,
         **r1_rules.preference_results(solver, preferences, prepared["planning_months"]),
         "inpatient_counts": {site: sum(solver.value(v) for v in values) for site, values in inpatient_counts.items()},
         "inpatient_deviation": solver.value(sum(diagnostics["inpatient_deviations"])),
