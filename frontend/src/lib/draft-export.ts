@@ -1,6 +1,8 @@
 import { apiFetch } from './auth.ts'
 import type { DraftSchedule } from './draft-schedule'
-import type { ReviewStore } from './history-review'
+import { monthlyBreakdown } from './monthly-breakdown.ts'
+import type { Workbook } from './workbook'
+import type { HistoryReview, ReviewStore } from './history-review'
 
 async function requestExport(path: string, form: FormData, signal?: AbortSignal) {
   let response: Response
@@ -17,12 +19,22 @@ async function requestExport(path: string, form: FormData, signal?: AbortSignal)
   return response
 }
 
-export async function exportCurrentWorkbook(file: File, targetYear: number, draft: DraftSchedule | null, signal?: AbortSignal): Promise<{ blob: Blob; retainedResidents: string[] }> {
-  if (!draft) return { blob: file, retainedResidents: [] }
+export async function exportCurrentWorkbook(file: File, workbook: Workbook, draft: DraftSchedule | null,
+  labels: Pick<HistoryReview, 'entries' | 'completed_months'>, signal?: AbortSignal): Promise<{ blob: Blob; retainedResidents: string[] }> {
+  const breakdown = Object.fromEntries(['R1', 'R2', 'R3', 'R4', 'R5'].map(year => [
+    year, monthlyBreakdown(workbook, draft, labels.entries, year, labels.completed_months).map(group => ({
+      label: group.label, counts: group.counts,
+      institutions: group.institutions.map(site => ({
+        label: site.label, counts: site.counts,
+        overflows: site.overflows.map(({ month, assigned, max }) => ({ month, assigned, max })),
+      })),
+    })),
+  ]))
   const form = new FormData()
   form.append('originalFile', file)
-  form.append('target_year', String(targetYear))
-  form.append('draft', JSON.stringify({ ...draft, edit_baseline: undefined }))
+  form.append('target_year', String(workbook.target_year))
+  form.append('breakdown', JSON.stringify(breakdown))
+  if (draft) form.append('draft', JSON.stringify({ ...draft, edit_baseline: undefined }))
   const response = await requestExport('/api/export', form, signal)
   const retained: unknown = JSON.parse(response.headers.get('X-Export-Retained-Residents') || '[]')
   if (!Array.isArray(retained) || !retained.every((name) => typeof name === 'string')) throw new Error('Excel export warnings could not be read. Retry.')
@@ -39,7 +51,7 @@ export async function prepareNextWorkbook(file: File, targetYear: number, store:
   return response.blob()
 }
 
-export function downloadWorkbook(blob: Blob, originalName: string, targetYear?: number, kind: 'Draft' | 'Prepared' = 'Draft') {
+export function downloadWorkbook(blob: Blob, originalName: string, targetYear?: number, kind: 'Draft' | 'Current' | 'Prepared' = 'Draft') {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

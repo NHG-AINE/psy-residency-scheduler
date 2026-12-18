@@ -832,12 +832,19 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     setExporting(kind); setExportError(null)
     const current = () => !controller.signal.aborted && currentSession.current?.file === originalFile && getSavedResult() === saved
     try {
+      const reviews = readReviewStore(window.localStorage)
+      if (reviews.error) throw new Error(reviews.error)
       if (kind === 'current') {
-        const { blob } = await exportCurrentWorkbook(originalFile, latest, draft, controller.signal)
-        if (current()) downloadWorkbook(blob, originalFile.name, draft ? latest : undefined)
+        const cached = workbookYears.current.get(latest)
+        const labels = cached && scheduleLabels.current.get(cached)
+        const target = cached
+          ? { workbook: cached, labels: labels?.signature === reviewSignature(reviews.store)
+            ? labels.data : await evaluateHistory(cached, reviews.store, controller.signal, 'schedule') }
+          : await prepareYear(workbook, latest, reviews.store, controller.signal)
+        if (!current()) return
+        const { blob } = await exportCurrentWorkbook(originalFile, target.workbook, draft, target.labels, controller.signal)
+        if (current()) downloadWorkbook(blob, originalFile.name, latest, draft ? 'Draft' : 'Current')
       } else {
-        const reviews = readReviewStore(window.localStorage)
-        if (reviews.error) throw new Error(reviews.error)
         const year = latest + 1
         const blob = await prepareNextWorkbook(originalFile, year, reviews.store, draft, controller.signal)
         if (current()) downloadWorkbook(blob, originalFile.name, year, 'Prepared')
