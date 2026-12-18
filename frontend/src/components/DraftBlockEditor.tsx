@@ -2,10 +2,9 @@ import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { draftContinuationText, draftPostingChoices, draftSwapOutcome, monthRanges } from '../lib/draft-schedule'
 import type { DraftChangeIssue, DraftChangeResult, DraftEditOption } from '../lib/draft-schedule'
 import type { DraftBlock } from '../lib/use-draft-block-editing'
-import { sameSource } from '../lib/workbook'
+import { monthLabel, sameSource } from '../lib/workbook'
 import type { Source } from '../lib/workbook'
 import { RequestOutcomeDetails } from './RequestDetails'
-import { PostingStatus } from './ScheduleGrid'
 import { draftWarningLines } from '../lib/draft-warning-copy'
 
 function positionPanel(panel: HTMLElement, anchor: HTMLElement) {
@@ -84,9 +83,10 @@ export function DraftMoveFeedback({ anchor, kind, checking, preview, proposal, c
   </div>
 }
 
-export default function DraftBlockEditor({ block, options, current, years, checking, canApply, issues, onSelect, onApply, onClose }: {
+export default function DraftBlockEditor({ block, options, current, years, checking, canApply, issues, onSelect, onLeave, onApply, onClose }: {
   block: DraftBlock; options: DraftEditOption[]; current?: Source; years: string; checking: boolean; canApply: boolean
   issues: DraftChangeIssue[]; onSelect: (option: DraftEditOption | null) => void; onApply: (text: string, change: boolean) => void; onClose: () => void
+  onLeave: (from: string, through: string) => void
 }) {
   const id = useId()
   const dialog = useRef<HTMLDialogElement>(null)
@@ -95,10 +95,22 @@ export default function DraftBlockEditor({ block, options, current, years, check
   const [posting, setPosting] = useState(original?.key ?? '')
   const [site, setSite] = useState(original ? JSON.stringify(current) : '')
   const [remarks, setRemarks] = useState(block.remark)
-  const changed = posting !== (original?.key ?? '') || site !== (original ? JSON.stringify(current) : '')
+  const [leave, setLeave] = useState(!!block.leave)
+  const [from, setFrom] = useState(block.visibleMonths[0])
+  const [through, setThrough] = useState(block.visibleMonths.at(-1)!)
+  const range = block.visibleMonths.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)
+  const changingLeave = leave !== !!block.leave
+  const changed = changingLeave || posting !== (original?.key ?? '') || site !== (original ? JSON.stringify(current) : '')
   const offers = choices.find((choice) => choice.key === posting)?.offers ?? []
   const picked = offers.find((offer) => JSON.stringify(offer.source) === site)
-  const ready = changed ? picked && canApply && !checking : remarks.trim() !== block.remark
+  const ready = changed ? (changingLeave || picked) && canApply && !checking : remarks.trim() !== block.remark
+  const warning = issues.find(issue => issue.code === 'incomplete_training')
+  function selectLeave(next: boolean, begin = from, end = through) {
+    setLeave(next); setFrom(begin); setThrough(end)
+    setPosting(original?.key ?? ''); setSite(original ? JSON.stringify(current) : '')
+    if (next !== !!block.leave) onLeave(begin, end)
+    else onSelect(null)
+  }
   const continuation = block.continuation?.months ?? 0
 
   useLayoutEffect(() => {
@@ -117,18 +129,28 @@ export default function DraftBlockEditor({ block, options, current, years, check
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose()
     }}>
     <header>
-      <div><h3 id={`${id}-title`}>{block.editable ? 'Edit posting block' : block.label}</h3><p id={`${id}-context`}>{block.name} · {monthRanges(block.months)}
-        {continuation > 0 && <><br />{block.months.length + continuation} training months. {draftContinuationText(continuation)}.</>}
+      <div><h3 id={`${id}-title`}>{block.editable ? 'Edit block' : block.label}</h3><p id={`${id}-context`}>{block.name} · {monthRanges(block.interrupted ? block.visibleMonths : block.months)}
+        {continuation > 0 && !block.interrupted && !changingLeave && <><br />{block.months.length + continuation} training months. {draftContinuationText(continuation)}.</>}
       </p></div>
       <button type="button" className="draft-editor-close" aria-label="Close posting editor" onClick={onClose}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
       </button>
     </header>
-    {block.request && <div className="posting-status-tooltip mt-3 text-xs [@media(hover:hover)]:hidden">
-      <RequestOutcomeDetails row={block.request} />
+    {(block.request || block.warnings.length > 0) && <div className="posting-status-tooltip mt-3 text-xs [@media(hover:hover)]:hidden">
+      {block.request && <RequestOutcomeDetails row={block.request} />}
+      {!!block.warnings.length && <DraftWarningDetails issues={block.warnings} />}
     </div>}
     <form onSubmit={(event) => { event.preventDefault(); if (ready) onApply(remarks.trim(), changed) }}>
       {!block.editable ? <p className="mt-3 text-xs text-muted">Only remarks can be changed.</p> : <>
+      {changingLeave && <div className="grid grid-cols-2 gap-3">
+        <label>From<select value={from} onChange={({ target: { value } }) => selectLeave(leave, value, value > through ? value : through)}>{range}</select></label>
+        <label>Through<select value={through} onChange={({ target: { value } }) => selectLeave(leave, value < from ? value : from, value)}>{range}</select></label>
+      </div>}
+      <div className="mt-4 grid grid-cols-2 gap-1 rounded-full bg-stone-100 p-1" role="group" aria-label="Block type">
+        {['Posting', 'LOA'].map(item => <button type="button" key={item} className="rounded-full py-2 text-sm aria-pressed:bg-stone-800 aria-pressed:text-white"
+          aria-pressed={(item === 'LOA') === leave} onClick={() => { if ((item === 'LOA') !== leave) selectLeave(!leave) }}>{item}</button>)}
+      </div>
+      {block.interrupted && !leave ? <p className="mt-3 text-sm">{block.leave ? 'Restore' : 'Interrupted posting ·'} {block.interrupted}</p> : !leave && <>
       <label>Posting<select value={posting} onChange={(event) => {
         setPosting(event.target.value); setSite(''); onSelect(null)
       }}>
@@ -148,12 +170,18 @@ export default function DraftBlockEditor({ block, options, current, years, check
         })}
       </select></label>}
       </>}
+      {warning && <div className="draft-editor-feedback" role="status"><div className="rounded-lg bg-warning-bg p-3 text-warning">
+        <strong className="flex items-center gap-2 [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.5]"><DraftBlockFlagIcon />Incomplete training</strong>
+        <p className="mt-1">{warning.message}</p><p>Other postings stay unchanged.</p>
+      </div></div>}
+      </>}
       <label>Remarks<textarea rows={4} placeholder="Add a remark…" value={remarks} onChange={event => setRemarks(event.target.value)} /></label>
       <div className="draft-editor-feedback" role="status">
         {checking && <p>Checking posting change…</p>}
-        <DraftIssueMessages issues={issues} />
+        <DraftIssueMessages issues={issues.filter(issue => issue !== warning)} />
       </div>
-      <footer><button type="submit" className="button" disabled={!ready}>Save changes</button></footer>
+      <footer className="gap-2"><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
+        <button type="submit" className="button" disabled={!ready}>{changingLeave ? 'Apply change' : 'Save changes'}</button></footer>
     </form>
   </dialog>
 }
@@ -162,13 +190,8 @@ export function DraftBlockFlagIcon() {
   return <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 15 14H1Z" /><path d="M8 6v4m0 2v.5" /></svg>
 }
 
-export function DraftBlockReasons({ issues, label, descriptionId }: {
-  issues: DraftChangeIssue[]; label: string; descriptionId: string
-}) {
+export function DraftWarningDetails({ issues }: { issues: DraftChangeIssue[] }) {
   const blocked = issues.some((issue) => issue.severity === 'hard')
   const title = blocked ? 'Change blocked' : issues.length > 1 ? 'Draft warnings' : 'Draft warning'
-  return <PostingStatus className={`draft-block-flag${blocked ? ' hard' : ''}`} label={`${title} for ${label}`}
-    descriptionId={descriptionId} details={<><strong>{title}</strong><DraftIssueMessages issues={issues} /></>}>
-    <DraftBlockFlagIcon />
-  </PostingStatus>
+  return <div><strong>{title}</strong><DraftIssueMessages issues={issues} /></div>
 }

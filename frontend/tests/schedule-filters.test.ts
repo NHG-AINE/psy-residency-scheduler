@@ -9,10 +9,23 @@ const catalogue = {
 
 test('schedule choices include unassigned offers and narrow in either order', () => {
   assert.deepEqual(scheduleChoices(catalogue, '', '').institutions, ['IMH', 'NUH', 'Site A'])
-  assert.deepEqual(scheduleChoices(catalogue, 'IMH', '').postings, ['Inpatient Psychiatry', 'Sleep'])
+  assert.deepEqual(scheduleChoices(catalogue, 'IMH', '').postings, ['Inpatient Psychiatry', 'LOA (Leave of absence)', 'Sleep'])
   assert.deepEqual(scheduleChoices(catalogue, '', 'Sleep').institutions, ['IMH', 'Site A'])
-  assert.equal(scheduleChoices(catalogue, 'Site A', 'Sleep').matchesPosting?.('Site A Sleep'), true)
+  assert.equal(scheduleChoices(catalogue, 'Site A', 'Sleep').matchesPosting?.('Site A Sleep', 'posting'), true)
   assert.deepEqual(scheduleChoices(catalogue, '', 'Inpatient Psychiatry').institutions, ['IMH', 'NUH'])
+})
+
+test('leave matches recorded and manually interrupted months by status, independent of institution', () => {
+  const source = { sheet: 'Schedule', row: 1 }
+  const recorded = { source: { ...source, row: 2 }, postings: [{ month: '2027-07', status: 'loa' }] }
+  const assigned = { source, postings: [{ month: '2027-07', status: 'posting', value: 'LOA' }] }
+  const draft = { status: 'edited', residents: [{ source, months: [
+    { month: '2027-07', status: 'loa', interrupted: { label: 'NUH Neurology' }, block_start: '2027-07' },
+  ] }] }
+  const { matchesPosting, institutions } = scheduleChoices(catalogue, 'IMH', 'LOA (Leave of absence)')
+  assert.deepEqual(institutions, [])
+  assert.deepEqual(filterAssignedResidents([recorded, assigned], null, undefined, matchesPosting), [recorded])
+  assert.deepEqual(filterAssignedResidents([recorded, assigned], draft, undefined, matchesPosting), [recorded, assigned])
 })
 
 test('site and posting must occur together on a displayed assignment, including draft changes', () => {

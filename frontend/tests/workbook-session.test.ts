@@ -95,6 +95,18 @@ test('an invalidated draft leaves history intact and its remarks readable for re
   assert.match(detached.recovery, /Resident A.*2027-07.*Posting.*Orientation/s)
 })
 
+test('manual leave can be undone after reopening the saved workbook', async () => {
+  const { saved, planned } = draftHistoryFixture()
+  const change = { kind: 'loa', resident, start: july, from_month: july, through: july } as const
+  const edited = planned([1, 2, 3, 4])
+  const month = edited.residents[0].months[0]
+  Object.assign(month, { status: 'loa', interrupted: month.target, target: null, label: null })
+  const draft = await prepareDraftEdit(saved.draft!, change, edited, withoutReplay)
+  const reopened = parseSession(structuredClone({ ...saved, draft }))!.draft!
+  assert.match(draftUndoHistory(reopened)[0].detail, /LOA/)
+  assert.deepEqual((await undoDraftBlock(reopened, resident, july, withoutReplay))?.data, saved.draft!.data)
+})
+
 test('posting remarks follow a swap, reload and undo including later text edits', async () => {
   const { saved, planned } = draftHistoryFixture()
   const draft = await prepareDraftEdit(saved.draft!, swapA, planned([2, 1, 3, 4]), withoutReplay)

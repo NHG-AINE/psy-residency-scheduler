@@ -7,13 +7,13 @@ import type { SavedDraft } from './lib/workbook-session'
 import { useDraftSchedule } from './lib/use-draft-schedule'
 import type { DraftState } from './lib/use-draft-schedule'
 import RequestDetails, { RequestOutcomeDetails } from './components/RequestDetails'
-import { filterAssignedResidents, scheduleChoices } from './lib/schedule-filters'
+import { filterAssignedResidents, leaveFilter, scheduleChoices, type PostingMatcher } from './lib/schedule-filters'
 import RequestOutcomeFilter from './components/RequestOutcomeFilter'
 import type { DraftChange, DraftChangeIssue, DraftSchedule, RequestStatus } from './lib/draft-schedule'
-import { draftBlockerLabel, draftContinuation, draftInsertion, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestRows, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
+import { blockStarts, draftBlockerLabel, draftContinuation, draftInsertion, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestRows, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
 import { draftDestinationError, issuesForCell, useDraftBlockEditing } from './lib/use-draft-block-editing'
 import type { DraftBlock, DraftCell, DraftDestination } from './lib/use-draft-block-editing'
-import DraftBlockEditor, { DraftBlockFlagIcon, DraftBlockReasons, DraftMoveFeedback } from './components/DraftBlockEditor'
+import DraftBlockEditor, { DraftBlockFlagIcon, DraftWarningDetails, DraftMoveFeedback } from './components/DraftBlockEditor'
 import Skeleton from './components/Skeleton'
 import DraftUndoHistory from './components/DraftUndoHistory'
 import DraftTimer from './components/DraftTimer'
@@ -105,14 +105,14 @@ function DraftMovePreview({ months, preview, placeholderStart, anchorIndex, anch
     })
     return () => { current = false; cancelAnimationFrame(frame) }
   }, [settling])
-  const positions = (undo ? (undoReady ? undo.positions : null) : preview) ?? months.map((month) => month.block_start)
+  const positions = (undo ? (undoReady ? undo.positions : null) : preview) ?? blockStarts(months)
   const restacking = undo && !undo.positions && months.some((month, index) => month.block_start !== undo.restored[index]?.block_start)
   const cardStyle = (index: number, length: number) => ({
     transform: `translateX(${100 * (index - anchorIndex) / anchorLength}cqw)`, width: `calc(${100 * length / anchorLength}% - 8px)`,
   })
   return <div ref={layer} className="draft-move-preview" aria-hidden="true" data-visible={!!(preview || onSettled || undo)}>
     {draftPreviewParts(positions).map(({ start, index, length, key }) => {
-      const block = months.filter((month) => month.block_start === start)
+      const block = months.filter((month) => month.status === 'posting' && month.block_start === start)
       const placeholder = start === placeholderStart
       const issueStyle = placeholder ? '' : draftIssueStyle(issuesForCell(warnings, source, block.map((month) => month.month)))
       const precedingMonths = positions.slice(0, index).filter((position) => position === start).length
@@ -122,7 +122,7 @@ function DraftMovePreview({ months, preview, placeholderStart, anchorIndex, anch
         placeholder={placeholder} request={request?.status} label={block[0].label} restored={restored} undoReady={undoReady}
         opacity={restacking && undoReady ? 0 : undefined} />
     })}
-    {restacking && draftPreviewParts(undo.restored.map((month) => month.block_start)).map(({ index, length, key }) => {
+    {restacking && draftPreviewParts(blockStarts(undo.restored)).map(({ index, length, key }) => {
       const month = undo.restored[index]
       return <div key={`restored-${key}`} className={`posting-value ${month.target?.category ?? 'core'}`}
         style={{ ...cardStyle(index, length), opacity: undoReady ? 1 : 0 }}><span className="posting-name">{month.label}</span></div>
@@ -139,7 +139,7 @@ function DraftPreviewCard({ style, category, issueStyle, placeholder, request, l
       style={{ ...style, opacity: restored && undoReady ? 0 : opacity }}>
       {!placeholder && <span className="posting-name">{label}</span>}
       {issueStyle && <span className={`draft-block-flag ${issueStyle}`}><DraftBlockFlagIcon /></span>}
-      {request && <span className={`request-indicator ${request}`}><RequestIndicatorIcon status={request} /></span>}
+      {!issueStyle && request && <span className={`request-indicator ${request}`}><RequestIndicatorIcon status={request} /></span>}
     </div>
     {restored?.status === 'posting' && <div className={`posting-value ${restored.target?.category ?? 'core'}`}
       style={{ ...style, opacity: undoReady ? 1 : 0 }}><span className="posting-name">{restored.label}</span></div>}
@@ -305,7 +305,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   importLoading: boolean; exporting: ExcelExport | null; draftState: DraftState
   breakdownFilters: { filters: BreakdownFilters; onChange: (next: BreakdownFilters) => void }
   onReady: (workbook: Workbook, labelsReady: boolean) => (() => void) | undefined
-  emptyState: ReactNode; matchesPosting?: (label: string) => boolean
+  emptyState: ReactNode; matchesPosting?: PostingMatcher
   filters: ReactNode; onExport: (kind: ExcelExport) => void; onDiscard: () => void; onFind: (source: Source) => void
   exportError: string | undefined; focusSource: Source | null
   savedReviews: ReturnType<typeof readScheduleReviews>; resolution: HistoryReview | undefined
@@ -666,51 +666,53 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             const swapping = atDestination && canSwap
             const aimed = atDestination && editing.released
             const changedIssues = aimed ? previewIssues : issuesForCell(previewIssues, resident.source, issueMonths)
-            const savedIssues = issuesForCell(draft?.edit_warnings ?? [], resident.source, issueMonths)
+            const savedIssues = issuesForCell(draft?.edit_warnings ?? [], resident.source, cellMonths)
             const issueStyle = draftIssueStyle(changedIssues.length ? changedIssues : savedIssues)
             const picked = held && start === held.start
-            const warning = savedIssues.length > 0 && <DraftBlockReasons issues={savedIssues} label={`${name}, ${range(block)}`} descriptionId={`${blockId}-reasons`} />
+            const interrupted = start && draftMonths.find(month => month.block_start === start && month.interrupted)?.interrupted?.label
             const remark = remarks[postingRemarkKey(resident.source, cell.start)] ?? ''
-            const tip = remark || indicator ? `${blockId}-details` : undefined
+            const tip = remark || indicator || savedIssues.length ? `${blockId}-details` : undefined
             const editable = !!start && canEdit
-            const match = status === 'posting' ? matchesPosting?.(value) : undefined
+            const movable = editable && !interrupted
+            const match = matchesPosting?.(value, status)
             const blockClass = `posting-value ${category}${match === false ? ' muted-posting' : ''}`
             const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
-            const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark, request: indicator })
-            if (status !== 'posting') return <td key={block[0].month} colSpan={block.length}
+            const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark,
+              request: indicator, warnings: savedIssues, visibleMonths: cellMonths, interrupted })
+            if (status !== 'posting' && !interrupted) return <td key={block[0].month} colSpan={block.length}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}
               className={`draft-static-destination ${issueStyle}`}><div className={blockClass} role="group"
-                data-posting-tooltip={`${projection}${hoverName} · ${hoverRange}`} aria-describedby={warning ? `${blockId}-reasons` : undefined}
+                data-posting-tooltip={`${projection}${hoverName} · ${hoverRange}`}
                 aria-label={blockLabel}>
                 <span className="posting-name">{value}</span>
-                {warning}
               </div></td>
             return <td key={block[0].month} colSpan={block.length} className="draft-block-slot" data-posting-month={block[0].month}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}>
               <div className={`draft-posting-cell${issueStyle ? ` ${issueStyle}` : ''}${picked ? ' picked' : ''}${aimed ? ' aimed' : ''}${swapping ? ' swap-target' : ''}`}>
                 <button type="button" id={blockId} className={`${blockClass} draft-block-button`} aria-label={blockLabel}
-                  aria-describedby={[tip, warning && `${blockId}-reasons`].filter(Boolean).join(' ') || undefined} aria-busy={aimed && editing.checking ? true : undefined}
+                  aria-describedby={tip} aria-busy={aimed && editing.checking ? true : undefined}
                   aria-haspopup="dialog" aria-expanded={editor?.id === blockId} disabled={!canRemark}
-                  data-posting-tooltip={`${hoverName} · ${hoverRange}`} data-status-tooltip={tip} data-draft-start={start} draggable={editable && !checkingUndo}
+                  data-posting-tooltip={`${hoverName} · ${hoverRange}`} data-status-tooltip={tip} data-draft-start={movable ? start : undefined} draggable={movable && !checkingUndo}
                   onClick={(event) => editing.openEditor(makeBlock(event.currentTarget))}
-                  onKeyDown={(event) => { if (editable && draftRow) keyboardMove(event, makeBlock(event.currentTarget), draftRow) }}
+                  onKeyDown={(event) => { if (movable && draftRow) keyboardMove(event, makeBlock(event.currentTarget), draftRow) }}
                   onDragStart={(event) => {
                     event.dataTransfer.effectAllowed = 'move'
                     event.dataTransfer.setData('text/plain', blockId)
                     editing.startMove(makeBlock(event.currentTarget), false)
                   }} onDragEnd={editing.finishDrag}>
                   <span className="posting-name">{value}</span>
-                  {remark && <svg className="note-marker" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round">
+                  {savedIssues.length ? <span className={`draft-block-flag ${issueStyle}`}><DraftBlockFlagIcon /></span>
+                  : indicator && (indicator.status === 'not_met' || !remark) ? <span className={`request-indicator ${indicator.status}`} aria-hidden="true"><RequestIndicatorIcon status={indicator.status} /></span>
+                  : remark && <svg className="note-marker" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="round">
                     <path d="M2 2h12v8l-4 4H2z M10 14v-4h4 M5 5h6 M5 8h4" />
                   </svg>}
-                  {indicator && <span className={`request-indicator ${indicator.status}`} aria-hidden="true"><RequestIndicatorIcon status={indicator.status} /></span>}
                   {qualifiers.length > 0 && <span className="posting-markers">{qualifiers.map((marker) => <span className={`posting-marker${marker === 'Remediation' ? ' posting-marker-remediation' : ''}`} key={marker}>{marker}</span>)}</span>}
                 </button>
                 {tip && <div id={tip} className="posting-tooltip posting-status-tooltip" popover="manual" aria-label={indicator?.capacity?.length ? blockLabel : undefined} role={indicator?.capacity?.length ? 'dialog' : 'tooltip'}>
-                  {indicator ? <RequestOutcomeDetails row={indicator} /> : <><strong>{hoverName}</strong><p>{hoverRange}</p></>}
-                  {remark && <div className="mt-2 whitespace-pre-wrap wrap-anywhere"><strong>Remarks</strong><p>{remark}</p></div>}
+                  {indicator ? <RequestOutcomeDetails row={indicator} compact /> : <div><strong>{hoverName}</strong><p>{hoverRange}</p></div>}
+                  {!!savedIssues.length && <DraftWarningDetails issues={savedIssues} />}
+                  {remark && <div className="whitespace-pre-wrap wrap-anywhere"><strong>Remarks</strong><p>{remark}</p></div>}
                 </div>}
-                {warning}
               </div>
               {(held || proposed || returning || undoing) && draftMonths[previewAnchor]?.month === block[0].month &&
                 <DraftMovePreview key={undoing ? 'undo' : 'move'} months={draftMonths} preview={preview} placeholderStart={hover ? held?.start : undefined}
@@ -729,6 +731,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     {editor && <DraftBlockEditor block={editor} options={draft?.edit_options ?? []} current={editorCurrent}
       years={`${editorResident?.recorded_year ?? ''};${editorResident?.projected_year ?? ''};${workbook.residents.find((person) => sameSource(person.source, editor.source))?.residency_year ?? ''}`}
       checking={editing.checking} canApply={!!editing.preview?.draft} issues={editing.preview?.issues ?? []}
+      onLeave={(from_month, through) => editing.check({ kind: editor.leave ? 'restore' : 'loa', resident: editor.source, start: editor.start, from_month, through }, [editor])}
       onSelect={(option) => option ? editing.check({ kind: 'edit', resident: editor.source, start: editor.start,
         posting: option.posting, institution: option.institution, offering: option.source }, [editor]) : editing.clearPreview()}
       onApply={(text, change) => {
@@ -1050,11 +1053,14 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       <option value="">All years</option>
       {!openingWorkbook && levels.map(item => <option key={item}>{item}</option>)}
     </select></label>
-    <label>Institution<select value={openingWorkbook ? '' : institution} disabled={busy} onChange={event => setInstitution(event.target.value)}>
-      <option value="">All institutions</option>
+    <label>Institution<select value={openingWorkbook ? '' : institution} disabled={busy || posting === leaveFilter} onChange={event => setInstitution(event.target.value)}>
+      <option value="">{posting === leaveFilter ? 'Not applicable' : 'All institutions'}</option>
       {!openingWorkbook && choices.institutions.map(item => <option key={item}>{item}</option>)}
     </select></label>
-    <label className="schedule-posting">Posting<select value={openingWorkbook ? '' : posting} disabled={busy} onChange={event => setPosting(event.target.value)}>
+    <label className="schedule-posting">Posting<select value={openingWorkbook ? '' : posting} disabled={busy} onChange={event => {
+      setPosting(event.target.value)
+      if (event.target.value === leaveFilter) setInstitution('')
+    }}>
       <option value="">All postings</option>
       {!openingWorkbook && choices.postings.map(item => <option key={item}>{item}</option>)}
     </select></label>

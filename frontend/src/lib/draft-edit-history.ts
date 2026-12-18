@@ -1,4 +1,4 @@
-import { draftContinuation, draftInsertion, draftSwapLayout, draftSwapOutcome } from './draft-schedule.ts'
+import { blockStarts, draftContinuation, draftInsertion, draftSwapLayout, draftSwapOutcome } from './draft-schedule.ts'
 import type { DraftCarryforward, DraftChange, DraftChangeResult, DraftSchedule } from './draft-schedule.ts'
 import { monthLabel, postingRemarkKey, sameSource } from './workbook.ts'
 import type { PostingRemarks, Source } from './workbook.ts'
@@ -24,6 +24,7 @@ function forwardLayout(months: Month[], carryforward: DraftCarryforward[], chang
 
 function touchedMonths(draft: DraftSchedule, change: DraftChange) {
   const months = residentMonths(draft, change.resident)
+  if ('from_month' in change) return months.filter(({ month }) => month >= change.from_month && month <= change.through)
   const starts = change.kind === 'edit' ? [change.start] : [change.start, change.destination]
   const selected = months.filter((month) => month?.block_start && starts.includes(month.block_start))
   if (change.kind !== 'insert' || selected.length === 0) return selected
@@ -59,10 +60,6 @@ function assignment(month: Month | undefined) {
 
 function blockAssignment(month: Month) {
   return assignment({ ...month, month: '', block_start: undefined })
-}
-
-function blockStarts(months: Month[]) {
-  return months.map((month) => month?.status === 'posting' ? month.block_start : undefined)
 }
 
 function reverseLayout(current: Month[], restored: Month[], carryforward: DraftCarryforward[], change: DraftChange | null) {
@@ -110,6 +107,7 @@ function reverseLayout(current: Month[], restored: Month[], carryforward: DraftC
 }
 
 export function draftUndoPreview(saved: SavedDraft, restored: DraftSchedule, change = saved.undoChanges?.at(-1) ?? null) {
+  if (change && 'from_month' in change) return null
   for (const person of saved.data.residents) {
     if (!person?.source || !Array.isArray(person.months) || (change && !sameSource(person.source, change.resident))) continue
     const current = person.months
@@ -376,6 +374,10 @@ export type DraftUndoEntry = {
 }
 
 function describeChange(before: DraftSchedule, after: DraftSchedule, change: DraftChange) {
+  if ('from_month' in change) {
+    const dates = monthLabel(change.from_month) + (change.through === change.from_month ? '' : ' – ' + monthLabel(change.through))
+    return (change.kind === 'loa' ? 'LOA' : 'Restore posting') + ' · ' + dates
+  }
   const months = residentMonths(before, change.resident)
   const initial = months.find((month) => month?.month === change.start)
   const from = monthLabel(change.start)
@@ -446,7 +448,7 @@ export async function undoDraftBlock(saved: SavedDraft, resident: Source, start:
   const changes = next.map((snapshot, step) => saved.undoChanges?.[step] ?? inferChange(snapshot, snapshots[step + 1]))
   // Later edits follow their block to its restored dates. A later overlapping move
   // can change which blocks its span includes, so leave that move for the user to undo first.
-  const relocated = change.kind === 'edit' ? new Map<string, string>() : changedBlockStarts(snapshots[index], snapshots[index + 1], change)
+  const relocated = 'destination' in change ? changedBlockStarts(snapshots[index], snapshots[index + 1], change) : new Map<string, string>()
   if (!relocated) throw new Error('Use toolbar Undo first. This move’s original block positions could not be recovered.')
   let data = snapshots[index]
   for (let step = index + 1; step < saved.undo.length; step++) {
