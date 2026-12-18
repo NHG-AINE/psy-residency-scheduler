@@ -1,4 +1,5 @@
 import { useId, useRef } from 'react'
+import { useDialogBackdrop } from '../lib/use-dialog-backdrop'
 import { draftBlockerLabel, groupedCapacityRows, groupedDraftWarnings } from '../lib/draft-schedule'
 import type { DraftSchedule } from '../lib/draft-schedule'
 import { monthLabel, sameSource, sourceLabel } from '../lib/workbook'
@@ -25,6 +26,7 @@ export default function DraftReview({ draft, workbook, yearLabel, onFind }: {
   draft: DraftSchedule; workbook: Workbook; yearLabel: string; onFind: (source: Source) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const backdrop = useDialogBackdrop(() => dialog.current?.close())
   const close = useRef<HTMLButtonElement>(null)
   const titleId = useId()
   const skipped = draft.skipped_residents ?? []
@@ -51,7 +53,7 @@ export default function DraftReview({ draft, workbook, yearLabel, onFind }: {
       dialog.current?.showModal()
       close.current?.focus()
     }}>Review draft <span className="draft-review-count" aria-label={`${groups} warning ${groups === 1 ? 'group' : 'groups'}`}>{groups}</span></button>
-    <dialog ref={dialog} className="draft-review-panel" aria-labelledby={titleId}>
+    <dialog ref={dialog} className="draft-review-panel" aria-labelledby={titleId} {...backdrop}>
       <header>
         <div><h3 id={titleId}>Draft review</h3><p className="muted">{yearLabel}</p></div>
         <button ref={close} type="button" className="request-close" aria-label="Close draft review" onClick={() => dialog.current?.close()}>

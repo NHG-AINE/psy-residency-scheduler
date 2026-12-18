@@ -21,6 +21,24 @@ export default function DraftUndoHistory({ entries, hidden, disabled, latestOnly
   }
 
   useEffect(() => {
+    const element = panel.current
+    if (!expanded || hidden || !element) return
+    let startedOutside = false
+    const pointerDown = (event: PointerEvent) => {
+      startedOutside = !event.composedPath().includes(element)
+    }
+    const click = (event: MouseEvent) => {
+      if (startedOutside && event.detail && !event.composedPath().includes(element)) setView('latest')
+    }
+    document.addEventListener('pointerdown', pointerDown, true)
+    document.addEventListener('click', click, true)
+    return () => {
+      document.removeEventListener('pointerdown', pointerDown, true)
+      document.removeEventListener('click', click, true)
+    }
+  }, [expanded, hidden])
+
+  useEffect(() => {
     if (hidden || disabled) return
     function keydown(event: KeyboardEvent) {
       const shortcut = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z'
