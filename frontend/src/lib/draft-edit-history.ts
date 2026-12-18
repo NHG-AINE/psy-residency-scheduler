@@ -312,9 +312,49 @@ export async function prepareDraftEdit(saved: SavedDraft, change: DraftChange, v
   return chronological
 }
 
+export type DraftLoa = Extract<DraftChange, { kind: 'loa' }>
+
+export function applyDraftLoa(saved: SavedDraft, change: DraftLoa): SavedDraft {
+  const undo = saved.undo ?? []
+  const residents = saved.data.residents.map(person => {
+    if (!sameSource(person.source, change.resident)) return person
+    const months = person.months.map(month => {
+      if (month.block_start !== change.start || month.month < change.from_month || month.month > change.through) return month
+      if (!month.target?.source || !month.label) return month
+      const interrupted = { ...month.target, source: month.target.source, label: month.label }
+      return { ...month, status: 'loa' as const, target: null, label: null, interrupted }
+    })
+    return { ...person, months }
+  })
+  return { ...saved, data: { ...saved.data, status: 'edited', residents }, undo: [...undo, saved.data],
+    undoChanges: [...(saved.undoChanges ?? undo.map(() => null)), change], pendingLoa: (saved.pendingLoa ?? 0) + 1 }
+}
+
+export function pendingDraftLoa(saved: SavedDraft | null) {
+  if (!saved?.pendingLoa) return
+  const change = saved.undoChanges?.at(-saved.pendingLoa)
+  const base = saved.undo?.at(-saved.pendingLoa)
+  if (change?.kind === 'loa' && base) return { change, base }
+}
+
+// The pending suffix shares the Undo stack. Rebuild only that suffix on the verified result.
+export function verifyDraftLoa(saved: SavedDraft | null, change: DraftLoa, data: DraftSchedule) {
+  if (!saved?.pendingLoa || !saved.undo || !saved.undoChanges || pendingDraftLoa(saved)?.change !== change) return null
+  const end = saved.undo.length - saved.pendingLoa + 1
+  let next: SavedDraft = { ...saved, data, undo: saved.undo.slice(0, end),
+    undoChanges: saved.undoChanges.slice(0, end), pendingLoa: 0 }
+  for (const later of saved.undoChanges.slice(end)) {
+    if (later?.kind === 'loa') next = applyDraftLoa(next, later)
+  }
+  return next
+}
+
 export function undoDraftEdit(saved: SavedDraft | null): SavedDraft | null {
   const previous = saved?.undo?.at(-1)
-  return saved && previous ? { ...saved, data: previous, undo: saved.undo?.slice(0, -1), undoChanges: saved.undoChanges?.slice(0, -1) } : null
+  if (!saved || !previous) return null
+  const restored = { ...saved, data: previous, undo: saved.undo?.slice(0, -1), undoChanges: saved.undoChanges?.slice(0, -1) }
+  if (restored.pendingLoa) restored.pendingLoa--
+  return restored
 }
 
 export function draftBlockUndoTargets(saved: SavedDraft | null) {

@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { draftWarningLines } from './draft-warning-copy'
-import { draftBaseline, prepareDraftEdit } from './draft-edit-history'
+import { applyDraftLoa, draftBaseline, prepareDraftEdit, type DraftLoa } from './draft-edit-history'
 import { draftContinuation, draftContinuationText, draftDropEdges, draftInsertion, draftSwapLayout, draftSwapOutcome, monthRanges, validateDraftChange } from './draft-schedule'
-import type { DraftChange, DraftChangeIssue, DraftChangeResult, DraftInsertionSide, DraftSchedule, RequestOutcome } from './draft-schedule'
+import type { DraftChange, DraftChangeIssue, DraftChangeResult, DraftInsertionSide, DraftSchedule } from './draft-schedule'
 import type { ReviewStore } from './history-review'
 import type { DraftState } from './use-draft-schedule'
 import { sameSource } from './workbook'
@@ -10,8 +10,8 @@ import type { Source, Workbook } from './workbook'
 import type { SavedDraft } from './workbook-session'
 
 export type DraftCell = { source: Source; start: string; months: string[]; continuation?: { months: number; ambiguous: boolean }; leave?: boolean; label: string }
-export type DraftBlock = DraftCell & { name: string; id: string; editable: boolean; remark: string; request?: RequestOutcome; anchor: HTMLButtonElement
-  visibleMonths: string[]; warnings: DraftChangeIssue[]; interrupted?: string }
+export type DraftBlock = DraftCell & { name: string; id: string; editable: boolean; remark: string; anchor: HTMLButtonElement
+  visibleMonths: string[]; interrupted?: string }
 export type DraftDestination = DraftCell & { side?: DraftInsertionSide }
 type ReleasedMove = { from: DraftBlock; focus: DraftBlock; anchor: HTMLElement; keyboard: boolean; kind: 'insert' | 'swap'; blocks: (string | undefined)[] | null; description: string; crossesCutoff: boolean }
 
@@ -47,7 +47,7 @@ export function issuesForCell(issues: DraftChangeIssue[], source: Source, months
 }
 
 export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, draft: DraftSchedule | null, disabled: boolean,
-  { getSavedResult, applyChange }: Pick<DraftState, 'getSavedResult' | 'applyChange'>) {
+  { getSavedResult, applyChange, savedResult, loaFailed }: Pick<DraftState, 'getSavedResult' | 'applyChange' | 'savedResult' | 'loaFailed'>) {
   const [editor, setEditor] = useState<DraftBlock | null>(null)
   const [move, setMove] = useState<{ from: DraftBlock; keyboard: boolean } | null>(null)
   const moving = useRef(move)
@@ -60,11 +60,15 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
   const [checking, setChecking] = useState(false)
   const proposed = released?.blocks && (checking || (preview && draftSwapOutcome(preview) === 'warning')) ? released : null
   const [announcement, announce] = useState('')
-  const [context, setContext] = useState({ workbook, store, draft, disabled })
-  const active = useRef<{ controller: AbortController; prepared?: { previous: SavedDraft; next: SavedDraft; issues: DraftChangeIssue[] } } | null>(null)
-  if (context.workbook !== workbook || context.store !== store || context.draft !== draft || context.disabled !== disabled) {
+  // Verification replaces the schedule but preserves the planner's last operation.
+  const revision = draft && (savedResult?.undoChanges?.at(-1) ?? draft)
+  const [context, setContext] = useState({ workbook, store, revision, disabled })
+  const active = useRef<{ controller: AbortController; leave?: DraftLoa
+    waiting?: [DraftChange, DraftCell[], ReleasedMove?]
+    prepared?: { previous: SavedDraft; next: SavedDraft; issues: DraftChangeIssue[] } } | null>(null)
+  if (context.workbook !== workbook || context.store !== store || context.revision !== revision || context.disabled !== disabled) {
     if (move || released) announce('')
-    setContext({ workbook, store, draft, disabled })
+    setContext({ workbook, store, revision, disabled })
     setEditor(null); setMove(null); setDestination(null); setReleased(null); setReturning(null); setPreview(null); setChecking(false)
   }
 
@@ -81,7 +85,12 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
   useLayoutEffect(() => {
     active.current = null; moving.current = null; target.current = null
     return () => active.current?.controller.abort()
-  }, [workbook, store, draft, disabled])
+  }, [workbook, store, revision, disabled])
+
+  useLayoutEffect(() => {
+    const waiting = active.current?.waiting
+    if (waiting && (!savedResult?.pendingLoa || loaFailed)) check(...waiting)
+  })
 
   function openEditor(block: DraftBlock) {
     if (disabled) return
@@ -134,6 +143,21 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
     if (!draft || previous?.data !== draft || disabled) return
     const operation: NonNullable<typeof active.current> = { controller: new AbortController() }
     active.current = operation
+    if (change.kind === 'loa') {
+      operation.leave = change
+      setPreview({ draft, issues: [] })
+      return
+    }
+    if (previous.pendingLoa) {
+      if (loaFailed) {
+        setPreview({ draft: null, issues: [{ severity: 'hard', code: 'validation_error', affected: [],
+          message: 'Retry the LOA check before applying this change.' }] })
+      } else {
+        operation.waiting = [change, affected, release]
+        setChecking(true)
+      }
+      return
+    }
     setChecking(true)
     const action = change.kind === 'insert' ? 'move' : 'swap'
     if (release) announce(`Checking the ${action}.`)
@@ -179,7 +203,11 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
   }
 
   function apply(block: DraftBlock, release?: ReleasedMove) {
-    const prepared = active.current?.prepared
+    const leave = active.current?.leave
+    const previous = getSavedResult()
+    const prepared = leave && previous
+      ? { previous, next: applyDraftLoa(previous, leave), issues: [] }
+      : active.current?.prepared
     if (!prepared || !applyChange(prepared.previous, prepared.next, release && { resident: release.from.source, positions: release.blocks })) return false
     cancelMove(); setEditor(null); setReturning(null)
     const warnings = draftWarningLines(prepared.issues).map(({ title, description }) => title ? `${title}: ${description}` : description)

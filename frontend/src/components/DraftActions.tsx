@@ -94,7 +94,7 @@ export default function DraftActions({ state, workbook, yearLabel, exporting, ch
   }
 
   const exportMenu = <ExportMenu latestYear={latestYear} hasDraft={!!state.draft} includeDraft={includeDraft}
-    disabled={state.pending || checkingUndo || loading} exporting={exporting} onExport={onExport}
+    disabled={state.pending || !!state.savedResult?.pendingLoa || checkingUndo || loading} exporting={exporting} onExport={onExport}
     buttonRef={state.draft ? primary : exportButton} />
   return <div className={state.busy ? 'draft-actions is-generating' : 'draft-actions'} ref={actions}>
     <dialog ref={warning} className="draft-block-editor" aria-labelledby="warning-title" aria-describedby="warning-body">

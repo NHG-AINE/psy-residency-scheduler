@@ -348,6 +348,8 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   const hiddenUndo = undoNotice?.draft === draft ? undoNotice.name : null
   const undoOperation = useRef<{ row: HTMLTableRowElement; draft: DraftSchedule; finish: (mounted?: boolean) => void } | null>(null)
   const visibleSaved = draftState.savedResult?.data === draft ? draftState.savedResult : null
+  const pendingLoa = visibleSaved?.pendingLoa ?? 0
+  const loaLabel = pendingLoa > 1 ? `${pendingLoa} changes` : 'LOA'
   const history = useMemo(() => draftUndoHistory(visibleSaved), [visibleSaved])
   const cancelHiddenMove = useEffectEvent(() => {
     if (editing.released && !editing.released.anchor.isConnected) editing.dismissDrop(false)
@@ -360,6 +362,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   useLayoutEffect(() => () => undoValidation.current?.abort(), [workbook, draft, savedReviews, exporting])
   const moveSource = (editing.move ?? editing.released)?.from.source
   const editor = editing.editor
+  const editorRecord = editor && workbook.residents.find(person => sameSource(person.source, editor.source))
   const editorResident = editor && draft?.residents.find((person) => sameSource(person.source, editor.source))
   const editorCurrent = editorResident?.months.find((month) => month.month === editor?.start)?.target?.source
 
@@ -580,8 +583,20 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     <div className="schedule-toolbar">
       <div>
         <PlanningYear year={year} years={years} disabled={importLoading} onYearChange={onYearChange} draft={!!draft} />
+        {!draft && !!draftState.savedResult?.pendingLoa && <p className="draft-edited-label" role="status">
+          Export paused. <button type="button" className="cursor-pointer underline underline-offset-3" disabled={importLoading}
+            onClick={() => onYearChange(draftState.savedResult!.year)}>Return to Jul {draftState.savedResult.year} to verify LOA</button>
+        </p>}
         {draft && !draftState.busy && <div className="schedule-draft-status">
-          {draft.status === 'edited' ? <span className="draft-edited-label">Edited draft</span>
+          {pendingLoa ? <span className="flex items-center gap-2 text-[13px] font-medium text-muted" role="status">
+            {draftState.loaFailed ? <span className="flex items-center rounded-lg bg-[#fff0ee] px-2 text-[#9f352e] [&_svg]:mr-2 [&_svg]:size-3.5 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.5]">
+              <DraftBlockFlagIcon />Couldn’t verify {loaLabel}
+              <button type="button" className="ml-2 cursor-pointer px-1 py-1 font-semibold underline underline-offset-3 pointer-coarse:min-h-11" onClick={draftState.retryLoa}>Retry</button>
+            </span> : <>
+              <span aria-hidden="true" className="size-3.5 rounded-full border-2 border-stone-300 border-t-stone-600 motion-safe:animate-spin" />
+              {draftState.retryingLoa ? 'Retrying' : 'Checking'} {loaLabel}…
+            </>}
+          </span> : draft.status === 'edited' ? <span className="draft-edited-label">Edited draft</span>
             : <DraftTimer draft={draft} startedAt={null} elapsedSeconds={draftState.elapsedSeconds} />}
           {draft.finished_early && draft.status !== 'edited' && <span className="draft-finish-note">Search ended early. Showing the best draft found.</span>}
         </div>}
@@ -678,7 +693,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             const blockClass = `posting-value ${category}${match === false ? ' muted-posting' : ''}`
             const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
             const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark,
-              request: indicator, warnings: savedIssues, visibleMonths: cellMonths, interrupted })
+              visibleMonths: cellMonths, interrupted })
             if (status !== 'posting' && status !== 'loa') return <td key={block[0].month} colSpan={block.length}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}
               className={`draft-static-destination ${issueStyle}`}><div className={blockClass} role="group"
@@ -728,8 +743,10 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     {editing.released && <DraftMoveFeedback anchor={editing.released.anchor} kind={editing.released.kind} checking={editing.checking} preview={editing.preview} proposal={editing.proposed?.description}
       crossesCutoff={editing.released.crossesCutoff}
       onApply={editing.confirmDrop} onDismiss={() => editing.dismissDrop()} />}
-    {editor && <DraftBlockEditor block={editor} options={draft?.edit_options ?? []} current={editorCurrent}
-      years={`${editorResident?.recorded_year ?? ''};${editorResident?.projected_year ?? ''};${workbook.residents.find((person) => sameSource(person.source, editor.source))?.residency_year ?? ''}`}
+    {editor && <DraftBlockEditor block={{ ...editor, warnings: issuesForCell(draft?.edit_warnings ?? [], editor.source, editor.visibleMonths),
+      request: editorRecord ? requestSummary(editorRecord, draft).indicator(editor.visibleMonths[0]) : undefined }}
+      options={draft?.edit_options ?? []} current={editorCurrent}
+      years={`${editorResident?.recorded_year ?? ''};${editorResident?.projected_year ?? ''};${editorRecord?.residency_year ?? ''}`}
       checking={editing.checking} canApply={!!editing.preview?.draft} issues={editing.preview?.issues ?? []}
       onLeave={(from_month, through) => editing.check({ kind: editor.leave ? 'restore' : 'loa', resident: editor.source, start: editor.start, from_month, through }, [editor])}
       onSelect={(option) => option ? editing.check({ kind: 'edit', resident: editor.source, start: editor.start,
@@ -743,7 +760,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     </div>
     {hasEditOptions && history.length > 0 && <DraftUndoHistory entries={history} onUndo={undoHistoryEntry}
       hidden={!!(editor || editing.move || editing.released || editing.returning)}
-      disabled={!canEdit || checkingUndo || !!undo}
+      disabled={!canEdit || checkingUndo || !!undo} latestOnly={!!pendingLoa}
       status={checkingUndo ? 'Checking which later changes can be kept…' : undoError?.draft === draft ? undoError.message : undefined} />}
     <div ref={breakdown} hidden={draftState.busy}>
       {!loading && <MonthlyBreakdown key={year} workbook={workbook} draft={draft} {...breakdownFilters}
@@ -840,6 +857,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     if (!file || !workbook || busy || draftState.pending || exportController.current) return
     const latest = Math.max(...workbook.available_years.map(({ year }) => year))
     const saved = getSavedResult()
+    if (saved?.pendingLoa) return
     const draft = saved?.year === latest && isUsableDraft(saved.data) ? saved.data : null
     const originalFile = file
     const controller = new AbortController()

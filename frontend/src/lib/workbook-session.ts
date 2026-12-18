@@ -4,7 +4,7 @@ import { restoreDraftEditHistory } from './draft-edit-history.ts'
 import type { DraftChange, DraftSchedule } from './draft-schedule.ts'
 
 export type SavedDraft = { year: number; data: DraftSchedule; elapsedSeconds: number; reviewSignature: string;
-  undo?: DraftSchedule[]; undoChanges?: (DraftChange | null)[] }
+  undo?: DraftSchedule[]; undoChanges?: (DraftChange | null)[]; pendingLoa?: number }
 export type WorkbookSession = { version: 1; remarks?: PostingRemarks; file: File; fileName: string; lastModified: number; workbook: Workbook; draft: SavedDraft | null }
 
 export function detachDraftRemarks(workbook: Workbook | null, draft: SavedDraft | null, remarks: PostingRemarks = {}) {
@@ -82,6 +82,11 @@ export function parseSession(value: unknown): WorkbookSession | null {
       change !== null && (!change?.resident || typeof change.start !== 'string' || !['edit', 'swap', 'insert', 'loa', 'restore'].includes(change.kind)))) {
       draft = { ...draft, undoChanges: (draft.undo ?? []).map(() => null) }
     }
+  }
+  if (draft?.pendingLoa !== undefined && (!Number.isInteger(draft.pendingLoa) || draft.pendingLoa < 0
+    || draft.pendingLoa > (draft.undoChanges?.length ?? 0)
+    || (draft.pendingLoa > 0 && draft.undoChanges?.slice(-draft.pendingLoa).some(change => change?.kind !== 'loa')))) {
+    throw new Error('The saved LOA changes could not be read. Choose the workbook again.')
   }
   return { ...saved, file: new File([saved.file], saved.fileName, { type: saved.file.type, lastModified: saved.lastModified }),
     draft: draft ? restoreDraftEditHistory(draft) : null }

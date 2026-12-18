@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react'
 import { draftContinuationText, draftPostingChoices, draftSwapOutcome, monthRanges } from '../lib/draft-schedule'
-import type { DraftChangeIssue, DraftChangeResult, DraftEditOption } from '../lib/draft-schedule'
+import type { DraftChangeIssue, DraftChangeResult, DraftEditOption, RequestOutcome } from '../lib/draft-schedule'
 import type { DraftBlock } from '../lib/use-draft-block-editing'
 import { monthLabel, sameSource } from '../lib/workbook'
 import type { Source } from '../lib/workbook'
@@ -90,7 +90,8 @@ function onBackdrop(event: MouseEvent<HTMLDialogElement>) {
 }
 
 export default function DraftBlockEditor({ block, options, current, years, checking, canApply, issues, onSelect, onLeave, onApply, onClose }: {
-  block: DraftBlock; options: DraftEditOption[]; current?: Source; years: string; checking: boolean; canApply: boolean
+  block: DraftBlock & { request?: RequestOutcome; warnings: DraftChangeIssue[] }
+  options: DraftEditOption[]; current?: Source; years: string; checking: boolean; canApply: boolean
   issues: DraftChangeIssue[]; onSelect: (option: DraftEditOption | null) => void; onApply: (text: string, change: boolean) => void; onClose: () => void
   onLeave: (from: string, through: string) => void
 }) {
@@ -181,7 +182,7 @@ export default function DraftBlockEditor({ block, options, current, years, check
       </>}
       <label>Remarks<textarea rows={4} placeholder="Add a remark…" value={remarks} onChange={event => setRemarks(event.target.value)} /></label>
       <div className="draft-editor-feedback" role="status">
-        {checking && <p>Checking posting change…</p>}
+        {checking && <p>Checking this change…</p>}
         <DraftIssueMessages issues={issues.filter(issue => issue !== warning)} />
       </div>
       <footer className="gap-2"><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>

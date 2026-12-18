@@ -54,7 +54,8 @@ export type DraftSchedule = {
 
 export type DraftInsertionSide = 'before' | 'after'
 export type DraftChange = { resident: Source; start: string } & (
-  { kind: 'loa' | 'restore'; from_month: string; through: string } |
+  { kind: 'loa'; from_month: string; through: string } |
+  { kind: 'restore'; from_month: string; through: string } |
   { kind: 'edit'; posting: string; institution: string; offering: Source } | { kind: 'swap'; destination: string } |
   { kind: 'insert'; destination: string; side: DraftInsertionSide })
 export type DraftChangeIssue = { severity: 'hard' | 'soft'; code: string; message: string; affected: { source: Source; month: string }[] }
