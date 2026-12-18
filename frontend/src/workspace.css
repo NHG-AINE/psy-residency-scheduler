@@ -209,6 +209,11 @@
   .glass-nav a { padding-inline: clamp(2px, 12.5vw - 38px, 10px); }
 }
 
+.schedule-panel .posting-value.muted-posting { background: var(--color-canvas); color: var(--color-muted); }
+.schedule-empty { text-align: center; padding: 55px 20px; }
+.schedule-empty p { color: var(--color-muted); margin: 6px 0 12px; }
+.wide-filters .schedule-posting select { width: 240px; max-width: 100%; text-overflow: ellipsis; }
+#mobile-filters label { min-width: 0; }
 .wide-filters { display: contents; }
 .filter-toggle { display: none; }
 #mobile-filters {

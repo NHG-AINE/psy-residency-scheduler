@@ -7,6 +7,7 @@ import type { SavedDraft } from './lib/workbook-session'
 import { useDraftSchedule } from './lib/use-draft-schedule'
 import type { DraftState } from './lib/use-draft-schedule'
 import RequestDetails, { RequestOutcomeDetails } from './components/RequestDetails'
+import { filterAssignedResidents, scheduleChoices } from './lib/schedule-filters'
 import RequestOutcomeFilter from './components/RequestOutcomeFilter'
 import type { DraftChange, DraftChangeIssue, DraftSchedule, RequestStatus } from './lib/draft-schedule'
 import { draftBlockerLabel, draftContinuation, draftInsertion, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestRows, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
@@ -299,14 +300,16 @@ function PlanningYear({ year, years = [], disabled = true, onYearChange, draft }
   </div>
 }
 
-function Schedule({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, onExport, onDiscard, onFind, exportError, focusSource, labels, onLabels }: {
+function Schedule({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, emptyState, matchesPosting, onExport, onDiscard, onFind, exportError, focusSource, savedReviews, resolution, onLabels }: {
   residents: Resident[]; workbook: Workbook; year: number; years: number[]; onYearChange: (year: number) => void
   importLoading: boolean; exporting: ExcelExport | null; draftState: DraftState
   breakdownFilters: { filters: BreakdownFilters; onChange: (next: BreakdownFilters) => void }
   onReady: (workbook: Workbook, labelsReady: boolean) => (() => void) | undefined
+  emptyState: ReactNode; matchesPosting?: (label: string) => boolean
   filters: ReactNode; onExport: (kind: ExcelExport) => void; onDiscard: () => void; onFind: (source: Source) => void
   exportError: string | undefined; focusSource: Source | null
-  labels: ScheduleLabels | undefined; onLabels: (workbook: Workbook, labels: ScheduleLabels) => void
+  savedReviews: ReturnType<typeof readScheduleReviews>; resolution: HistoryReview | undefined
+  onLabels: (workbook: Workbook, labels: ScheduleLabels) => void
 }) {
   const { draft, error: draftError, failedAttempt } = draftState
   const schedule = useRef<HTMLDivElement>(null)
@@ -315,24 +318,20 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   const beforeGeneration = useRef<{ draft: DraftSchedule | null } | null>(draftState.busy ? { draft } : null)
   const discardRequested = useRef(false)
   const [attempt, setAttempt] = useState(0)
-  const rawReviews = useSyncExternalStore(subscribeToReviews, reviewSnapshot)
-  const savedReviews = useMemo(() => readScheduleReviews(rawReviews), [rawReviews])
   const [failure, setFailure] = useState<{ workbook: Workbook; review: typeof savedReviews; attempt: number; message: string } | null>(null)
-  const resolution = !importLoading && !savedReviews.error && labels?.signature === savedReviews.signature ? labels.data : undefined
   useEffect(() => {
     if (importLoading || savedReviews.error || resolution) return
     const controller = new AbortController()
     void evaluateHistory(workbook, savedReviews.store, controller.signal, 'schedule').then((data) => {
       if (controller.signal.aborted) return
-      const raw = reviewSnapshot()
-      const latest = raw === rawReviews ? savedReviews : readScheduleReviews(raw)
+      const latest = readScheduleReviews(reviewSnapshot())
       if (latest.error || latest.signature !== savedReviews.signature) return
       onLabels(workbook, { signature: savedReviews.signature, data })
     }).catch((problem: unknown) => {
       if (!controller.signal.aborted) setFailure({ workbook, review: savedReviews, attempt, message: problem instanceof Error ? problem.message : 'Catalogue labels could not be loaded.' })
     })
     return () => controller.abort()
-  }, [workbook, onLabels, rawReviews, savedReviews, attempt, importLoading, resolution])
+  }, [workbook, onLabels, savedReviews, attempt, importLoading, resolution])
   const error = !importLoading && !resolution ? savedReviews.error || (failure?.workbook === workbook && failure.review === savedReviews && failure.attempt === attempt ? failure.message : '') : ''
   const loading = importLoading || (!resolution && !error)
   const scheduleBusy = loading || draftState.busy
@@ -610,7 +609,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     }} onDragLeave={(event) => {
       if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) && !editing.moving.current?.keyboard) editing.selectDestination(null)
     }}>
-    {scheduleBusy ? <Skeleton /> : !residents.length ? <p className="empty-note">{workbook.residents.length ? 'No residents match this search or request filter.' : 'No resident rows were found for this planning year.'}</p> : <ScheduleGrid suppressTooltip={!!(editor || editing.move || editing.released || editing.returning || checkingUndo || undo)}><table>
+    {scheduleBusy ? <Skeleton /> : !residents.length ? emptyState : <ScheduleGrid suppressTooltip={!!(editor || editing.move || editing.released || editing.returning || checkingUndo || undo)}><table>
       <caption className="sr-only">{draft ? 'Draft' : 'Imported'} schedule for July {workbook.target_year} to June {workbook.target_year + 1}.</caption>
       <colgroup><col className="resident-column" />{workbook.months.map((month) => <col key={month.month} />)}</colgroup>
       <thead><tr><th scope="col">Resident</th>{workbook.months.map((month) => <th scope="col" key={month.month} title={sourceLabel(month.source)}>{monthLabel(month.month)}</th>)}</tr></thead>
@@ -674,12 +673,14 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
               details={<RequestOutcomeDetails row={indicator} />} interactive={indicator.status === 'not_met' && !!indicator.capacity?.length}>
               <RequestIndicatorIcon status={indicator.status} />
             </PostingStatus>
-            const blockLabel = `${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
+            const match = status === 'posting' ? matchesPosting?.(value) : undefined
+            const blockClass = `posting-value ${category}${match === false ? ' muted-posting' : ''}`
+            const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
             const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, name, label: value, id: blockId, anchor })
             if (start) return <td key={block[0].month} colSpan={block.length} className="draft-block-slot" data-posting-month={block[0].month}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}>
               <div className={`draft-posting-cell${issueStyle ? ` ${issueStyle}` : ''}${picked ? ' picked' : ''}${aimed ? ' aimed' : ''}${swapping ? ' swap-target' : ''}`}>
-                <button type="button" id={blockId} className={`posting-value ${category} draft-block-button`} aria-label={blockLabel}
+                <button type="button" id={blockId} className={`${blockClass} draft-block-button`} aria-label={blockLabel}
                   aria-describedby={warning ? `${blockId}-reasons` : undefined} aria-busy={aimed && editing.checking ? true : undefined}
                   aria-haspopup="dialog" aria-expanded={editor?.id === blockId} disabled={!canEdit || checkingUndo}
                   data-posting-tooltip={`${hoverName} · ${hoverRange}`} data-draft-start={start} draggable={canEdit && !checkingUndo}
@@ -703,9 +704,9 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             </td>
             return <td key={block[0].month} colSpan={block.length}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}
-              className={`draft-static-destination ${issueStyle}`}><div className={`posting-value ${category}`} role="group"
+              className={`draft-static-destination ${issueStyle}`}><div className={blockClass} role="group"
               data-posting-tooltip={`${projection}${hoverName} • ${hoverRange}`} aria-describedby={warning ? `${blockId}-reasons` : undefined}
-              aria-label={`${show(resident.name)} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`}>
+              aria-label={blockLabel}>
               <span className="posting-name">{value}</span>
               {warning}{request}
               {qualifiers.length > 0 && <span className="posting-markers">{qualifiers.map((marker) => <span className={`posting-marker${marker === 'Remediation' ? ' posting-marker-remediation' : ''}`} key={marker}>{marker}</span>)}</span>}
@@ -784,6 +785,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [importNoticeView, setImportNoticeView] = useState<View | null>(null)
   if (importNoticeView && view !== importNoticeView) setImportNoticeView(null)
   const [query, setQuery] = useState('')
+  const [institution, setInstitution] = useState('')
+  const [posting, setPosting] = useState('')
   const [level, setLevel] = useState('')
   const [sessionId, setSessionId] = useState(0)
   const [focusSource, setFocusSource] = useState<Source | null>(null)
@@ -862,10 +865,27 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const residentLevel = (resident: Resident) => draftResidentYear(resident, draftState.draft)
   const levels = [...new Set(workbook?.residents.map(residentLevel).filter(Boolean))].sort()
   const selectedLevel = levels.includes(level) ? level : ''
-  const filtered = !!(query || selectedLevel || requestFilter)
-  const matchingResidents = workbook?.residents.filter(resident =>
-    (!selectedLevel || residentLevel(resident) === selectedLevel) && matchesResident(query, resident.name, resident.mcr)) || []
+  const rawReviews = useSyncExternalStore(subscribeToReviews, reviewSnapshot)
+  const savedReviews = useMemo(() => readScheduleReviews(rawReviews), [rawReviews])
+  const resolution = !busy && !savedReviews.error && selectedLabels?.signature === savedReviews.signature ? selectedLabels.data : undefined
+  const choices = scheduleChoices(workbook?.postings, institution, posting)
+  const { matchesPosting } = choices
+  const filtered = !!(query || selectedLevel || requestFilter || matchesPosting)
+  const assigned = filterAssignedResidents(workbook?.residents ?? [], draftState.draft, resolution, matchesPosting)
+  const matchingResidents = assigned.filter(resident =>
+    (!selectedLevel || residentLevel(resident) === selectedLevel) && matchesResident(query, resident.name, resident.mcr))
   const scheduleResidents = filterRequestResidents(matchingResidents, draftState.draft, requestFilter)
+  function clearFilters() {
+    setQuery('')
+    setLevel('')
+    setRequestSelection(null)
+    setInstitution('')
+    setPosting('')
+  }
+  function clearScheduleSearch() {
+    clearFilters()
+    document.getElementById('resident-search')?.focus()
+  }
   function selectRequestFilter(status: RequestStatus | null) {
     if (requestBaseline) setRequestSelection({ draft: requestBaseline, status })
   }
@@ -875,6 +895,10 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     if (!matchesResident(query, resident.name, resident.mcr)) setQuery('')
     if (selectedLevel && residentLevel(resident) !== selectedLevel) setLevel('')
     if (requestFilter && !requestSummary(resident, draftState.draft).counts[requestFilter]) setRequestSelection(null)
+    if (!assigned.includes(resident)) {
+      setInstitution('')
+      setPosting('')
+    }
     setFocusSource({ ...source })
     if (view !== 'Schedule') visit('Schedule', true)
   }
@@ -951,7 +975,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         draftMemory.discard()
         setSessionId(id => id + 1)
         setImportNoticeView(importIssueCount(result) ? (session ? 'Schedule' : view) : null)
-        setQuery(''); setLevel(''); setHistoryResident({ query: '', visit: 0 })
+        clearFilters(); setHistoryResident({ query: '', visit: 0 })
         if (session) visit('Schedule')
       }
       selectWorkbook(nextFile, result)
@@ -987,7 +1011,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     clearYearCache()
     setSelectedLabels(undefined)
     discardSavedDraft()
-    setFile(null); setWorkbook(null); setYear(undefined); setError(''); setQuery('')
+    setFile(null); setWorkbook(null); setYear(undefined); setError(''); clearFilters()
     visit('Schedule')
     requestAnimationFrame(() => browse.current?.focus())
   }
@@ -1002,10 +1026,29 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const fileSize = file && (file.size < 1024 * 1024 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / (1024 * 1024)).toFixed(1)} MB`)
   const workspace = !!workbook || openingWorkbook
   const brand = <><img src="/paper-stack.svg" alt="" className="h-9 w-10" /><span>Residency scheduler</span></>
+  const emptyState = <div className="schedule-empty">
+    {!workbook?.residents.length ? <p>No resident rows were found for this planning year.</p>
+      : !assigned.length ? <>
+        <strong>No assignments found</strong>
+        <p>No residents are assigned to {posting || 'a posting'}{institution && ` at ${institution}`} from Jul {workbook.target_year} to Jun {workbook.target_year + 1}.</p>
+      </> : <>
+        <strong>No residents match these filters</strong>
+        <p>Try a different resident name or residency year{requestFilter && ', or change the request outcome'}.</p>
+      </>}
+    {filtered && <button type="button" className="button button-secondary" onClick={clearScheduleSearch}>Clear filters</button>}
+  </div>
   const scheduleFilters = <>
     <label>Residency year<select value={openingWorkbook ? '' : selectedLevel} disabled={busy} onChange={event => setLevel(event.target.value)}>
       <option value="">All years</option>
       {!openingWorkbook && levels.map(item => <option key={item}>{item}</option>)}
+    </select></label>
+    <label>Institution<select value={openingWorkbook ? '' : institution} disabled={busy} onChange={event => setInstitution(event.target.value)}>
+      <option value="">All institutions</option>
+      {!openingWorkbook && choices.institutions.map(item => <option key={item}>{item}</option>)}
+    </select></label>
+    <label className="schedule-posting">Posting<select value={openingWorkbook ? '' : posting} disabled={busy} onChange={event => setPosting(event.target.value)}>
+      <option value="">All postings</option>
+      {!openingWorkbook && choices.postings.map(item => <option key={item}>{item}</option>)}
     </select></label>
     {!openingWorkbook && <RequestOutcomeFilter draft={draftState.draft} selected={requestFilter} onChange={selectRequestFilter} disabled={busy} />}
   </>
@@ -1013,7 +1056,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       <SearchField id="resident-search" label="Search residents" placeholder="Name or MCR" value={openingWorkbook ? '' : query} disabled={busy} onChange={setQuery} />
       <div className="wide-filters">{scheduleFilters}</div>
       <button className="button button-secondary filter-toggle" popoverTarget="mobile-filters">
-        {!openingWorkbook && (selectedLevel || requestFilter) ? 'Filters active' : 'Filters'}
+        {!openingWorkbook && (selectedLevel || requestFilter || matchesPosting) ? 'Filters active' : 'Filters'}
       </button>
       <div id="mobile-filters" popover="auto">
         {scheduleFilters}
@@ -1021,7 +1064,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       </div>
       <div className="resident-count" role="status">
         {filtered && !openingWorkbook && <>
-          <button type="button" className="clear-filters" onClick={() => { setQuery(''); setLevel(''); setRequestSelection(null) }}>Clear filters</button>
+          {scheduleResidents.length > 0 && <button type="button" className="clear-filters" onClick={clearScheduleSearch}>Clear filters</button>}
           {scheduleResidents.length} of{' '}
         </>}
         {openingWorkbook || !workbook ? <span className="skeleton w-20" />
@@ -1089,10 +1132,10 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         </> : workbook && view === 'Schedule' ? <Schedule residents={scheduleResidents} workbook={workbook} year={year ?? workbook.target_year} years={years}
           onYearChange={selectYear} draftState={draftState} breakdownFilters={{ filters: breakdownFilters, onChange: setBreakdownFilters }}
           onReady={warmPreviousYear} importLoading={busy} exporting={exporting}
-          labels={selectedLabels} onLabels={saveLabels}
+          savedReviews={savedReviews} resolution={resolution} onLabels={saveLabels}
           focusSource={focusSource} exportError={exportError && exportError.file === file && exportError.draft === (draftState.savedResult?.data ?? null) ? exportError.message : undefined}
           onExport={(kind) => void downloadExcel(kind)} onDiscard={discardSavedDraft} onFind={findInSchedule}
-          filters={filters}
+          filters={filters} matchesPosting={matchesPosting} emptyState={emptyState}
         /> : busy && <><span className="sr-only" role="status">Loading workbook data</span><Skeleton /></>}
         {workbook && views.filter(item => item !== 'Schedule').map(item =>
           <ReviewPage key={item} active={!busy && view === item}>
