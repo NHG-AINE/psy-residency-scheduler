@@ -15,6 +15,48 @@ test('schedule choices include unassigned offers and narrow in either order', ()
   assert.deepEqual(scheduleChoices(catalogue, '', 'Inpatient Psychiatry').institutions, ['IMH', 'NUH'])
 })
 
+test('a department spans sites but must match the same assignment as institution and posting', () => {
+  const offers = {
+    core: [{ posting: 'IMH Inpatient', department: 'General' }, { posting: 'NUH Inpatient', department: 'Psychological Medicine' }],
+    electives: [{ institution: 'NUH', elective: 'Sleep', department: 'General' }],
+  }
+  assert.deepEqual(scheduleChoices(offers, '', '', 'General').institutions, ['IMH', 'NUH'])
+  assert.deepEqual(scheduleChoices(offers, 'NUH', 'Inpatient').departments, ['Psychological Medicine'])
+  const { matchesPosting } = scheduleChoices(offers, 'NUH', '', 'General')
+  const resident = { postings: [
+    { month: '2027-07', status: 'posting', value: 'IMH Inpatient' },
+    { month: '2027-08', status: 'posting', value: 'NUH Inpatient' },
+  ] }
+  assert.deepEqual(filterAssignedResidents([resident], null, undefined, matchesPosting), [])
+  resident.postings[1].value = 'NUH Sleep'
+  assert.deepEqual(filterAssignedResidents([resident], null, undefined, matchesPosting), [resident])
+})
+
+test('department filters distinguish resolved assignments sharing a label and exclude ambiguous history', () => {
+  const label = 'IMH Addiction Medicine'
+  const core = { sheet: 'Postings', row: 2 }
+  const elective = { sheet: 'Postings', row: 3 }
+  const offers = {
+    core: [{ posting: label, source: core, department: 'General' }],
+    electives: [{ institution: 'IMH', elective: 'Addiction Medicine', source: elective, department: 'Specialist' }],
+  }
+  const source = { sheet: 'Schedule', row: 4 }
+  const month = '2027-07'
+  const resident = { source, postings: [{ month, status: 'posting', value: label, source }] }
+  const review = { entries: [{ sources: [source], months: resident.postings,
+    review: { status: 'reviewed', target: { source: core, category: 'core', label } } }] }
+  const draft = { status: 'edited', residents: [{ source, months: [
+    { month, status: 'posting', label, target: { source: elective, category: 'elective' } },
+  ] }] }
+  const general = scheduleChoices(offers, '', '', 'General').matchesPosting
+  const specialist = scheduleChoices(offers, '', '', 'Specialist').matchesPosting
+  assert.deepEqual(filterAssignedResidents([resident], null, undefined, general), [])
+  assert.deepEqual(filterAssignedResidents([resident], null, review, general), [resident])
+  assert.deepEqual(filterAssignedResidents([resident], null, review, specialist), [])
+  assert.deepEqual(filterAssignedResidents([resident], draft, review, general), [])
+  assert.deepEqual(filterAssignedResidents([resident], draft, review, specialist), [resident])
+})
+
 test('leave matches recorded and manually interrupted months by status, independent of institution', () => {
   const source = { sheet: 'Schedule', row: 1 }
   const recorded = { source: { ...source, row: 2 }, postings: [{ month: '2027-07', status: 'loa' }] }

@@ -38,7 +38,7 @@ export function postingDisplay(block: PostingBlock, mode: PostingLabelMode = DEF
   const status = block[0].status
   if (status === 'requirements_completed') return { label: 'Requirements completed', canonical: false, markers: [] as string[] }
   const original = status === 'loa' ? 'LOA' : status === 'blank' ? 'Unallocated' : block[0].value || 'Unallocated'
-  if (block.every((posting) => posting.draft)) return { label: original, canonical: true, markers: block[0].draftCategory === 'elective' ? ['Elective'] : [] as string[] }
+  if (block.every((posting) => posting.draft)) return { label: original, catalogueSource: block[0].draftSource, canonical: true, markers: block[0].draftCategory === 'elective' ? ['Elective'] : [] as string[] }
   if (mode === 'original' || status !== 'posting') return { label: original, canonical: false, markers: [] as string[] }
   const targets = block.map((posting) => {
     const entry = postingHistoryEntry(posting, entries)
@@ -51,7 +51,7 @@ export function postingDisplay(block: PostingBlock, mode: PostingLabelMode = DEF
   const markers = []
   if (target.category === 'elective') markers.push('Elective')
   if (/\bremediation\b/i.test(block[0].value || '')) markers.push('Remediation')
-  return { label: target.label, canonical: true, markers }
+  return { label: target.label, catalogueSource: target.source, canonical: true, markers }
 }
 
 export function postingCategory(display: ReturnType<typeof postingDisplay>, status: Resident['postings'][number]['status']) {

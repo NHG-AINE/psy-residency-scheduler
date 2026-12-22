@@ -98,6 +98,9 @@ class StructuredPostingImportTests(unittest.TestCase):
             sheet = w["Posting"]
             sheet["F1"] = "  ALLOWED    Block  lengths "
             sheet.cell(500, 500).font = Font(bold=True)
+            sheet["L1"] = "Department"
+            sheet["L2"] = " Medicine "
+            sheet["L5"] = "Addictions"
 
         workbook = parse_workbook(structured_workbook_bytes(edit, posting_sheet="Posting", reorder=True))
         self.assertEqual(workbook["requests"][0]["source"]["sheet"], "Requests")
@@ -108,6 +111,8 @@ class StructuredPostingImportTests(unittest.TestCase):
         self.assertEqual((medicine["posting"], medicine["duration_months"], medicine["max"]),
                          ("TTSH General Medicine", "4", "8"))
         self.assertEqual(medicine["remarks"], STRUCTURED_ROWS[0][-1])
+        self.assertEqual(medicine["department"], "Medicine")
+        self.assertEqual(postings["electives"][0]["department"], "Addictions")
         self.assertEqual(medicine["source"], {"sheet": "Posting", "row": 2, "column": "H"})
         self.assertEqual(medicine["field_sources"]["allowed_block_lengths"]["column"], "F")
         self.assertEqual(medicine["allowed_block_lengths"], [2, 4])

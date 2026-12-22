@@ -116,6 +116,9 @@ test('elective search includes institution and department while year options sta
     { residency_year: 'R2', institution: 'SITEA', elective: 'Department of Psychiatry' },
     { residency_year: 'R5', institution: 'SITEB', elective: 'Department of Psychiatry' },
   ]
+  for (const row of [{ posting: 'NUH Inpatient Psychiatry' }, electives[1]]) {
+    assert.ok(matchesPostingReference({ ...row, department: 'Psychological Medicine' }, '', 'psychological'))
+  }
   assert.deepEqual(electives.filter((row) => matchesPostingReference(row, 'R5', 'siteb department')), [electives[1]])
   assert.deepEqual(electives.filter((row) => matchesPostingReference(row, 'R2', 'siteb')), [])
   assert.deepEqual(postingReferenceYears(electives), ['R2', 'R5'])

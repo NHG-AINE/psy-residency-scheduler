@@ -47,6 +47,8 @@ class RequirementLedgerTests(unittest.TestCase):
                                       ("Geriatric Psychiatry", "r5.geriatric_psychiatry")):
             def edit(w):
                 w["Postings"]["H7"] = requirement_name
+                w["Postings"]["L1"] = "Department"
+                w["Postings"]["L7"] = "Early Intervention"
                 w["Postings"].append(["R5", "Core", "IMH", requirement_name, 3, 3, requirement_name])
             catalogue = parse_workbook(structured_workbook_bytes(edit))["postings"]
             later = resident([("2027-07", "LOA"), ("2027-08", label), ("2027-09", label), ("2027-10", label)],
@@ -60,6 +62,10 @@ class RequirementLedgerTests(unittest.TestCase):
                     progress = ledger(workbook)
                     self.assertEqual(requirement(progress, "r5.elective")["expected_months"], elective_months)
                     self.assertEqual(requirement(progress, key)["expected_months"], core_months)
+                    shared = [{"institution": "IMH", "department": "Early Intervention"}] if elective_months else []
+                    self.assertEqual(requirement(progress, "r5.elective")["placements"], shared)
+                    separate = [{"institution": "IMH", "department": None}] if core in history else []
+                    self.assertEqual(requirement(progress, key)["placements"], separate + shared)
                     self.assertEqual([block["months"] for block in progress["residents"][0]["mixed_progress"]],
                                      [3] if history == [first] else [])
                     if core in history:
