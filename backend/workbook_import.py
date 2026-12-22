@@ -162,6 +162,7 @@ STRUCTURED_RULE_FIELDS = ("allowed_block_lengths", "fulfils_requirements", "addi
                           "additional_credit_months")
 STRUCTURED_POSTING_FIELDS = {
     "residency_year": "r-year", "type": "type", "institution": "institution", "posting": "posting",
+    "department": "department",
     "duration_months": "duration (months)", "allowed_block_lengths": "allowed block lengths",
     "fulfils_requirements": "fulfils requirements", "additional_requirement": "additional requirement",
     "additional_credit_months": "additional credit (months)", "max": "max", "remarks": "remarks",
@@ -191,7 +192,8 @@ def structured_catalogue(sheet, header_row, columns):
 
     core, electives, seen = [], [], {}
     for row in range(header_row + 1, min(sheet.max_row, 10000) + 1):
-        cells = {field: sheet.cell(row, columns[label]) for field, label in STRUCTURED_POSTING_FIELDS.items()}
+        cells = {field: sheet.cell(row, columns[label]) for field, label in STRUCTURED_POSTING_FIELDS.items()
+                 if label in columns}
         values = {field: text(cell.value) for field, cell in cells.items()}
         if not any(normalized_label(value) for value in values.values()):
             continue
@@ -271,6 +273,7 @@ def structured_catalogue(sheet, header_row, columns):
         seen[key] = cells["posting"].coordinate
 
         record = {"residency_year": year, "institution": institution, "duration_months": values["duration_months"],
+                  "department": (values.get("department") or "").strip() or None,
                   "max": values["max"], "allowed_block_lengths": sorted(lengths), "fulfils_requirements": fulfils,
                   "additional_requirement": additional, "additional_credit_months": credit,
                   "source": refs["posting"], "field_sources": refs}
@@ -305,7 +308,7 @@ def posting_references(sheet):
             for label in structured_headers:
                 if labels.count(label) > 1:
                     raise WorkbookError(f"{sheet.title} row {row[0].row}: duplicate header {label}")
-            missing = structured_headers - set(labels)
+            missing = structured_headers - set(labels) - {"department"}
             if missing:
                 raise WorkbookError(f"{sheet.title} row {row[0].row}: required headers missing: {', '.join(sorted(missing))}")
             columns = {label: cell.column for label, cell in zip(labels, row) if label in structured_headers}

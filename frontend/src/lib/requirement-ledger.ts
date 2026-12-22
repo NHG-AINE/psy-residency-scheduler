@@ -10,6 +10,7 @@ export type LedgerMonth = {
 export type Requirement = {
   requirement_id: string; requirement_year: string; posting: string; required_months: number
   expected_months: number; remaining_months: number; evidence_status: 'not_evidenced' | 'partial' | 'supported'
+  placements?: { institution: string; department: string | null }[]
   alternative?: boolean; credits?: string[]
   continuity_groups?: { institution: string; posting: string; start: string; end: string; expected_months: number }[]
 }

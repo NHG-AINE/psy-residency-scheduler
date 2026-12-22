@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useState, useSyncExternalStore } from 'react'
 import Skeleton from './Skeleton'
 import { monthLabel, sameSource, sourceLabel } from '../lib/workbook'
 import type { Resident, Workbook } from '../lib/workbook'
@@ -54,12 +54,28 @@ export function RequirementContent({ ledger, cutoff, planningStart, onHistoryRev
     {!ledger.identity_safe ? <p className="empty-note">Requirements cannot be allocated safely until identity issues are resolved.</p> : <>
       {!ledger.months.length && <p className="muted">No safely matched history before this planning period.</p>}
       <div className="table-scroll requirements-table"><table><caption className="sr-only">Scheduled requirement progress through the cutoff, in months</caption>
-        <thead><tr><th scope="col">R-year</th><th scope="col">Requirement</th><th scope="col">Required</th><th scope="col">Counted</th><th scope="col">Remaining</th></tr></thead>
-        <tbody>{requirements.map((requirement) => <tr key={requirement.requirement_id} className={requirement.evidence_status !== 'supported' ? 'requirement-missing' : undefined}>
-          <td>{requirement.requirement_year}</td><th scope="row">{requirement.posting}
-            {!completedRoute && requirement.requirement_year === 'R1' && !commonIds.includes(requirement.requirement_id) && <small>{requirement.requirement_id === 'r1.medicine_neurology' ? 'Alternative: combined route' : 'Alternative: separate route'}</small>}
-          </th><td>{requirement.required_months}</td><td>{requirement.expected_months}</td><td>{requirement.remaining_months}</td>
-        </tr>)}{!requirements.length && <tr><td colSpan={5}>No {filter === 'all' ? '' : filter + ' '}requirements to show.</td></tr>}</tbody>
+        <thead><tr><th scope="col">R-year</th><th scope="col">Requirement</th><th scope="col">Institution</th><th scope="col">Department</th><th scope="col">Required</th><th scope="col">Counted</th><th scope="col">Remaining</th></tr></thead>
+        <tbody>{requirements.map((requirement) => {
+          const placements = requirement.placements?.length ? requirement.placements : [null]
+          const rowSpan = placements.length > 1 ? placements.length : undefined
+          return <Fragment key={requirement.requirement_id}>
+            {placements.map((placement, index) => <tr key={index} className={requirement.evidence_status !== 'supported' ? 'requirement-missing' : undefined}>
+              {index === 0 && <>
+                <td rowSpan={rowSpan}>{requirement.requirement_year}</td>
+                <th rowSpan={rowSpan} scope="row">{requirement.posting}
+                  {!completedRoute && requirement.requirement_year === 'R1' && !commonIds.includes(requirement.requirement_id) && <small>{requirement.requirement_id === 'r1.medicine_neurology' ? 'Alternative: combined route' : 'Alternative: separate route'}</small>}
+                </th>
+              </>}
+              <td>{placement?.institution || '—'}</td>
+              <td>{placement?.department || '—'}</td>
+              {index === 0 && <>
+                <td rowSpan={rowSpan}>{requirement.required_months}</td>
+                <td rowSpan={rowSpan}>{requirement.expected_months}</td>
+                <td rowSpan={rowSpan}>{requirement.remaining_months}</td>
+              </>}
+            </tr>)}
+          </Fragment>
+        })}{!requirements.length && <tr><td colSpan={7}>No {filter === 'all' ? '' : filter + ' '}requirements to show.</td></tr>}</tbody>
       </table></div>
       {ledger.mixed_progress?.map((block) => <p className="record-note" key={block.start}>
         {block.label} &middot; {block.months} of 6 months completed. Core and elective credit is awarded when the block is complete.

@@ -63,10 +63,10 @@ test('Catalogue is the default; Original remains available without changing raw 
   const blocks = groupPostings(postings)
   const entries = blocks.map((block) => resolved(block))
   assert.equal(DEFAULT_POSTING_LABEL_MODE, 'catalogue')
-  assert.deepEqual(postingDisplay(blocks[0], undefined, entries), { label: 'SITE Department', canonical: true, markers: [] })
+  assert.deepEqual(postingDisplay(blocks[0], undefined, entries), { label: 'SITE Department', catalogueSource: { sheet: 'Reference', row: 2 }, canonical: true, markers: [] })
   assert.equal(postingDisplay(blocks[0]).label, '  site  department ')
   assert.equal(postingDisplay(blocks[0], 'original', entries).label, '  site  department ')
-  assert.deepEqual(postingDisplay(blocks[0], 'catalogue', entries), { label: 'SITE Department', canonical: true, markers: [] })
+  assert.deepEqual(postingDisplay(blocks[0], 'catalogue', entries), { label: 'SITE Department', catalogueSource: { sheet: 'Reference', row: 2 }, canonical: true, markers: [] })
   assert.deepEqual(blocks.map((block) => block.length), [2, 1])
   assert.deepEqual(postings, original)
 })
@@ -75,7 +75,7 @@ test('Catalogue keeps elective and remediation markers separate from the exact c
   const block = [posting('2027-07', 'Legacy wording( eLeCtIvE ) (Remediation)', 'G')]
   const entry = resolved(block, 'credit_review_required')
   entry.review.target!.category = 'elective'
-  assert.deepEqual(postingDisplay(block, 'catalogue', [entry]), { label: 'SITE Department', canonical: true, markers: ['Elective', 'Remediation'] })
+  assert.deepEqual(postingDisplay(block, 'catalogue', [entry]), { label: 'SITE Department', catalogueSource: { sheet: 'Reference', row: 2 }, canonical: true, markers: ['Elective', 'Remediation'] })
   assert.equal(block[0].value, 'Legacy wording( eLeCtIvE ) (Remediation)')
   for (const status of ['label_confirmed', 'reviewed']) {
     entry.review.status = status

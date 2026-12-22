@@ -56,24 +56,29 @@ def shared_credit_blocks(runs):
     return list(blocks.values())
 
 
-def r5_credit_progress(runs):
+def r5_credit_progress(runs, credited_runs=None):
     """Count credited components exactly once, retaining incomplete six-month blocks."""
     counts, completed = Counter(), set()
     for run in runs:
         if run["requirement_id"] != COMBINED["id"] and not _credit_key(run["target"]):
             counts[run["requirement_id"]] += run["count"]
+            if credited_runs is not None:
+                credited_runs[run["requirement_id"]].append(run)
     for run in shared_credit_blocks(runs):
         key, length = run["requirement_id"], run["count"]
         credit = additional_r5_credit(run["target"])
         if key == COMBINED["id"]:
+            if credited_runs is not None and min(length, 6) > counts[key]:
+                credited_runs[key] = [run]
             counts[key] = max(counts[key], min(length, 6))
         if length >= 6 and (key, _credit_key(run["target"])) not in completed:
             completed.add((key, _credit_key(run["target"])))
-            if credit:
-                counts[credit["id"]] += credit["months"]
-                counts[R5_ELECTIVE] += 6 - credit["months"]
-            else:
-                counts.update({core: 3 for core in R5_CORES})
+            components = ({credit["id"]: credit["months"], R5_ELECTIVE: 6 - credit["months"]}
+                          if credit else {core: 3 for core in R5_CORES})
+            counts.update(components)
+            if credited_runs is not None:
+                for component in components:
+                    credited_runs[component].append(run)
     return counts
 
 

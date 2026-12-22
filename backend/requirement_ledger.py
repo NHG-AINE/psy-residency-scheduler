@@ -98,6 +98,8 @@ def build_requirement_ledger(workbook, store, *, include_planning_year=False):
                     outcome = outcomes[0] if outcomes and all(item == outcomes[0] for item in outcomes) else {
                         "status": "pending", "reasons": ["unresolved_history"]}
                 raw[identity][month].append((evidence, outcome))
+    departments = {source_key(row["source"]): row.get("department")
+                   for category in ("core", "electives") for row in workbook.get("postings", {}).get(category, [])}
     residents = []
     for resident in workbook.get("residents", []):
         identity = (mcr_key(resident.get("mcr")), normalized_label(resident.get("name")))
@@ -114,7 +116,7 @@ def build_requirement_ledger(workbook, store, *, include_planning_year=False):
                 "status": "pending", "reasons": ["conflicting_month_evidence"]}
             months.append({"month": month, **outcome, "evidence": [evidence for evidence, _ in values]})
         runs = r5_runs(months)
-        summaries, supported_r5_plan = _summaries(months, runs)
+        summaries, supported_r5_plan = _summaries(months, runs, departments)
         mixed_progress = [{"label": run["target"]["label"], "start": run["start_month"], "end": run["end_month"],
                            "months": run["count"]}
                           for run in shared_credit_blocks(runs)
@@ -202,7 +204,13 @@ def _allocation(entry, workbook):
 
 
 
-def _summaries(months, runs):
+def _summaries(months, runs, departments=None):
+    placements = defaultdict(dict)
+
+    def record(key, identity, target):
+        department = departments.get(source_key(target["source"]))
+        placements[key][identity] = {"institution": identity[1], "department": department}
+
     counts = defaultdict(int)
     site_counts = defaultdict(Counter)
     groups = []
@@ -220,6 +228,8 @@ def _summaries(months, runs):
             continue
         key = month["requirement_id"]
         counts[key] += 1
+        if departments is not None and not key.startswith("r5."):
+            record(key, (month["posting"], month["institution"]), month["target"])
         if key.startswith(("r2.", "r3.", "r4.")):
             site_counts[key][month["posting"], month["institution"]] += 1
         if key != "r3.continuity_clinic":
@@ -232,7 +242,12 @@ def _summaries(months, runs):
             groups.append(active)
         active["expected_months"] += 1
         active["end"] = month["month"]
-    r5_counts = r5_credit_progress(runs)
+    credited_runs = defaultdict(list) if departments is not None else None
+    r5_counts = r5_credit_progress(runs, credited_runs)
+    if credited_runs is not None:
+        for key, blocks in credited_runs.items():
+            for block in blocks:
+                record(key, block["identity"], block["target"])
     targets = history_targets(runs)
     supported_plan = targets is not None
     if not supported_plan:
@@ -249,10 +264,17 @@ def _summaries(months, runs):
                 same_site = max(site_counts[key].values(), default=0)
                 if year == "R3" or same_site < required:
                     count = same_site
+                    if count and departments is not None:
+                        identity = site_counts[key].most_common(1)[0][0]
+                        placements[key] = {identity: placements[key][identity]}
             item = {"requirement_id": rule["id"], "requirement_year": year, "posting": posting,
                     "required_months": required, "expected_months": count,
                     "remaining_months": max(0, required - count),
                     "evidence_status": "supported" if count >= required else "partial" if count else "not_evidenced"}
+            item["placements"] = []
+            for placement in placements[key].values():
+                if placement not in item["placements"]:
+                    item["placements"].append(placement)
             if rule.get("credits"):
                 item["alternative"] = True
                 item["credits"] = list(rule["credits"])

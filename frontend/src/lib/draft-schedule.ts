@@ -346,7 +346,7 @@ export function draftPostings(resident: Resident, draft: DraftSchedule | null, c
       return { ...posting, status: 'requirements_completed', draft: true }
     }
     return posting.status !== 'loa' && month?.status === 'posting' && month.label
-      ? { ...posting, value: month.label, status: 'posting', draft: true, draftCategory: month.target?.category || 'core', draftBlockStart: month.block_start } : posting
+      ? { ...posting, value: month.label, status: 'posting', draft: true, draftSource: month.target?.source, draftCategory: month.target?.category || 'core', draftBlockStart: month.block_start } : posting
   })
 }
 

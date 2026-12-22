@@ -8,7 +8,7 @@ export type Resident = {
   remarks: string | null; source: Source
   is_intake_placeholder?: boolean; slot_id?: string
   match_status?: 'matched' | 'unmatched' | 'ambiguous'; matched_resident_source?: Source | null
-  postings: { month: string; value: string | null; status: 'posting' | 'loa' | 'blank' | 'requirements_completed'; source: Source; draft?: true; unresolvedDraft?: true; draftCategory?: 'core' | 'elective'; draftBlockStart?: string }[]
+  postings: { month: string; value: string | null; status: 'posting' | 'loa' | 'blank' | 'requirements_completed'; source: Source; draft?: true; unresolvedDraft?: true; draftSource?: Source; draftCategory?: 'core' | 'elective'; draftBlockStart?: string }[]
 }
 export type Request = {
   name: string | null; mcr: string | null; email: string | null; intake: string | null
@@ -38,8 +38,8 @@ export type Workbook = {
     named_count: number; placeholder_count: number; resident_sources: Source[] }
   requests: Request[]
   postings: {
-    core: { residency_year: string | null; posting: string | null; duration_months: string | null; max: string | null; remarks: string | null; source: Source }[]
-    electives?: { residency_year: string; institution: string; elective: string
+    core: { institution?: string; department?: string | null; residency_year: string | null; posting: string | null; duration_months: string | null; max: string | null; remarks: string | null; source: Source }[]
+    electives?: { department?: string | null; residency_year: string; institution: string; elective: string
       remarks: { text: string; source: WorkbookSource }[]; source: WorkbookSource
       residency_year_source: WorkbookSource; institution_source: WorkbookSource }[]
     rows: { source: Source; cells: Record<string, string | null> }[]
@@ -119,7 +119,14 @@ export function groupIssuePostings(issue: ImportIssue): { value: string; sources
   return Array.from(groups, ([value, sources]) => ({ value, sources }))
 }
 
-type PostingReference = { residency_year: string | null; posting?: string | null; elective?: string; institution?: string }
+type PostingReference = { department?: string | null; residency_year: string | null; posting?: string | null; elective?: string; institution?: string }
+
+export function corePostingParts(row: PostingReference) {
+  const label = row.posting?.trim() || ''
+  if (row.institution) return { institution: row.institution, name: label.slice(row.institution.length).trim() }
+  const legacy = label.match(/^([A-Z][A-Z0-9-]*)\s+(.+)$/)
+  return legacy ? { institution: legacy[1], name: legacy[2] } : { institution: '', name: label }
+}
 
 export function postingReferenceYears(rows: PostingReference[]): string[] {
   return [...new Set(rows.map((row) => row.residency_year?.trim()).filter((year): year is string => !!year))].sort()
@@ -127,5 +134,6 @@ export function postingReferenceYears(rows: PostingReference[]): string[] {
 
 export function matchesPostingReference(row: PostingReference, year: string, query: string): boolean {
   const name = row.elective !== undefined ? `${row.institution || ''} ${row.elective}` : row.posting || ''
-  return (!year || row.residency_year?.trim() === year) && name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+  return (!year || row.residency_year?.trim() === year) && [name, row.department].some(value =>
+    value?.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
 }

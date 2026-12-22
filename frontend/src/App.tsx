@@ -689,7 +689,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             const tip = remark || indicator || savedIssues.length ? `${blockId}-details` : undefined
             const editable = !!start && canEdit
             const movable = editable && !interrupted
-            const match = matchesPosting?.(value, status)
+            const match = matchesPosting?.(value, status, display.catalogueSource)
             const blockClass = `posting-value ${category}${match === false ? ' muted-posting' : ''}`
             const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
             const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark,
@@ -814,6 +814,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [dragging, setDragging] = useState(false)
   const { view, page, visit } = useWorkspace(file)
   const [query, setQuery] = useState('')
+  const [department, setDepartment] = useState('')
   const [institution, setInstitution] = useState('')
   const [posting, setPosting] = useState('')
   const [level, setLevel] = useState('')
@@ -902,18 +903,22 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const rawReviews = useSyncExternalStore(subscribeToReviews, reviewSnapshot)
   const savedReviews = useMemo(() => readScheduleReviews(rawReviews), [rawReviews])
   const resolution = !busy && !savedReviews.error && selectedLabels?.signature === savedReviews.signature ? selectedLabels.data : undefined
-  const choices = scheduleChoices(workbook?.postings, institution, posting)
+  const choices = scheduleChoices(workbook?.postings, institution, posting, department)
   const { matchesPosting } = choices
   const filtered = !!(query || selectedLevel || requestFilter || matchesPosting)
   const assigned = filterAssignedResidents(workbook?.residents ?? [], draftState.draft, resolution, matchesPosting)
   const matchingResidents = assigned.filter(resident =>
     (!selectedLevel || residentLevel(resident) === selectedLevel) && matchesResident(query, resident.name, resident.mcr))
   const scheduleResidents = filterRequestResidents(matchingResidents, draftState.draft, requestFilter)
+  function clearLocationFilters() {
+    setInstitution('')
+    setDepartment('')
+  }
   function clearFilters() {
     setQuery('')
     setLevel('')
     setRequestSelection(null)
-    setInstitution('')
+    clearLocationFilters()
     setPosting('')
   }
   function clearScheduleSearch() {
@@ -930,7 +935,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     if (selectedLevel && residentLevel(resident) !== selectedLevel) setLevel('')
     if (requestFilter && !requestSummary(resident, draftState.draft).counts[requestFilter]) setRequestSelection(null)
     if (!assigned.includes(resident)) {
-      setInstitution('')
+      clearLocationFilters()
       setPosting('')
     }
     setFocusSource({ ...source })
@@ -1063,7 +1068,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     {!workbook?.residents.length ? <p>No resident rows were found for this planning year.</p>
       : !assigned.length ? <>
         <strong>No assignments found</strong>
-        <p>No residents are assigned to {posting || 'a posting'}{institution && ` at ${institution}`} from Jul {workbook.target_year} to Jun {workbook.target_year + 1}.</p>
+        <p>No residents are assigned to {posting || 'a posting'}{department && ` in ${department}`}{institution && ` at ${institution}`} from Jul {workbook.target_year} to Jun {workbook.target_year + 1}.</p>
       </> : <>
         <strong>No residents match these filters</strong>
         <p>Try a different resident name or residency year{requestFilter && ', or change the request outcome'}.</p>
@@ -1079,9 +1084,13 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       <option value="">{posting === leaveFilter ? 'Not applicable' : 'All institutions'}</option>
       {!openingWorkbook && choices.institutions.map(item => <option key={item}>{item}</option>)}
     </select></label>
+    <label className="schedule-posting">Department<select value={openingWorkbook ? '' : department} disabled={busy || !choices.departments.length} onChange={event => setDepartment(event.target.value)}>
+      <option value="">{posting === leaveFilter ? 'Not applicable' : choices.departments.length ? 'All departments' : 'No departments recorded'}</option>
+      {!openingWorkbook && choices.departments.map(item => <option key={item}>{item}</option>)}
+    </select></label>
     <label className="schedule-posting">Posting<select value={openingWorkbook ? '' : posting} disabled={busy} onChange={event => {
       setPosting(event.target.value)
-      if (event.target.value === leaveFilter) setInstitution('')
+      if (event.target.value === leaveFilter) clearLocationFilters()
     }}>
       <option value="">All postings</option>
       {!openingWorkbook && choices.postings.map(item => <option key={item}>{item}</option>)}
