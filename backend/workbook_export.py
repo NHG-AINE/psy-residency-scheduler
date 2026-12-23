@@ -222,9 +222,17 @@ def _notes(person):
     return '\n\n'.join(result), unmet, missed_requests
 
 
-def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False, remarks=None):
+def _remove_note_shape(vml, coord):
+    row = int(re.search(r'\d+$', coord)[0]) - 1
+    col = column_index_from_string(re.match(r'[A-Z]+', coord)[0]) - 1
+    def remove_shape(shape):
+        return '' if 'ObjectType="Note"' in shape[0] and re.search(rf'<(?:\w+:)?Row>{row}</.*?<(?:\w+:)?Column>{col}</', shape[0], re.S) else shape[0]
+    return re.sub(r'<(?:\w+:)?shape\b.*?</(?:\w+:)?shape>', remove_shape, vml, flags=re.S)
+
+
+def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False, remarks=None, hidden=()):
     rel_path = posixpath.join(posixpath.dirname(sheet_path), '_rels', posixpath.basename(sheet_path) + '.rels')
-    if not notes and not remarks and not (replace and rel_path in parts):
+    if not notes and not remarks and not ((replace or hidden) and rel_path in parts):
         return sheet_xml
     rel_xml = parts.get(rel_path, f'<Relationships xmlns="{REL}"></Relationships>')
     relationships = ET.fromstring(rel_xml)
@@ -249,6 +257,9 @@ def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False, remarks=No
     if threaded_rel is not None:
         threaded_path = path(threaded_rel)
         threaded = parts[threaded_path]
+        if hidden:
+            threaded = re.sub(r'<(?:\w+:)?threadedComment\b(?=[^>]*\bref="([^"]+)")[^>]*>.*?</(?:\w+:)?threadedComment>',
+                              lambda m: '' if m[1] in hidden else m[0], threaded, flags=re.S)
         for coord, note in notes.items():
             pattern = rf'<(?:\w+:)?threadedComment\b(?=[^>]*\bref="{coord}")[^>]*>.*?</(?:\w+:)?threadedComment>'
             match = re.search(pattern, threaded, re.DOTALL)
@@ -259,6 +270,8 @@ def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False, remarks=No
                     replacement = _append(replacement, 'text', escape(prefix + note))
                 threaded = threaded[:match.start()] + replacement + threaded[match.end():]
         parts[threaded_path] = threaded
+    if not notes and comment_rel is None and not replace:
+        return sheet_xml
     # New part names avoid collisions with any workbook objects already present.
     def fresh(directory, suffix):
         return next(f'xl/{directory}/draft{i}.{suffix}' for i in range(1, 2002) if f'xl/{directory}/draft{i}.{suffix}' not in parts)
@@ -281,6 +294,9 @@ def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False, remarks=No
                       f'<v:shapetype xmlns:v="{VML}" xmlns:o="{OFFICE}" id="_x0000_t202" coordsize="21600,21600" '
                       'o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/>'
                       '<v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>')
+    for coord in existing_notes.keys() & hidden:
+        vml = _remove_note_shape(vml, coord)
+        comments = re.sub(rf'<(?:\w+:)?comment\b(?=[^>]*\bref="{coord}")[^>]*>.*?</(?:\w+:)?comment>', '', comments, flags=re.S)
     shape_id = max([1025, *[int(n) for n in re.findall(r'_x0000_s(\d+)', vml)]])
     for coord, note in notes.items():
         if coord in existing_notes:
@@ -308,11 +324,7 @@ def _add_notes(parts, sheet_path, sheet_xml, notes, *, replace=False, remarks=No
                     replacement = ET.tostring(comment, encoding='unicode')
                     if not body:
                         replacement = ''
-                        row = int(re.search(r'\d+$', coord)[0]) - 1
-                        col = column_index_from_string(re.match(r'[A-Z]+', coord)[0]) - 1
-                        def remove_shape(shape):
-                            return '' if 'ObjectType="Note"' in shape[0] and re.search(rf'<(?:\w+:)?Row>{row}</.*?<(?:\w+:)?Column>{col}</', shape[0], re.S) else shape[0]
-                        vml = re.sub(r'<(?:\w+:)?shape\b.*?</(?:\w+:)?shape>', remove_shape, vml, flags=re.S)
+                        vml = _remove_note_shape(vml, coord)
                     comments = comments[:match.start()] + replacement + comments[match.end():]
                     continue
             if note and note in ''.join(existing_notes[coord].itertext()):
@@ -393,6 +405,36 @@ def _filter_rows(xml, residents, rows):
         return tag if row in visible else tag[:-1] + ' hidden="1">'
 
     return re.sub(r"""<(?:\w+:)?row\b[^>]*\sr\s*=\s*["'](\d+)["'][^>]*>""", update, xml)
+
+
+def _hidden_cells(annual, keys):
+    if keys is None or keys == []:
+        return set()
+    cells = {f"{resident['source']['row']}:{month['month']}": f"{month['source']['column']}{resident['source']['row']}"
+             for resident in annual['residents'] for month in annual['months']}
+    if not isinstance(keys, list) or any(not isinstance(key, str) or key not in cells for key in keys):
+        raise WorkbookError('Filtered months do not match the uploaded worksheet.')
+    return {cells[key] for key in keys}
+
+
+def _remove_merges(xml, merges, count):
+    if merges:
+        xml = re.sub(r'<(?:\w+:)?mergeCell\b(?=[^>]*\bref="([^"]+)")[^>]*/>',
+                     lambda match: '' if match[1] in merges else match[0], xml)
+        count -= len(merges)
+        xml = re.sub(r'(<(?:\w+:)?mergeCells\b[^>]*\bcount=")[^"]*', rf'\g<1>{count}', xml, count=1)
+        if not count:
+            xml = re.sub(r'<(?:\w+:)?mergeCells\b[^>]*>\s*</(?:\w+:)?mergeCells>', '', xml)
+    return xml
+
+
+def _clear_hidden_cells(xml, sheet, hidden, unmerged):
+    ranges = sheet.merged_cells.ranges
+    merges = {str(area) for area in ranges if str(area) not in unmerged
+              and all(f'{get_column_letter(col)}{row}' in hidden for row, col in area.cells)}
+    xml = _remove_merges(xml, merges, len(ranges) - len(unmerged))
+    return re.sub(r'<(?:\w+:)?c\b(?=[^>]*\br="([^"]+)")[^>]*?(?:/>|>.*?</(?:\w+:)?c>)',
+                  lambda match: '' if match[1] in hidden else match[0], xml, flags=re.S)
 
 
 def export_workbook(content, target_year, draft, breakdown=None, remarks=None, row_filter=None):
@@ -476,9 +518,7 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                             raise WorkbookError('A generated posting overlaps a preserved merged note.')
                         if sheet[coord].style_id == 0:
                             inherited_style = anchor.style_id
-                        if str(merged) not in unmerged:
-                            xml = re.sub(rf'<(?:\w+:)?mergeCell\b(?=[^>]*\bref="{merged}")[^>]*/>', '', xml, count=1)
-                            unmerged.add(str(merged))
+                        unmerged.add(str(merged))
                     xml = _set_cell(xml, coord, label, style=inherited_style)
                     if inherited_style is not None:
                         inherited_styles[coord] = inherited_style
@@ -505,11 +545,7 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                 if unmet:
                     styles, red = _red_style(styles, sheet[coord].style_id)
                     xml = _set_cell(xml, coord, style=red)
-            if unmerged:
-                count = len(sheet.merged_cells.ranges) - len(unmerged)
-                xml = re.sub(r'(<(?:\w+:)?mergeCells\b[^>]*\bcount=")[^"]*', rf'\g<1>{count}', xml, count=1)
-                if count == 0:
-                    xml = re.sub(r'<(?:\w+:)?mergeCells\b[^>]*>\s*</(?:\w+:)?mergeCells>', '', xml)
+            xml = _remove_merges(xml, unmerged, len(sheet.merged_cells.ranges))
             # The parts dictionary stays bytes except for the handful of XML parts changed here.
             touched = {sheet_path: xml, 'xl/styles.xml': styles}
             for name in ['[Content_Types].xml', *[n for n in parts if n.endswith('.vml') or re.search(r'/comments[^/]*\.xml$', n) or '/comments/' in n or '/threadedComments/' in n]]:
@@ -517,6 +553,7 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                     touched[name] = parts[name].decode('utf-8')
             before = {name: parts[name].decode('utf-8') for name in touched if name in parts}
             filtered_sheet = row_filter['sheet'] if row_filter is not None else None
+            breakdown_sheet, breakdown_months = sheet.title, workbook['months']
             if row_filter is not None and not any(s['sheet'] == filtered_sheet for s in workbook['annual_sheets']):
                 raise WorkbookError('Filtered worksheet does not match the uploaded workbook.')
             for annual in workbook['annual_sheets']:
@@ -538,16 +575,25 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                     continue
                 path = worksheet_path(book, rels, title)
                 worksheet = touched.get(path) or parts[path].decode('utf-8')
+                hidden = set()
                 if title == filtered_sheet:
                     worksheet = _filter_rows(worksheet, annual['residents'], row_filter['rows'])
-                if changes or requests:
+                    if row_filter.get('filteredBreakdown'):
+                        breakdown_sheet, breakdown_months = title, annual['months']
+                    hidden = _hidden_cells(annual, row_filter.get('hidden'))
+                    if hidden:
+                        worksheet = _clear_hidden_cells(worksheet, original[title], hidden, unmerged if title == sheet.title else set())
+                        for coord in hidden:
+                            changes.pop(coord, None)
+                            requests.pop(coord, None)
+                if changes or requests or hidden:
                     relation = posixpath.join(posixpath.dirname(path), '_rels', posixpath.basename(path) + '.rels')
                     if relation in parts:
                         touched[relation] = parts[relation].decode('utf-8')
-                    worksheet = _add_notes(touched, path, worksheet, requests, remarks=changes)
+                    worksheet = _add_notes(touched, path, worksheet, requests, remarks=changes, hidden=hidden)
                 touched[path] = worksheet
             if breakdown is not None:
-                _add_breakdown(touched, parts, book, rels, original, sheet.title, workbook['months'], breakdown)
+                _add_breakdown(touched, parts, book, rels, original, breakdown_sheet, breakdown_months, breakdown)
             output = BytesIO()
             with ZipFile(output, 'w') as result:
                 for info in archive.infolist():

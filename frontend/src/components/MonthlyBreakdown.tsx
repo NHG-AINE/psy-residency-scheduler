@@ -6,10 +6,12 @@ import type { DraftSchedule } from '../lib/draft-schedule'
 import type { HistoryEntry, RecordedCompletion } from '../lib/history-review'
 import CapacityDetails from './CapacityDetails'
 import { monthlyBreakdown } from '../lib/monthly-breakdown'
+import type { PostingMatcher } from '../lib/schedule-filters'
 
 export type BreakdownFilters = { year: string; expanded: string[] }
 
-export default function MonthlyBreakdown({ workbook, draft, entries, completions, filters, onChange }: {
+export default function MonthlyBreakdown({ workbook, draft, entries, completions, filters, onChange, matchesPosting }: {
+  matchesPosting?: PostingMatcher
   filters: BreakdownFilters; onChange: (next: BreakdownFilters) => void
   workbook: Workbook; draft: DraftSchedule | null; entries: HistoryEntry[]; completions?: RecordedCompletion[]
 }) {
@@ -23,7 +25,7 @@ export default function MonthlyBreakdown({ workbook, draft, entries, completions
   }, [expanded, year])
   const years = ['R1', 'R2', 'R3', 'R4', 'R5']
   const selectedYear = years.includes(year) ? year : 'R1'
-  const groups = useMemo(() => monthlyBreakdown(workbook, draft, entries, selectedYear, completions), [workbook, draft, entries, selectedYear, completions])
+  const groups = useMemo(() => monthlyBreakdown(workbook, draft, entries, selectedYear, completions, matchesPosting), [workbook, draft, entries, selectedYear, completions, matchesPosting])
   return <section className="workspace-panel monthly-breakdown" aria-labelledby="breakdown-heading">
     <div className="breakdown-toolbar"><div><h2 id="breakdown-heading">Monthly breakdown</h2><p className="muted">Jul {workbook.target_year} - Jun {workbook.target_year + 1} &middot; Postings count by requirement year. LOA, unallocated months, unresolved postings and older draft assignments without a requirement year count by resident cohort.</p></div>
       <label>Programme year<select value={selectedYear} onChange={(event) => { setCapacityFocus(null); onChange({ ...filters, year: event.target.value }) }}>{years.map((value) => <option key={value}>{value}</option>)}</select></label>

@@ -5,6 +5,7 @@ import type { CapacityOverflow, DraftSchedule } from './draft-schedule.ts'
 import type { HistoryEntry, RecordedCompletion } from './history-review.ts'
 import { draftPostings, draftResidentYear } from './draft-schedule.ts'
 import { postingCategory, postingDisplay, postingHistoryEntry } from './posting-blocks.ts'
+import type { PostingMatcher } from './schedule-filters.ts'
 
 type Counts = Record<string, number>
 export type BreakdownGroup = { key: string; label: string; counts: Counts; institutions: {
@@ -13,7 +14,7 @@ export type BreakdownGroup = { key: string; label: string; counts: Counts; insti
 
 const programmeYears = (value?: string | null): string[] => value?.toUpperCase().match(/\bR[1-5]\b/g) || []
 
-export function monthlyBreakdown(workbook: Workbook, draft: DraftSchedule | null, entries: HistoryEntry[], year = '', completions?: RecordedCompletion[]) {
+export function monthlyBreakdown(workbook: Workbook, draft: DraftSchedule | null, entries: HistoryEntry[], year = '', completions?: RecordedCompletion[], matchesPosting?: PostingMatcher) {
   const groupElectives = year === 'R2' || year === 'R5'
   const groups = new Map<string, BreakdownGroup>()
   const eligibleSites = new Set<BreakdownGroup['institutions'][number]>()
@@ -36,13 +37,14 @@ export function monthlyBreakdown(workbook: Workbook, draft: DraftSchedule | null
     return { group, site }
   }
   for (const row of workbook.postings.core) {
-    if (row.posting && (!year || programmeYears(row.residency_year).includes(year))) {
+    if (row.posting && (!year || programmeYears(row.residency_year).includes(year)) && (!matchesPosting || matchesPosting(row.posting, 'posting', row.source))) {
       eligibleSites.add(siteFor(row.posting, 'core').site)
     }
   }
   for (const row of workbook.postings.electives || []) {
-    if (!year || programmeYears(row.residency_year).includes(year)) {
-      eligibleSites.add(siteFor(`${row.institution} ${row.elective}`, 'elective').site)
+    const label = `${row.institution} ${row.elective}`
+    if ((!year || programmeYears(row.residency_year).includes(year)) && (!matchesPosting || matchesPosting(label, 'posting', row.source))) {
+      eligibleSites.add(siteFor(label, 'elective').site)
     }
   }
   const increment = (counts: Counts, month: string) => { counts[month] = (counts[month] || 0) + 1 }
@@ -53,6 +55,7 @@ export function monthlyBreakdown(workbook: Workbook, draft: DraftSchedule | null
     for (const posting of draftPostings(resident, draft, completions)) {
       if (!months.has(posting.month)) continue
       const display = postingDisplay([posting], 'catalogue', entries)
+      if (matchesPosting && !matchesPosting(display.label, posting.status, display.catalogueSource)) continue
       const displayCategory = postingCategory(display, posting.status)
       if (displayCategory === 'requirements_completed') continue
       const recognised = displayCategory === 'core' || displayCategory === 'elective'
