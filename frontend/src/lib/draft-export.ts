@@ -1,5 +1,7 @@
 import { apiFetch } from './auth.ts'
-import type { DraftSchedule } from './draft-schedule'
+import { draftPostings, type DraftSchedule } from './draft-schedule.ts'
+import { groupPostings, postingDisplay } from './posting-blocks.ts'
+import type { PostingMatcher } from './schedule-filters.ts'
 import { monthlyBreakdown } from './monthly-breakdown.ts'
 import type { PostingRemarks, Workbook } from './workbook'
 import type { HistoryReview, ReviewStore } from './history-review'
@@ -21,9 +23,21 @@ async function requestExport(path: string, form: FormData, signal?: AbortSignal)
 
 export async function exportCurrentWorkbook(file: File, workbook: Workbook, draft: DraftSchedule | null,
   labels: Pick<HistoryReview, 'entries' | 'completed_months'>, signal?: AbortSignal, remarks?: PostingRemarks,
-  rowFilter?: { sheet: string; rows: number[] }): Promise<{ blob: Blob; retainedResidents: string[] }> {
+  rowFilter?: { sheet: string; rows: number[] },
+  filter?: { workbook: Workbook; draft: DraftSchedule | null; labels: HistoryReview; matchesPosting: PostingMatcher; hide: boolean }
+): Promise<{ blob: Blob; retainedResidents: string[] }> {
+  // The selected year can differ from the latest year that receives the draft.
+  const selected = filter ?? { workbook, draft, labels }
+  const hidden = filter?.hide ? filter.workbook.residents.flatMap(resident =>
+    groupPostings(draftPostings(resident, filter.draft, filter.labels.completed_months),
+      remarks?.[filter.workbook.target_sheet ?? '']).flatMap(block => {
+      const display = postingDisplay(block, 'catalogue', filter.labels.entries)
+      return filter.matchesPosting(display.label, block[0].status, display.catalogueSource)
+        ? [] : block.map(({ month }) => `${resident.source.row}:${month}`)
+    })) : undefined
   const breakdown = Object.fromEntries(['R1', 'R2', 'R3', 'R4', 'R5'].map(year => [
-    year, monthlyBreakdown(workbook, draft, labels.entries, year, labels.completed_months).map(group => ({
+    year, monthlyBreakdown(selected.workbook, selected.draft, selected.labels.entries, year,
+      selected.labels.completed_months, filter?.matchesPosting).map(group => ({
       label: group.label, counts: group.counts,
       institutions: group.institutions.map(site => ({
         label: site.label, counts: site.counts,
@@ -35,7 +49,7 @@ export async function exportCurrentWorkbook(file: File, workbook: Workbook, draf
   form.append('originalFile', file)
   form.append('target_year', String(workbook.target_year))
   form.append('breakdown', JSON.stringify(breakdown))
-  if (rowFilter) form.append('row_filter', JSON.stringify(rowFilter))
+  if (rowFilter) form.append('row_filter', JSON.stringify({ ...rowFilter, hidden, filteredBreakdown: !!filter }))
   if (remarks) form.append('remarks', JSON.stringify(remarks))
   if (draft) form.append('draft', JSON.stringify({ ...draft, edit_baseline: undefined }))
   const response = await requestExport('/api/export', form, signal)

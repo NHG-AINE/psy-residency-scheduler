@@ -70,6 +70,32 @@ def reopen_request_export(outcome, assignments, *, july_note=None):
 
 
 class ExportTests(unittest.TestCase):
+    def test_posting_filter_clears_hidden_blocks_and_counts_the_selected_year(self):
+        content, draft = fixture()
+        title = 'Jul 2026 - Jun 2027'
+        original = load_workbook(BytesIO(content))
+        original[title].merge_cells('F4:G4')
+        original[title]['F4'].font = Font(bold=True)
+        original[title]['F4'].comment = Comment('Hidden posting note', 'Planner')
+        source = BytesIO()
+        original.save(source)
+        selection = {'sheet': title, 'rows': [4], 'hidden': ['4:2026-08', '4:2026-09'], 'filteredBreakdown': True}
+        breakdown = json.loads(EMPTY_BREAKDOWN)
+        breakdown['R2'] = [{'label': 'LOA', 'counts': {'2026-07': 1}, 'institutions': []}]
+        output, _ = export_workbook(source.getvalue(), 2027, draft, breakdown, row_filter=selection)
+        book = load_workbook(BytesIO(output))
+        sheet = book[title]
+        self.assertEqual(sheet['E4'].value, 'LOA')
+        self.assertNotIn('F4:G4', sheet.merged_cells)
+        for cell in sheet['F4:G4'][0]:
+            self.assertIsNone(cell.value)
+            self.assertIsNone(cell.comment)
+            self.assertFalse(cell.has_style)
+        self.assertEqual(book['Jul 2027 - Jun 2028']['H3'].value, 'Posting')
+        self.assertEqual(book['Jul 2027 - Jun 2028']['J3'].value, draft['residents'][0]['months'][3]['label'] + ' (Elective)')
+        self.assertIn(title, book['Monthly breakdown']['A1'].value)
+        self.assertEqual(book['Monthly breakdown']['B7'].value, 1)
+
     def test_filtered_export_hides_rows_but_reimports_the_full_draft(self):
         content, draft = fixture()
         title = 'Jul 2027 - Jun 2028'

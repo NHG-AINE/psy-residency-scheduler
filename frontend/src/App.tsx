@@ -300,7 +300,8 @@ function PlanningYear({ year, years = [], disabled = true, onYearChange, draft }
   </div>
 }
 
-function Schedule({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, exportSummary, emptyState, matchesPosting, onExport, onDiscard, onFind, exportError, focusSource, savedReviews, resolution, onLabels }: {
+function Schedule({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, exportSummary, emptyState, matchesPosting, hideNonmatching, onExport, onDiscard, onFind, exportError, focusSource, savedReviews, resolution, onLabels }: {
+  hideNonmatching: boolean
   residents: Resident[]; workbook: Workbook; year: number; years: number[]; onYearChange: (year: number) => void
   importLoading: boolean; exporting: ExcelExport | null; draftState: DraftState
   breakdownFilters: { filters: BreakdownFilters; onChange: (next: BreakdownFilters) => void }
@@ -352,12 +353,13 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   const loaLabel = pendingLoa > 1 ? `${pendingLoa} changes` : 'LOA'
   const history = useMemo(() => draftUndoHistory(visibleSaved), [visibleSaved])
   const cancelHiddenMove = useEffectEvent(() => {
-    if (editing.released && !editing.released.anchor.isConnected) editing.dismissDrop(false)
-    if (editing.returning && !editing.returning.anchor.isConnected) editing.finishReturn(editing.returning)
+    if (editing.released && (hideNonmatching || !editing.released.anchor.isConnected)) editing.dismissDrop(false)
+    if (hideNonmatching && editing.moving.current) editing.endKeyboardMove(false)
+    if (editing.returning && (hideNonmatching || !editing.returning.anchor.isConnected)) editing.finishReturn(editing.returning)
     const operation = undoOperation.current
     if (operation && (loading || draft !== operation.draft || !operation.row.isConnected)) operation.finish()
   })
-  useLayoutEffect(() => { cancelHiddenMove() }, [residents, draft, loading, editing.released, editing.returning])
+  useLayoutEffect(() => { cancelHiddenMove() }, [residents, draft, loading, hideNonmatching, editing.released, editing.returning])
   useLayoutEffect(() => () => undoOperation.current?.finish(false), [])
   useLayoutEffect(() => () => undoValidation.current?.abort(), [workbook, draft, savedReviews, exporting])
   const moveSource = (editing.move ?? editing.released)?.from.source
@@ -661,6 +663,8 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             const status = block[0].status
             const display = postingDisplay(block, 'catalogue', resolution?.entries)
             const value = display.label
+            const match = matchesPosting?.(value, status, display.catalogueSource)
+            if (hideNonmatching && match === false) return <td key={block[0].month} colSpan={block.length} aria-label="Hidden by filter" />
             const category = postingCategory(display, status)
             const classification = category === 'requirements_completed' ? '' : ` - ${postingCategoryLabels[category]}`
             const qualifiers = display.markers.filter((marker) => marker !== 'Elective')
@@ -688,8 +692,8 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             const remark = remarks[postingRemarkKey(resident.source, cell.start)] ?? ''
             const tip = remark || indicator || savedIssues.length ? `${blockId}-details` : undefined
             const editable = !!start && canEdit
-            const movable = editable && !interrupted
-            const match = matchesPosting?.(value, status, display.catalogueSource)
+            // Moving a block can also rearrange or preview its hidden neighbours.
+            const movable = editable && !interrupted && !hideNonmatching
             const blockClass = `posting-value ${category}${match === false ? ' muted-posting' : ''}`
             const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
             const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark,
@@ -763,7 +767,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
       disabled={!canEdit || checkingUndo || !!undo} latestOnly={!!pendingLoa}
       status={checkingUndo ? 'Checking which later changes can be kept…' : undoError?.draft === draft ? undoError.message : undefined} />}
     <div ref={breakdown} hidden={draftState.busy}>
-      {!loading && <MonthlyBreakdown key={year} workbook={workbook} draft={draft} {...breakdownFilters}
+      {!loading && <MonthlyBreakdown key={year} workbook={workbook} draft={draft} {...breakdownFilters} matchesPosting={matchesPosting}
         entries={resolution?.entries || []} completions={resolution?.completed_months} />}
     </div>
   </>
@@ -817,6 +821,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [department, setDepartment] = useState('')
   const [institution, setInstitution] = useState('')
   const [posting, setPosting] = useState('')
+  const [hideNonmatching, setHideNonmatching] = useState(false)
   const [level, setLevel] = useState('')
   const [sessionId, setSessionId] = useState(0)
   const [focusSource, setFocusSource] = useState<Source | null>(null)
@@ -869,6 +874,10 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       const reviews = readReviewStore(window.localStorage)
       if (reviews.error) throw new Error(reviews.error)
       if (kind === 'current') {
+        if (matchesPosting && !resolution) throw new Error('Wait for posting labels to load before exporting a filtered schedule.')
+        const postingFilter = matchesPosting && resolution
+          ? { workbook, draft: draftState.draft, labels: resolution, matchesPosting, hide: hideNonmatching }
+          : undefined
         const cached = workbookYears.current.get(latest)
         const labels = cached && scheduleLabels.current.get(cached)
         const target = cached
@@ -880,7 +889,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           filtered && workbook.target_sheet ? {
             sheet: workbook.target_sheet,
             rows: scheduleResidents.flatMap(({ source }) => source.row === undefined ? [] : [source.row]),
-          } : undefined)
+          } : undefined, postingFilter)
         if (current()) downloadWorkbook(blob, originalFile.name, latest, draft ? 'Draft' : 'Current')
       } else {
         const year = latest + 1
@@ -903,8 +912,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const rawReviews = useSyncExternalStore(subscribeToReviews, reviewSnapshot)
   const savedReviews = useMemo(() => readScheduleReviews(rawReviews), [rawReviews])
   const resolution = !busy && !savedReviews.error && selectedLabels?.signature === savedReviews.signature ? selectedLabels.data : undefined
-  const choices = scheduleChoices(workbook?.postings, institution, posting, department)
+  const choices = useMemo(() => scheduleChoices(workbook?.postings, institution, posting, department), [workbook, institution, posting, department])
   const { matchesPosting } = choices
+  if (!matchesPosting && hideNonmatching) setHideNonmatching(false)
   const filtered = !!(query || selectedLevel || requestFilter || matchesPosting)
   const assigned = filterAssignedResidents(workbook?.residents ?? [], draftState.draft, resolution, matchesPosting)
   const matchingResidents = assigned.filter(resident =>
@@ -1095,6 +1105,11 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       <option value="">All postings</option>
       {!openingWorkbook && choices.postings.map(item => <option key={item}>{item}</option>)}
     </select></label>
+    {matchesPosting && !openingWorkbook && <label className="flex min-h-10 cursor-pointer items-center gap-2 text-primary pointer-coarse:min-h-11">
+      <input type="checkbox" className="size-4 cursor-pointer accent-primary outline-offset-4" disabled={busy || !!exporting}
+        checked={hideNonmatching} onChange={event => setHideNonmatching(event.target.checked)} />
+      Hide other postings
+    </label>}
     {!openingWorkbook && <RequestOutcomeFilter draft={draftState.draft} selected={requestFilter} onChange={selectRequestFilter} disabled={busy} />}
   </>
   const filters = <div className="search-toolbar schedule-filters">
@@ -1175,7 +1190,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           focusSource={focusSource} exportError={exportError && exportError.file === file && exportError.draft === (draftState.savedResult?.data ?? null) ? exportError.message : undefined}
           onExport={(kind) => void downloadExcel(kind)} onDiscard={discardSavedDraft} onFind={findInSchedule}
           exportSummary={filtered ? `Showing ${scheduleResidents.length} of ${workbook.residents.length} ${workbook.residents.length === 1 ? 'resident' : 'residents'}`
-            + (scheduleResidents.length < workbook.residents.length ? '. Other rows are hidden.' : '') : undefined}
+            + (hideNonmatching ? ' · Matching postings only' : scheduleResidents.length < workbook.residents.length ? '. Other rows are hidden.' : '') : undefined}
+          hideNonmatching={hideNonmatching}
           filters={filters} matchesPosting={matchesPosting} emptyState={emptyState}
         /> : busy && <><span className="sr-only" role="status">Loading workbook data</span><Skeleton /></>}
         {workbook && views.filter(item => item !== 'Schedule').map(item =>
