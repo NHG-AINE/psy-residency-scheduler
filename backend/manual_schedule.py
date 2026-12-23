@@ -5,7 +5,7 @@ from datetime import date
 from itertools import groupby
 
 if __package__:
-    from .cluster_coverage import cluster_coverage
+    from .cluster_coverage import CLUSTERS, cluster_coverage
     from .request_preferences import grouped_request_outcomes, placement_fulfils_request, resolve_requests
     from .requirement_ledger import _allocation, _summaries, source_key
     from .history_review import evaluate_review
@@ -13,7 +13,7 @@ if __package__:
     from .scheduler_inputs import prepare_scheduler_inputs
     from .workbook_import import match_posting, month_number, normalized_posting_label
 else:
-    from cluster_coverage import cluster_coverage
+    from cluster_coverage import CLUSTERS, cluster_coverage
     from request_preferences import grouped_request_outcomes, placement_fulfils_request, resolve_requests
     from requirement_ledger import _allocation, _summaries, source_key
     from history_review import evaluate_review
@@ -84,7 +84,8 @@ def _training_issues(person, before, after, selected, options, carryforward):
                       f"{req['remaining_months']} {'month' if req['remaining_months'] == 1 else 'months'} left.")
               for key, req in current.items() if not req.get("alternative") and req["remaining_months"] and
               (req["remaining_months"] > old[key]["remaining_months"] or key in touched)]
-    for cluster in old_clusters:
+    completed_r4 = all(not req["remaining_months"] for req in current.values() if req["requirement_year"] == "R4")
+    for cluster in (CLUSTERS if selected and completed_r4 else old_clusters):
         if cluster not in new_clusters:
             issues.append(warning(f"{cluster} exposure is outstanding. All three clusters are required by the end of R4."))
     return issues
@@ -335,7 +336,7 @@ def review_manual_change(workbook, store, draft, change):
                 for month, source in zip(entry["months"], entry["sources"]):
                     resolved[(month["month"], source_key(source))] = target
         row = {"source": raw["source"], "name": raw["name"], "mcr": raw["mcr"], "recorded_year": raw.get("residency_year"),
-               "months": _uploaded_months(raw, options, resolved), "carryforward": []}
+               "months": _uploaded_months(raw, options, resolved), "carryforward": [], "manual_only": True}
         row["requests"] = grouped_request_outcomes(_requests(person, row["months"], [], prepared, options))
         result["residents"].append(row)
     before = deepcopy(row["months"])

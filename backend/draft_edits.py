@@ -473,6 +473,26 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
         offset += length
 
     if manual_move:
+        # A manual override on another row must not disable progression checks.
+        if "route" in person:
+            roster = [p for p in prepared["residents"] if draft_source_key(p["source"]) == source]
+
+            def feasible(row):
+                plan = deepcopy(row)
+                for month in plan["months"]:
+                    if month.get("interrupted"):
+                        month.update(status="posting", target=month["interrupted"])
+                    if month["status"] == "posting" and not month.get("target"):
+                        return False
+                check = draft_schedule(workbook, store, max_seconds=10, fixed={source: plan},
+                                       prepared={**prepared, "residents": roster})
+                if check["status"] not in {"feasible", "infeasible"}:
+                    raise ValueError("The change could not be validated. Check the workbook and try again.")
+                return check["status"] == "feasible"
+
+            # Keep manually incomplete plans editable through the warning path.
+            if not feasible(person) and feasible(original):
+                return blocked("hard_constraint", _explain_conflict(prepared, person, original, moved))
         return review_manual_move(workbook, draft, original, person, prepared)
     result = draft_schedule(workbook, store, max_seconds=10, fixed=fixed, prepared=prepared)
     if result["status"] == "infeasible":
