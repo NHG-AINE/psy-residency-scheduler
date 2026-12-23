@@ -5,9 +5,11 @@ from openpyxl import load_workbook
 
 from manual_schedule import review_manual_change
 from scheduler import draft_schedule
-from tests.test_r1_solver import STORE
+from draft_edits import validate_draft_change
+from tests.test_r1_solver import STORE, r1_book
 from tests.test_requirement_ledger import resident
 from tests.test_r3_rules import r3_book
+from tests.test_r4_rules import r4_book
 from tests.test_r5_rules import r5_book
 from tests.test_workbook_import import structured_workbook_bytes
 from workbook_export import export_workbook
@@ -15,6 +17,47 @@ from workbook_import import parse_workbook, prepare_year
 
 
 class ManualScheduleTests(unittest.TestCase):
+    def test_completing_r4_without_the_last_cluster_warns_on_an_uploaded_row(self):
+        workbook = r4_book()
+        row = workbook["residents"][0]
+        for index, label in enumerate(["TTSH Inpatient Psychiatry", "IMH Forensic Psychiatry", "IMH Emergency Psychiatry"]):
+            for month in row["postings"][index * 3:index * 3 + 3]:
+                month.update(status="posting", value=label)
+        liaison = next(o for o in workbook["postings"]["core"] if o["posting"] == "TTSH Consultation Liaison Psychiatry")
+        result = review_manual_change(workbook, STORE, None, {
+            "resident": row["source"], "start": "2028-04", "through": "2028-06",
+            "action": "posting", "offering": liaison["source"],
+        })
+        self.assertTrue(any("NUHS exposure" in issue["message"] for issue in result["draft"]["edit_warnings"]))
+
+    def test_leave_on_another_row_does_not_disable_r1_progression(self):
+        workbook = r1_book(2)
+        draft = draft_schedule(workbook, STORE)
+        first, second = draft["residents"]
+        edited = review_manual_change(workbook, STORE, draft, {
+            "resident": first["source"], "start": "2027-07", "through": "2027-07", "action": "loa",
+        })["draft"]
+        review = validate_draft_change(workbook, STORE, edited, {
+            "resident": second["source"], "kind": "insert", "start": "2028-01",
+            "destination": "2027-07", "side": "before",
+        })
+        self.assertEqual(review["issues"][0]["code"], "hard_constraint")
+        self.assertIsNone(review["draft"])
+
+    def test_export_edit_on_skipped_row_preserves_unplanned_months(self):
+        content = structured_workbook_bytes()
+        workbook = parse_workbook(content)
+        source = workbook["residents"][0]["source"]
+        draft = {"status": "feasible", "cutoff": "2027-06", "residents": []}
+        edited = review_manual_change(workbook, STORE, draft, {
+            "resident": source, "start": "2027-07", "through": "2027-07", "action": "loa",
+        })["draft"]
+        output, _ = export_workbook(content, 2027, edited)
+        original = load_workbook(BytesIO(content))[source["sheet"]]
+        changed = load_workbook(BytesIO(output))[source["sheet"]]
+        self.assertEqual(changed["G3"].value, "LOA")
+        self.assertEqual([cell.value for cell in changed["H3:R3"][0]], [cell.value for cell in original["H3:R3"][0]])
+
     def test_range_leave_across_two_generated_blocks_rechecks_training_and_requests(self):
         workbook = r5_book()
         source = workbook["residents"][0]["source"]

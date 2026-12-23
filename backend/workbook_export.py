@@ -529,6 +529,8 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                             "value": month['label'], "offering": (month.get('target') or {}).get('source')
                         }}, {"residents": [resident], "months": workbook["months"]}, catalogue)[coord]
                         continue
+                    if person.get('manual_only'):
+                        continue  # This row was skipped during generation. Keep untouched workbook cells.
                     if month['status'] not in {'posting', 'loa', 'outside_draft_scope', 'requirements_completed'}:
                         raise WorkbookError('Invalid draft month status.')
                     old = next(m for m in resident['postings'] if m['month'] == month['month'])
