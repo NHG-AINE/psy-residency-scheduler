@@ -1105,12 +1105,12 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       <option value="">All postings</option>
       {!openingWorkbook && choices.postings.map(item => <option key={item}>{item}</option>)}
     </select></label>
+    {!openingWorkbook && <RequestOutcomeFilter draft={draftState.draft} selected={requestFilter} onChange={selectRequestFilter} disabled={busy} />}
     {matchesPosting && !openingWorkbook && <label className="flex min-h-10 cursor-pointer items-center gap-2 text-primary pointer-coarse:min-h-11">
       <input type="checkbox" className="size-4 cursor-pointer accent-primary outline-offset-4" disabled={busy || !!exporting}
         checked={hideNonmatching} onChange={event => setHideNonmatching(event.target.checked)} />
       Hide other postings
     </label>}
-    {!openingWorkbook && <RequestOutcomeFilter draft={draftState.draft} selected={requestFilter} onChange={selectRequestFilter} disabled={busy} />}
   </>
   const filters = <div className="search-toolbar schedule-filters">
       <SearchField id="resident-search" label="Search residents" placeholder="Name or MCR" value={openingWorkbook ? '' : query} disabled={busy} onChange={setQuery} />
