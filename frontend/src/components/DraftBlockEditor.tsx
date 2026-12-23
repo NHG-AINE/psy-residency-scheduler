@@ -1,11 +1,13 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { useDialogBackdrop } from '../lib/use-dialog-backdrop'
-import { draftContinuationText, draftPostingChoices, draftSwapOutcome, monthRanges } from '../lib/draft-schedule'
-import type { DraftChangeIssue, DraftChangeResult, DraftEditOption, RequestOutcome } from '../lib/draft-schedule'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { dragMonthRange, gripMonthAt, gripRange, nearestMonth } from '../lib/month-range-drag'
+import type { HeldMonthControl, MonthSelectionStore } from '../lib/month-range-drag'
+import './ScheduleEditor.css'
+import { draftPostingChoices, draftSwapOutcome, monthRanges } from '../lib/draft-schedule'
+import type { DraftChangeIssue, DraftChangeResult, DraftEditOption } from '../lib/draft-schedule'
+import type { ManualChange, ManualReview } from '../lib/manual-schedule'
 import type { DraftBlock } from '../lib/use-draft-block-editing'
 import { monthLabel, sameSource } from '../lib/workbook'
 import type { Source } from '../lib/workbook'
-import { RequestOutcomeDetails } from './RequestDetails'
 import { draftWarningLines } from '../lib/draft-warning-copy'
 
 function positionPanel(panel: HTMLElement, anchor: HTMLElement) {
@@ -27,6 +29,24 @@ function DraftIssueMessages({ issues }: { issues: DraftChangeIssue[] }) {
   return <ul className="draft-issue-list">
     {lines.map((line, index) => <li key={index} className={line.severity}>{text(line)}</li>)}
   </ul>
+}
+
+function EditorWarnings({ issues }: { issues: DraftChangeIssue[] }) {
+  const training = issues.filter(issue => issue.code === 'incomplete_training')
+  const capacity = issues.filter(issue => issue.code === 'capacity_overflow')
+  const other = issues.filter(issue => issue.code !== 'incomplete_training' && issue.code !== 'capacity_overflow')
+  return [
+    { title: 'Training gaps', items: training },
+    { title: 'Capacity exceeded', items: capacity },
+    { title: 'Other effects', items: other },
+  ].map(({ title, items }) => items.length > 0 && <div className="schedule-editor-warning" key={title}>
+    <strong>{title}</strong>
+    <DraftIssueMessages issues={items.slice(0, 1)} />
+    {items.length > 1 && <details>
+      <summary>{items.length - 1} more</summary>
+      <DraftIssueMessages issues={items.slice(1)} />
+    </details>}
+  </div>)
 }
 
 export function DraftMoveFeedback({ anchor, kind, checking, preview, proposal, crossesCutoff, onApply, onDismiss }: {
@@ -84,103 +104,211 @@ export function DraftMoveFeedback({ anchor, kind, checking, preview, proposal, c
   </div>
 }
 
-export default function DraftBlockEditor({ block, options, current, years, checking, canApply, issues, onSelect, onLeave, onApply, onClose }: {
-  block: DraftBlock & { request?: RequestOutcome; warnings: DraftChangeIssue[] }
-  options: DraftEditOption[]; current?: Source; years: string; checking: boolean; canApply: boolean
-  issues: DraftChangeIssue[]; onSelect: (option: DraftEditOption | null) => void; onApply: (text: string, change: boolean) => void; onClose: () => void
-  onLeave: (from: string, through: string) => void
+export function ScheduleRangeSelection({ selection, dates, months, onHold }: {
+  selection: MonthSelectionStore; dates: string[]; months: string[]; onHold: (held: HeldMonthControl | null) => void
+}) {
+  const { range, held } = useSyncExternalStore(selection.subscribe, selection.snapshot)
+  const included = months.filter(month => month >= range[0] && month <= range[1])
+  if (!included.length) return null
+  const first = included.includes(range[0])
+  const last = included.includes(range[1])
+  const heldEdge = held?.edge && (range[0] < held.anchor ? 'first' : range[1] > held.anchor ? 'last' : held.edge)
+  return <div className="schedule-edit-selection" data-first={first} data-last={last}
+    data-flipped={heldEdge !== held?.edge || undefined} data-year-end={range[1] === dates.at(-1) || undefined} style={{
+    left: `${months.indexOf(included[0]) / months.length * 100}%`,
+    right: `${(months.length - months.indexOf(included.at(-1)!) - 1) / months.length * 100}%`,
+  }}>{(['first', 'last'] as const).map(edge => (edge === 'first' ? first : last) &&
+    <button key={edge} type="button" className={`schedule-edit-grip ${edge}`} data-held={heldEdge === edge || undefined}
+      aria-label={edge === 'first' ? 'Adjust first month' : 'Adjust last month'}
+      onPointerDown={event => {
+        const row = event.currentTarget.closest('tr')
+        if (!row) return
+        // Keep the month boundaries fixed if the grip is grabbed during entry.
+        for (const animation of row.closest('.schedule-editor-layout')?.getAnimations() ?? []) animation.finish()
+        const cells = [...row.querySelectorAll<HTMLTableCellElement>('[data-posting-month]')]
+        const points = cells.flatMap(cell => {
+          const rect = cell.getBoundingClientRect()
+          const start = dates.indexOf(cell.dataset.postingMonth!)
+          return dates.slice(start, start + cell.colSpan).map((month, index) => ({
+            month, x: rect.left + rect.width * (index + .5) / cell.colSpan,
+          }))
+        })
+        const initial = points.find(point => point.month === range[edge === 'first' ? 0 : 1])
+        const anchor = range[edge === 'first' ? 1 : 0]
+        const fixed = points.find(point => point.month === anchor)
+        if (!initial || !fixed) return
+        const grid = row.closest('.schedule')
+        const scrollLeft = grid?.scrollLeft ?? 0
+        const startX = event.clientX
+        const cancel = dragMonthRange(event, row, {
+          monthAt: x => gripMonthAt(points, edge, initial, fixed, startX, x + (grid?.scrollLeft ?? 0) - scrollLeft),
+          update: month => selection.select(gripRange(dates, edge, anchor, month)),
+          onDrag: active => onHold(active ? { edge, anchor } : null),
+          onCancel: () => selection.select(range),
+        })
+        if (cancel) selection.trackDrag(cancel)
+      }}
+      onKeyDown={event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        event.preventDefault()
+        const index = edge === 'first' ? 0 : 1
+        const next = dates[dates.indexOf(range[index]) + (event.key === 'ArrowLeft' ? -1 : 1)]
+        if (!next) return
+        const grip = event.currentTarget
+        const row = grip.closest('tr')
+        const anchor = range[1 - index]
+        const movedEdge = next < anchor ? 'first' : next > anchor ? 'last' : edge
+        selection.select(gripRange(dates, edge, anchor, next))
+        requestAnimationFrame(() => {
+          const focused = document.activeElement
+          if ((!grip.isConnected && focused === document.body) || (movedEdge !== edge && focused === grip)) {
+            row?.querySelector<HTMLButtonElement>(`.schedule-edit-grip.${movedEdge}`)?.focus({ preventScroll: true })
+          }
+        })
+      }} />
+  )}</div>
+}
+
+export default function DraftBlockEditor({ block, months, selection, onHold, options, current, years, checking, preview, error,
+  onReview, onRemark, onApply, onClose }: {
+  block: DraftBlock; months: string[]; selection: MonthSelectionStore; onHold: (held: HeldMonthControl | null) => void
+  options: DraftEditOption[]; current?: Source; years: string; checking: boolean; preview: ManualReview | null; error: string
+  onRemark: (text: string) => void
+  onReview: (change: ManualChange) => void; onApply: (change: ManualChange, text: string, review: ManualReview) => void; onClose: () => void
 }) {
   const id = useId()
-  const dialog = useRef<HTMLDialogElement>(null)
-  const backdrop = useDialogBackdrop(onClose)
+  const panel = useRef<HTMLDialogElement>(null)
   const choices = draftPostingChoices(options, years)
   const original = choices.find(choice => choice.offers.some(offer => sameSource(offer.source, current) && offer.source.column === current?.column))
-  const [posting, setPosting] = useState(original?.key ?? '')
-  const [site, setSite] = useState(original ? JSON.stringify(current) : '')
+  const initialSite = original ? JSON.stringify(current) : ''
+  const [action, setAction] = useState<ManualChange['action']>('remarks')
+  const mode = action === 'remarks' ? block.leave ? 'loa' : 'posting' : action === 'custom' || action === 'restore' ? 'posting' : action
+  const [posting, setPosting] = useState<string | null>(null)
+  const [site, setSite] = useState<string | null>(null)
+  const [custom, setCustom] = useState('')
   const [remarks, setRemarks] = useState(block.remark)
-  const [leave, setLeave] = useState(!!block.leave)
-  const [from, setFrom] = useState(block.visibleMonths[0])
-  const [through, setThrough] = useState(block.visibleMonths.at(-1)!)
-  const range = block.visibleMonths.map(month => <option key={month} value={month}>{monthLabel(month)}</option>)
-  const changingLeave = leave !== !!block.leave
-  const changed = changingLeave || posting !== (original?.key ?? '') || site !== (original ? JSON.stringify(current) : '')
-  const offers = choices.find((choice) => choice.key === posting)?.offers ?? []
-  const picked = offers.find((offer) => JSON.stringify(offer.source) === site)
-  const ready = changed ? (changingLeave || picked) && canApply && !checking : remarks.trim() !== block.remark
-  const warning = issues.find(issue => issue.code === 'incomplete_training')
-  function selectLeave(next: boolean, begin = from, end = through) {
-    setLeave(next); setFrom(begin); setThrough(end)
-    setPosting(original?.key ?? ''); setSite(original ? JSON.stringify(current) : '')
-    if (next !== !!block.leave) onLeave(begin, end)
-    else onSelect(null)
+  const { range: [first, last], held } = useSyncExternalStore(selection.subscribe, selection.snapshot)
+  const dragging = held !== null
+  const brushEnd = held && !held.edge ? (first === held.anchor ? last : first) : null
+  const selectedPosting = posting ?? original?.key ?? ''
+  const selectedSite = site ?? initialSite
+  const offers = choices.find(choice => choice.key === selectedPosting)?.offers ?? []
+  const option = offers.find(offer => JSON.stringify(offer.source) === selectedSite)
+  const change: ManualChange = { resident: block.source, start: first, through: last, action, offering: option?.source, custom: custom.trim() }
+  const changedRange = first !== block.visibleMonths[0] || last !== block.visibleMonths.at(-1)
+  if (action === 'remarks' && changedRange) {
+    if (block.leave) change.action = 'loa'
+    else if (option) change.action = 'posting'
   }
-  const continuation = block.continuation?.months ?? 0
-
+  const ready = (change.action === 'remarks' ? remarks.trim() !== block.remark
+    : change.action === 'posting' ? !!option : change.action === 'custom' ? !!change.custom : true)
+  const remarkOnly = change.action === 'remarks'
+  const signature = ready && !remarkOnly && !dragging ? JSON.stringify(change) : ''
+  const submit = useRef(onReview)
+  useLayoutEffect(() => { submit.current = onReview })
+  useEffect(() => {
+    if (!signature) return
+    const timer = window.setTimeout(() => submit.current(JSON.parse(signature)), 170)
+    return () => clearTimeout(timer)
+  }, [signature])
   useLayoutEffect(() => {
-    const panel = dialog.current
-    if (!panel) return
-    panel.showModal()
-    panel.querySelector('textarea')?.focus({ preventScroll: true })
-    return () => panel.close()
+    const dialog = panel.current!
+    const compact = window.matchMedia('(max-width: 760px)')
+    function open() {
+      dialog.close()
+      if (compact.matches) dialog.showModal()
+      else dialog.show()
+      dialog.focus({ preventScroll: true })
+    }
+    open()
+    compact.addEventListener('change', open)
+    return () => {
+      compact.removeEventListener('change', open)
+      dialog.close()
+    }
   }, [])
+  const close = useRef(onClose)
+  useLayoutEffect(() => { close.current = onClose })
+  useEffect(() => {
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) { event.preventDefault(); close.current() }
+    }
+    document.addEventListener('keydown', handleEscape)
+    return () => document.removeEventListener('keydown', handleEscape)
+  }, [])
+  const verified = !!signature && preview?.signature === signature
+  const issues = verified ? preview.issues : []
 
-  return <dialog className="draft-block-editor" ref={dialog} aria-labelledby={`${id}-title`} aria-describedby={`${id}-context`}
-    onCancel={(event) => { event.preventDefault(); onClose() }}
-    {...backdrop}>
+  return <dialog className="schedule-editor" ref={panel} aria-labelledby={id}>
     <header>
-      <div><h3 id={`${id}-title`}>{block.editable ? 'Edit block' : block.label}</h3><p id={`${id}-context`}>{block.name} · {monthRanges(block.interrupted ? block.visibleMonths : block.months)}
-        {continuation > 0 && !block.interrupted && !changingLeave && <><br />{block.months.length + continuation} training months. {draftContinuationText(continuation)}.</>}
-      </p></div>
+      <div><h3 id={id}>Edit schedule</h3><p>{block.name} &#183; {monthRanges(months.filter(month => month >= first && month <= last))}</p></div>
       <button type="button" className="draft-editor-close" aria-label="Close posting editor" onClick={onClose}>
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
       </button>
     </header>
-    {(block.request || block.warnings.length > 0) && <div className="posting-status-tooltip mt-3 text-xs [@media(hover:hover)]:hidden">
-      {block.request && <RequestOutcomeDetails row={block.request} />}
-      {!!block.warnings.length && <DraftWarningDetails issues={block.warnings} />}
-    </div>}
-    <form onSubmit={(event) => { event.preventDefault(); if (ready) onApply(remarks.trim(), changed) }}>
-      {block.editable && <>
-      {changingLeave && <div className="grid grid-cols-2 gap-3">
-        <label>From<select value={from} onChange={({ target: { value } }) => selectLeave(leave, value, value > through ? value : through)}>{range}</select></label>
-        <label>Through<select value={through} onChange={({ target: { value } }) => selectLeave(leave, value < from ? value : from, value)}>{range}</select></label>
-      </div>}
-      <div className="mt-4 grid grid-cols-2 gap-1 rounded-full bg-stone-100 p-1" role="group" aria-label="Block type">
-        {['Posting', 'LOA'].map(item => <button type="button" key={item} className="rounded-full py-2 text-sm aria-pressed:bg-stone-800 aria-pressed:text-white"
-          aria-pressed={(item === 'LOA') === leave} onClick={() => { if ((item === 'LOA') !== leave) selectLeave(!leave) }}>{item}</button>)}
+    <div className="schedule-month-brush" role="group" aria-label="Select months">
+      {months.map(month => <button type="button" key={month} data-month={month} data-held={month === brushEnd || undefined}
+        aria-label={monthLabel(month)} aria-pressed={month >= first && month <= last}
+        onClick={event => {
+          if (event.detail === 0) selection.select(event.shiftKey && first <= month ? [first, month] : event.shiftKey ? [month, first] : [month, month])
+        }}
+        onPointerDown={event => {
+          // Measure the brush at its resting position even if it is grabbed mid-entry.
+          for (const animation of panel.current?.getAnimations() ?? []) animation.finish()
+          const brush = event.currentTarget.parentElement!
+          const points = [...brush.querySelectorAll<HTMLElement>('[data-month]')].map(button => {
+            const rect = button.getBoundingClientRect()
+            return { month: button.dataset.month!, x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+          })
+          const scroller = panel.current
+          const scrollTop = scroller?.scrollTop ?? 0
+          const cancel = dragMonthRange(event, brush, {
+            initial: month, onDrag: active => onHold(active ? { anchor: month } : null),
+            monthAt: (x, y) => nearestMonth(points, x, y + (scroller?.scrollTop ?? 0) - scrollTop),
+            update: end => selection.select(month <= end ? [month, end] : [end, month]),
+            onCancel: () => selection.select([first, last]),
+          })
+          if (cancel) selection.trackDrag(cancel)
+        }}>{monthLabel(month).split(' ')[0]}</button>)}
+    </div>
+    <form onSubmit={event => {
+      event.preventDefault()
+      if (dragging) return
+      if (remarkOnly && ready) onRemark(remarks.trim())
+      else if (verified && preview.draft && !checking) onApply(change, remarks.trim(), preview)
+    }}>
+      <div className="schedule-editor-types" role="group" aria-label="Assignment type">
+        {(['posting', 'loa', 'clear'] as const).map(type => <button type="button" key={type}
+          aria-pressed={mode === type} onClick={() => {
+            setAction(type)
+            if (type === 'posting') { setPosting(''); setSite('') }
+          }}>{type === 'loa' ? 'LOA' : type === 'clear' ? 'Clear' : 'Posting'}</button>)}
       </div>
-      {block.interrupted && !leave ? <p className="mt-3 text-sm">{block.leave ? 'Restore' : 'Interrupted posting ·'} {block.interrupted}</p> : !leave && <>
-      <label>Posting<select value={posting} onChange={(event) => {
-        setPosting(event.target.value); setSite(''); onSelect(null)
-      }}>
-        <option value="">Choose a posting</option>
-        {choices.map(({ key, label }) => <option value={key} key={key}>{label}</option>)}
-      </select></label>
-      {!!offers.length && <label className="draft-editor-institution">Institution<select value={site} onChange={(event) => {
-        setSite(event.target.value)
-        const option = offers.find((offer) => JSON.stringify(offer.source) === event.target.value)
-        onSelect(option && (!sameSource(option.source, current) || option.source.column !== current?.column) ? option : null)
-      }}>
-        <option value="">Choose an institution</option>
-        {offers.map((option) => {
-          const key = JSON.stringify(option.source)
-          const multiple = offers.filter((offer) => offer.institution === option.institution).length > 1
-          return <option key={key} value={key}>{option.institution}{multiple ? ` (${option.residency_year})` : ''}</option>
-        })}
-      </select></label>}
+      {mode === 'posting' && <>
+        {action === 'restore' ? <p className="text-sm">{block.interrupted}</p> : <>
+          <label>Posting<select value={selectedPosting} onChange={event => {
+            setPosting(event.target.value); setSite(''); setAction(event.target.value === 'custom' ? 'custom' : 'posting')
+          }}>
+            <option value="">Choose a posting</option>
+            {choices.map(choice => <option key={choice.key} value={choice.key}>{choice.label}</option>)}
+            <option value="custom">Custom posting…</option>
+          </select></label>
+          {selectedPosting === 'custom' && <label>Posting label<input value={custom} onChange={event => setCustom(event.target.value)} maxLength={255} /></label>}
+          {!!offers.length && <label>Institution<select value={selectedSite} onChange={event => { setSite(event.target.value); setAction('posting') }}>
+            <option value="">Choose an institution</option>
+            {offers.map(offer => <option key={JSON.stringify(offer.source)} value={JSON.stringify(offer.source)}>
+              {offer.institution}{offers.filter(other => other.institution === offer.institution).length > 1 ? ` (${offer.residency_year})` : ''}
+            </option>)}
+          </select></label>}
+        </>}
       </>}
-      {warning && <div className="draft-editor-feedback" role="status"><div className="rounded-lg bg-warning-bg p-3 text-warning">
-        <strong className="flex items-center gap-2 [&_svg]:size-4 [&_svg]:fill-none [&_svg]:stroke-current [&_svg]:stroke-[1.5]"><DraftBlockFlagIcon />Incomplete training</strong>
-        <p className="mt-1">{warning.message}</p><p>Other postings stay unchanged.</p>
-      </div></div>}
-      </>}
+      {mode === 'loa' && block.interrupted && <button type="button" className="button button-secondary" onClick={() => setAction('restore')}>Restore interrupted posting</button>}
       <label>Remarks<textarea rows={4} placeholder="Add a remark…" value={remarks} onChange={event => setRemarks(event.target.value)} /></label>
       <div className="draft-editor-feedback" role="status">
-        {checking && <p>Checking this change…</p>}
-        <DraftIssueMessages issues={issues.filter(issue => issue !== warning)} />
+        {!dragging && (checking ? <p>Checking this change…</p> : error ? <p className="hard">{error}</p> : <EditorWarnings issues={issues} />)}
       </div>
-      <footer className="gap-2"><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
-        <button type="submit" className="button" disabled={!ready}>{changingLeave ? 'Apply change' : 'Save changes'}</button></footer>
+      <footer><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
+        <button type="submit" className="button" disabled={dragging || (remarkOnly ? !ready : !verified || checking || !preview.draft)}>{issues.length ? 'Save anyway' : 'Save changes'}</button></footer>
     </form>
   </dialog>
 }

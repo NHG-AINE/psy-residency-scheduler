@@ -315,7 +315,7 @@ def _clear_requests(archive, sheet_path, sheet):
     return touched
 
 
-def prepare_next_workbook(content, store, draft=None, *, target_year=None, remarks=None):
+def prepare_next_workbook(content, store, draft=None, *, target_year=None, remarks=None, corrections=None):
     expected_title = f'Jul {target_year} - Jun {target_year + 1}' if target_year is not None else None
     workbook = parse_workbook(content, forbidden_sheet_title=expected_title)
     year = workbook['target_year'] + 1
@@ -332,8 +332,8 @@ def prepare_next_workbook(content, store, draft=None, *, target_year=None, remar
         if any(name.casefold() == title.casefold() for name in original.sheetnames):
             raise WorkbookError(f'The worksheet {title} already exists. Rename or remove the conflicting worksheet before retrying.')
         retained = []
-        if draft is not None or (remarks is not None and remarks != workbook["remarks"]):
-            content, retained = export_workbook(content, year - 1, draft, remarks=remarks)
+        if corrections or draft is not None or (remarks is not None and remarks != workbook["remarks"]):
+            content, retained = export_workbook(content, year - 1, draft, remarks=remarks, corrections=corrections)
             workbook = parse_workbook(content)
         roster, vacancies, warnings = _next_roster(workbook, year, store, retained)
         output = BytesIO()

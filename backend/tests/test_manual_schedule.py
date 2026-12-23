@@ -1,0 +1,139 @@
+from io import BytesIO
+import unittest
+
+from openpyxl import load_workbook
+
+from manual_schedule import review_manual_change
+from scheduler import draft_schedule
+from tests.test_r1_solver import STORE
+from tests.test_requirement_ledger import resident
+from tests.test_r3_rules import r3_book
+from tests.test_r5_rules import r5_book
+from tests.test_workbook_import import structured_workbook_bytes
+from workbook_export import export_workbook
+from workbook_import import parse_workbook, prepare_year
+
+
+class ManualScheduleTests(unittest.TestCase):
+    def test_range_leave_across_two_generated_blocks_rechecks_training_and_requests(self):
+        workbook = r5_book()
+        source = workbook["residents"][0]["source"]
+        workbook["requests"] = [{"matched_resident_source": source, "posting_request": "CGH Geriatric Psychiatry",
+                                 "period": "Jul - Sep 2027"}]
+        draft = draft_schedule(workbook, STORE)
+        original = draft["residents"][0]
+        self.assertEqual(original["requests"][0]["status"], "met")
+        result = review_manual_change(workbook, STORE, draft, {
+            "resident": source, "start": "2027-09", "through": "2027-10", "action": "loa",
+        })
+        updated = result["draft"]["residents"][0]
+        self.assertEqual(updated["months"][:2], original["months"][:2])
+        self.assertEqual([m["status"] for m in updated["months"][2:4]], ["loa", "loa"])
+        self.assertEqual([m["label"] for m in updated["months"][4:]], [m["label"] for m in original["months"][4:]])
+        self.assertEqual(updated["requests"][0]["status"], "not_met")
+        self.assertTrue(any(issue["code"] == "incomplete_training" for issue in result["issues"]))
+        restored = review_manual_change(workbook, STORE, result["draft"], {
+            "resident": source, "start": "2027-09", "through": "2027-10", "action": "restore",
+        })["draft"]
+        self.assertEqual(restored["residents"][0]["requests"][0]["status"], "met")
+        self.assertFalse(restored["edit_warnings"])
+
+    def test_review_preserves_an_undated_request_for_a_block_continuing_next_year(self):
+        workbook = r3_book(complete_r2=False)
+        source = workbook["residents"][0]["source"]
+        workbook["residents"][0]["residency_year"] = "R2,R3"
+        past = resident([(f"2026-{7 + i:02d}", label) for i, label in enumerate(
+            ["IMH Geriatric Psychiatry"] * 3 + ["IMH Child & Adolescent Psychiatry"] * 3)], "R2", "History")
+        past.update(name=workbook["residents"][0]["name"], mcr=workbook["residents"][0]["mcr"])
+        workbook["annual_sheets"].append({"residents": [past]})
+        workbook["requests"] = [{"matched_resident_source": source, "posting_request": "TTSH Continuity Clinic", "period": ""}]
+        draft = draft_schedule(workbook, STORE)
+        original = draft["residents"][0]
+        self.assertEqual(original["requests"][0]["status"], "met")
+        self.assertEqual(original["carryforward"][0]["months"], 6)
+        review = review_manual_change(workbook, STORE, draft, {
+            "resident": source, "start": "2027-07", "through": "2027-07", "action": "clear",
+        })
+        self.assertEqual(review["draft"]["residents"][0]["requests"][0]["status"], "met")
+
+    def test_first_uploaded_edit_warns_only_about_capacity_it_worsens(self):
+        workbook = r3_book(size=2)
+        clinic = next(row for row in workbook["postings"]["core"] if row["posting"] == "TTSH Continuity Clinic")
+        clinic["max"] = 1
+        first, edited = workbook["residents"]
+        for month in first["postings"][4:8] + edited["postings"][4:6]:
+            month.update(status="posting", value=clinic["posting"])
+        change = {
+            "resident": edited["source"], "action": "posting", "offering": clinic["source"],
+            "start": "2027-11", "through": "2028-02",
+        }
+        review = review_manual_change(workbook, STORE, None, change)
+        capacity = [issue for issue in review["issues"] if issue["code"] == "capacity_overflow"]
+        self.assertEqual(len(capacity), 1)
+        self.assertIn("Jan–Feb 2028", capacity[0]["message"])
+        self.assertEqual({cell["month"] for cell in capacity[0]["affected"]}, {"2028-01", "2028-02"})
+        self.assertEqual({item["month"] for item in review["draft"]["capacity_overflows"]},
+                         {"2027-11", "2027-12", "2028-01", "2028-02"})
+        repeated = review_manual_change(workbook, STORE, review["draft"], change)
+        self.assertFalse([issue for issue in repeated["issues"] if issue["code"] == "capacity_overflow"])
+
+    def test_uploaded_swap_preserves_leave_and_moves_the_middle_block(self):
+        def decorate(workbook):
+            sheet = workbook["Jul 2027 - Jun 2028"]
+            sheet.unmerge_cells("H3:I3")
+            for coord, label in zip("GHIJKLM", ["A", "LOA", "Middle", "LOA", "B", "B", "Unaffected"]):
+                sheet[f"{coord}3"] = label
+
+        workbook = parse_workbook(structured_workbook_bytes(decorate))
+        source = workbook["residents"][0]["source"]
+        result = review_manual_change(workbook, STORE, None, {
+            "resident": source, "start": "2027-07", "through": "2027-07", "action": "swap",
+            "other_start": "2027-11", "other_through": "2027-12",
+        })
+        self.assertEqual(result["positions"][:7], ["2027-11", "2027-08", "2027-12", "2027-10", "2027-09", "2027-07", "2028-01"])
+        self.assertEqual([m["label"] for m in result["draft"]["residents"][0]["months"][:7]],
+                         ["B", "LOA", "B", "LOA", "Middle", "A", "Unaffected"])
+        self.assertNotIn("2027-08", result["changes"])
+
+    def test_first_uploaded_insertion_keeps_leave_and_checks_the_moved_request_block(self):
+        workbook = r5_book()
+        row = workbook["residents"][0]
+        labels = ["Rotation A", "Rotation A", "LOA", "CGH Geriatric Psychiatry", "CGH Geriatric Psychiatry",
+                  "CGH Geriatric Psychiatry", "Rotation B", "Rotation B"]
+        for month, label in zip(row["postings"], labels):
+            month.update(status="loa" if label == "LOA" else "posting", value=label)
+        workbook["requests"] = [{"matched_resident_source": row["source"], "posting_request": "CGH Geriatric Psychiatry",
+                                 "period": "Oct - Dec 2027"}]
+        result = review_manual_change(workbook, STORE, None, {
+            "resident": row["source"], "start": "2027-07", "through": "2027-08", "action": "swap",
+            "other_start": "2028-01", "other_through": "2028-02", "side": "before",
+        })
+        self.assertEqual(result["positions"][:8], ["2027-10", "2027-11", "2027-09", "2027-12", "2027-07", "2027-08", "2028-01", "2028-02"])
+        updated = result["draft"]["residents"][0]
+        self.assertEqual(updated["months"][2]["status"], "loa")
+        self.assertEqual({m["block_start"] for m in updated["months"] if m["label"] == "CGH Geriatric Psychiatry"}, {"2027-07"})
+        self.assertIn("resident_requests", [issue["code"] for issue in result["issues"]])
+
+    def test_archived_and_current_corrections_export_to_new_workbook(self):
+        content = structured_workbook_bytes()
+        workbook = parse_workbook(content)
+        older = prepare_year(workbook["annual_sheets"], workbook["requests"], workbook["postings"], 2026)
+        source = older["residents"][0]["source"]
+        date = older["months"][0]["month"]
+        result = review_manual_change(older, STORE, None, {
+            "resident": source, "start": date, "through": date, "action": "custom", "custom": "=1+2",
+        })
+        selected = workbook["residents"][0]["source"]
+        current_date = workbook["months"][1]["month"]
+        output, _ = export_workbook(content, 2027, None, corrections={
+            source["sheet"]: {f"{source['row']}:{date}": result["changes"][date]},
+            selected["sheet"]: {f"{selected['row']}:{current_date}": {"value": None}},
+        })
+        original = load_workbook(BytesIO(content))
+        changed = load_workbook(BytesIO(output))
+        coordinate = f'{older["months"][0]["source"]["column"]}{source["row"]}'
+        corrected = changed[source["sheet"]][coordinate]
+        self.assertEqual((corrected.value, corrected.data_type), ("=1+2", "s"))
+        self.assertNotEqual(original[source["sheet"]][coordinate].value, corrected.value)
+        self.assertIsNone(changed[selected["sheet"]]["H3"].value)
+        self.assertEqual(changed[selected["sheet"]]["I3"].value, original[selected["sheet"]]["H3"].value)

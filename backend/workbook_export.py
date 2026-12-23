@@ -45,10 +45,15 @@ def _text_cell(coord, value, style=None):
     return f'<c{attributes} t="inlineStr"><is><t xml:space="preserve">{escape(value)}</t></is></c>'
 
 
-def _set_cell(xml, coord, value=None, style=None):
+def _set_cell(xml, coord, value=None, style=None, *, clear=False):
     pattern = rf'<(?:\w+:)?c\b(?=[^>]*\br="{coord}")[^>]*?(?:/>|>.*?</(?:\w+:)?c>)'
     match = re.search(pattern, xml, re.DOTALL)
-    if value is None:
+    if clear:
+        if not match:
+            return xml
+        old_style = re.search(r'\bs="([^"]*)"', match[0])
+        cell = f'<c r="{coord}"' + (f' s="{old_style[1]}"' if old_style else '') + '/>'
+    elif value is None:
         if match:
             cell = re.sub(r'\s+s="[^"]*"', '', match[0], count=1)
             cell = re.sub(r'(<(?:\w+:)?c)\b', rf'\1 s="{style}"', cell, count=1)
@@ -437,9 +442,47 @@ def _clear_hidden_cells(xml, sheet, hidden, unmerged):
                   lambda match: '' if match[1] in hidden else match[0], xml, flags=re.S)
 
 
-def export_workbook(content, target_year, draft, breakdown=None, remarks=None, row_filter=None):
+def _correct_cells(xml, sheet, cells, month_columns, unmerged, generated):
+    columns = set(month_columns)
+    for coord, label in cells.items():
+        for merged in sheet.merged_cells.ranges:
+            if str(merged) in unmerged or coord not in merged:
+                continue
+            row = sheet[coord].row
+            if merged.min_row != row or merged.max_row != row or any(
+                    get_column_letter(column) not in columns for column in range(merged.min_col, merged.max_col + 1)):
+                raise WorkbookError("A correction overlaps an unsupported merged range.")
+            anchor = sheet.cell(row, merged.min_col)
+            for column in range(merged.min_col + 1, merged.max_col + 1):
+                inherited = f"{get_column_letter(column)}{row}"
+                if inherited not in cells and inherited not in generated and anchor.value is not None:
+                    xml = _set_cell(xml, inherited, str(anchor.value), style=anchor.style_id)
+            unmerged.add(str(merged))
+        if coord not in generated:
+            xml = _set_cell(xml, coord, label, clear=label is None)
+    return xml
+
+
+def _recorded_corrections(corrections, annual, catalogue):
+    if not corrections:
+        return {}
+    allowed = {f"{resident['source']['row']}:{month['month']}":
+               f"{month['source']['column']}{resident['source']['row']}"
+               for resident in annual["residents"] for month in annual["months"]}
+    cells = {}
+    for key, correction in corrections.items():
+        value = correction["value"]
+        offering = correction.get("offering")
+        option = next((item for item in catalogue if item["source"] == offering and item["label"] == value), None)
+        if key not in allowed or value is not None and not isinstance(value, str) or offering and not option:
+            raise WorkbookError("Schedule corrections do not match the uploaded workbook.")
+        cells[allowed[key]] = value + " (Elective)" if option and option["category"] == "elective" else value
+    return cells
+
+
+def export_workbook(content, target_year, draft, breakdown=None, remarks=None, row_filter=None, corrections=None):
     workbook = parse_workbook(content)
-    if target_year != workbook['target_year'] or (draft is None and breakdown is None and remarks is None):
+    if target_year != workbook['target_year'] or (draft is None and breakdown is None and remarks is None and not corrections):
         raise WorkbookError('Export requires data for the latest planning year.')
     if draft is not None and (draft.get('status') not in {'optimal', 'feasible', 'edited'} or draft.get('cutoff') != f'{target_year}-06'):
         raise WorkbookError('Export requires a completed draft for the latest planning year.')
@@ -450,6 +493,9 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
         residents = {_ref(r['source']): r for r in workbook['residents']}
         months = {m['month']: m['source']['column'] for m in workbook['months']}
         catalogue = posting_catalogue(workbook['postings'])
+        corrections = corrections or {}
+        if corrections.keys() - {annual["sheet"] for annual in workbook["annual_sheets"]}:
+            raise WorkbookError("Schedule corrections refer to a missing worksheet.")
         with ZipFile(BytesIO(content)) as archive:
             # Decode only the parts we patch; preserve binary and unsupported OOXML parts.
             parts = {name: archive.read(name) for name in archive.namelist()}
@@ -459,7 +505,7 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
             xml = parts[sheet_path].decode('utf-8')
             styles = parts['xl/styles.xml'].decode('utf-8')
             notes, seen, unmerged, retained = {}, set(), set(), []
-            retained_rows = set()
+            retained_rows, generated_cells, manual_cells = set(), set(), {}
             shaded_styles = {}
             for person in draft['residents'] if draft is not None else []:
                 identity = _ref(person['source'])
@@ -475,11 +521,21 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                 preserve_row = False
                 assignments = {}
                 for month in person['months']:
+                    coord = f"{months[month['month']]}{row}"
+                    if month.get('manual'):
+                        if month['status'] not in {'posting', 'loa', 'blank'}:
+                            raise WorkbookError('Invalid manual posting status.')
+                        manual_cells[coord] = _recorded_corrections({f"{row}:{month['month']}": {
+                            "value": month['label'], "offering": (month.get('target') or {}).get('source')
+                        }}, {"residents": [resident], "months": workbook["months"]}, catalogue)[coord]
+                        continue
                     if month['status'] not in {'posting', 'loa', 'outside_draft_scope', 'requirements_completed'}:
                         raise WorkbookError('Invalid draft month status.')
                     old = next(m for m in resident['postings'] if m['month'] == month['month'])
                     interrupted_target = month.get('interrupted') if month['status'] == 'loa' else None
-                    if old['status'] == 'loa' or (month['status'] != 'posting' and not interrupted_target):
+                    correction = corrections.get(sheet.title, {}).get(f"{row}:{month['month']}")
+                    recorded_leave = correction["value"] == "LOA" if correction is not None else old['status'] == 'loa'
+                    if recorded_leave or (month['status'] != 'posting' and not interrupted_target):
                         continue
                     target = interrupted_target or month.get('target') or {}
                     label = target.get('label') if interrupted_target else month.get('label')
@@ -508,6 +564,7 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                     xml = _set_cell(xml, f"{get_column_letter(columns['residency year'])}{row}", projected)
                 inherited_styles = {}
                 for coord, label in assignments.items():
+                    generated_cells.add(coord)
                     inherited_style = None
                     for merged in sheet.merged_cells.ranges:
                         if coord not in merged:
@@ -545,6 +602,11 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                 if unmet:
                     styles, red = _red_style(styles, sheet[coord].style_id)
                     xml = _set_cell(xml, coord, style=red)
+            # The most recent generated placements take precedence when both schedules
+            # contain an assignment for a date. Explicit draft corrections take priority.
+            current_annual = next(a for a in workbook["annual_sheets"] if a["sheet"] == sheet.title)
+            current_cells = _recorded_corrections(corrections.get(sheet.title), current_annual, catalogue)
+            xml = _correct_cells(xml, sheet, {**current_cells, **manual_cells}, months.values(), unmerged, generated_cells - manual_cells.keys())
             xml = _remove_merges(xml, unmerged, len(sheet.merged_cells.ranges))
             # The parts dictionary stays bytes except for the handful of XML parts changed here.
             touched = {sheet_path: xml, 'xl/styles.xml': styles}
@@ -571,10 +633,17 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                             if old.get(key) != current.get(key):
                                 changes[f"{month['source']['column']}{row}"] = current.get(key, '')
                 requests = notes if title == sheet.title else {}
-                if not changes and not requests and title != filtered_sheet:
+                archive_cells = _recorded_corrections(corrections.get(title), annual, catalogue) if title != sheet.title else {}
+                if not changes and not requests and not archive_cells and title != filtered_sheet:
                     continue
                 path = worksheet_path(book, rels, title)
                 worksheet = touched.get(path) or parts[path].decode('utf-8')
+                removed = unmerged if title == sheet.title else set()
+                if archive_cells:
+                    archived_sheet = original[title]
+                    worksheet = _correct_cells(worksheet, archived_sheet, archive_cells,
+                                               [m["source"]["column"] for m in annual["months"]], removed, set())
+                    worksheet = _remove_merges(worksheet, removed, len(archived_sheet.merged_cells.ranges))
                 hidden = set()
                 if title == filtered_sheet:
                     worksheet = _filter_rows(worksheet, annual['residents'], row_filter['rows'])
@@ -582,7 +651,7 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                         breakdown_sheet, breakdown_months = title, annual['months']
                     hidden = _hidden_cells(annual, row_filter.get('hidden'))
                     if hidden:
-                        worksheet = _clear_hidden_cells(worksheet, original[title], hidden, unmerged if title == sheet.title else set())
+                        worksheet = _clear_hidden_cells(worksheet, original[title], hidden, removed)
                         for coord in hidden:
                             changes.pop(coord, None)
                             requests.pop(coord, None)

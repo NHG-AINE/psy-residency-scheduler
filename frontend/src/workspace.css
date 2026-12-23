@@ -141,6 +141,7 @@
 
 .workspace-main { padding: calc(var(--header-height) + 24px) var(--gutter) 36px; }
 .workspace-main .schedule-toolbar { margin-bottom: 24px; padding: 0; }
+.workspace-main .schedule-toolbar:has(.draft-generate-controls) { align-items: flex-end; }
 .workspace-main .year-range { font-size: 36px; margin-right: 10px; }
 .workspace-main .year-navigation { flex-wrap: wrap; }
 .workspace-main .year-navigation .muted { margin-left: 6px; }
@@ -153,7 +154,8 @@
 .workspace-main .search-field { max-width: 320px; }
 .resident-count { display: flex; align-items: center; margin-left: auto; min-height: 40px; gap: 12px; color: var(--color-muted); font-size: 12px; }
 .clear-filters { min-height: 40px; font-size: 13px; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; }
-.schedule-panel { container-type: inline-size; overflow: clip; }
+.schedule-panel { overflow: clip; }
+.schedule-editor-grid { isolation: isolate; }
 .schedule-panel .schedule { --schedule-cell-padding-block: 7px; scroll-padding: 44px 8px 8px 184px; max-height: calc(100dvh - var(--header-height) - 20px); }
 .schedule-panel .schedule table { min-width: 920px; }
 .schedule-panel .schedule thead th { padding-block: 12px; }

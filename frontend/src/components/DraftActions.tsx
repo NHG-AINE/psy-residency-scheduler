@@ -14,8 +14,10 @@ export function LoadingDraftActions({ state }: { state: DraftState }) {
     <button type="button" className="button button-secondary export-trigger">Export Excel
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
     </button>
-    <DraftSearchLimit {...state.searchLimit} disabled />
-    <button type="button" className="button">Generate draft</button>
+    <div className="draft-generate-controls">
+      <DraftSearchLimit {...state.searchLimit} disabled />
+      <button type="button" className="button">Generate draft</button>
+    </div>
   </div>
 }
 
@@ -78,11 +80,12 @@ export default function DraftActions({ state, workbook, exportSummary, yearLabel
 
   const warning = useRef<HTMLDialogElement>(null)
   const [action, setAction] = useState<DraftAction>('Generate')
+  const hasCorrections = !!Object.keys(state.manual.corrections[workbook.target_sheet ?? ''] ?? {}).length
   const count = Object.keys(state.remarks[workbook.target_sheet ?? ''] ?? {}).length
 
   function confirm(next: DraftAction) {
     menu.current?.hidePopover()
-    if (!count) return apply(next)
+    if (!count && !(next === 'Generate' && hasCorrections)) return apply(next)
     setAction(next)
     warning.current?.showModal()
   }
@@ -96,10 +99,15 @@ export default function DraftActions({ state, workbook, exportSummary, yearLabel
   const exportMenu = <ExportMenu exportSummary={exportSummary} latestYear={latestYear} hasDraft={!!state.draft} includeDraft={includeDraft}
     disabled={state.pending || !!state.savedResult?.pendingLoa || checkingUndo || loading} exporting={exporting} onExport={onExport}
     buttonRef={state.draft ? primary : exportButton} />
+  const undoButton = <button type="button" className="button button-secondary" disabled={unavailable || !state.canUndo}
+    data-draft-undo onClick={onUndo}>Undo last change</button>
   return <div className={state.busy ? 'draft-actions is-generating' : 'draft-actions'} ref={actions}>
     <dialog ref={warning} className="draft-block-editor" aria-labelledby="warning-title" aria-describedby="warning-body">
       <h3 id="warning-title">{action} draft?</h3>
-      <p className="mt-3" id="warning-body">{action === 'Discard' ? 'Discarding this draft' : 'Generating a new draft'} will remove {count === 1 ? '1 posting remark' : 'all ' + count + ' posting remarks'} for {yearLabel}. Remarks from previous years will stay.</p>
+      <p className="mt-3" id="warning-body">
+        {action === 'Generate' && hasCorrections && <>Generating a draft can replace edited postings for {yearLabel}. Discard the draft to return to your edited schedule. </>}
+        {count > 0 && <>{action === 'Discard' ? 'Discarding this draft' : 'Generating a new draft'} will remove {count === 1 ? '1 posting remark' : 'all ' + count + ' posting remarks'} for {yearLabel}. Remarks from previous years will stay.</>}
+      </p>
       <form method="dialog"><footer className="gap-2">
         <button className="button button-secondary">Cancel</button>
         <button className="button" onClick={() => apply(action)}>{action} draft</button>
@@ -107,7 +115,7 @@ export default function DraftActions({ state, workbook, exportSummary, yearLabel
     </dialog>
     <span className="sr-only" role="status">{state.busy && !state.cancelling
       ? state.finishing ? 'Preparing draft…' : state.ready ? 'A feasible draft is ready to use.' : '' : ''}</span>
-    {!state.canGenerate ? exportMenu : state.busy ? <>
+    {!state.canGenerate ? <>{state.canUndo && undoButton}{exportMenu}</> : state.busy ? <>
       <div className="draft-progress">
         <span className="draft-running" role="status"><span key={state.phase}>{state.phase}</span></span>
         <DraftTimer draft={state.draft} startedAt={state.startedAt} elapsedSeconds={state.elapsedSeconds} />
@@ -133,8 +141,7 @@ export default function DraftActions({ state, workbook, exportSummary, yearLabel
         {state.cancelling ? 'Cancelling…' : state.finishing ? 'Preparing draft…' : state.ready ? 'Use current draft' : 'Cancel generation'}
       </button>
     </> : state.draft ? <>
-      {!!state.draft.edit_options?.length && <button type="button" className="button button-secondary" disabled={unavailable || !state.canUndo}
-        data-draft-undo onClick={onUndo}>Undo last change</button>}
+      {!!state.draft.edit_options?.length && undoButton}
       <DraftReview key={workbook.target_year} draft={state.draft} workbook={workbook} yearLabel={yearLabel} onFind={onFind} />
       {exportMenu}
       <button ref={menuButton} type="button" className="button button-secondary year-arrow draft-overflow" aria-label="Draft actions" title="Draft actions"
@@ -149,9 +156,12 @@ export default function DraftActions({ state, workbook, exportSummary, yearLabel
         </div>
       </div>
     </> : <>
+      {state.canUndo && undoButton}
       {exportMenu}
-      <DraftSearchLimit {...state.searchLimit} disabled={unavailable} />
-      <button ref={primary} type="button" className="button" disabled={unavailable || state.searchLimit.invalid} onClick={() => confirm('Generate')}>Generate draft</button>
+      <div className="draft-generate-controls">
+        <DraftSearchLimit {...state.searchLimit} disabled={unavailable} />
+        <button ref={primary} type="button" className="button" disabled={unavailable || state.searchLimit.invalid} onClick={() => confirm('Generate')}>Generate draft</button>
+      </div>
     </>}
   </div>
 }

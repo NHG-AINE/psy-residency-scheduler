@@ -7,13 +7,13 @@ if __package__:
     from .history_review import evaluate_review, mcr_key
     from .programme_requirements import PROGRAMME_REQUIREMENTS, R1_COMPLETION_ROUTES, additional_r5_credit, validate_posting
     from .rules.r5_rules import R5_CORES, R5_ELECTIVE, history_targets, r5_credit_progress, r5_runs, shared_credit_blocks
-    from .workbook_import import intake_slot_id, month_number, normalized_label, recorded_years
+    from .workbook_import import intake_slot_id, month_number, normalized_label, posting_catalogue, recorded_years
 else:
     from cluster_coverage import cluster_coverage
     from history_review import evaluate_review, mcr_key
     from programme_requirements import PROGRAMME_REQUIREMENTS, R1_COMPLETION_ROUTES, additional_r5_credit, validate_posting
     from rules.r5_rules import R5_CORES, R5_ELECTIVE, history_targets, r5_credit_progress, r5_runs, shared_credit_blocks
-    from workbook_import import intake_slot_id, month_number, normalized_label, recorded_years
+    from workbook_import import intake_slot_id, month_number, normalized_label, posting_catalogue, recorded_years
 
 
 BLOCKED_IDENTITIES = {"missing_mcr", "missing_name", "duplicate_mcr", "conflicting_identity"}
@@ -73,6 +73,7 @@ def build_requirement_ledger(workbook, store, *, include_planning_year=False):
         target = resident.get("matched_resident_source")
         return roster_identities.get(source_key(target)[:2], original) if target else original
 
+    explicit_catalogue = {source_key(option["source"]): option for option in posting_catalogue(workbook.get("postings", {}))}
     raw = defaultdict(lambda: defaultdict(list))
     unsafe_history = set()
     for sheet in annual:
@@ -94,6 +95,14 @@ def build_requirement_ledger(workbook, store, *, include_planning_year=False):
                     # Review decisions remain keyed to original source identity.
                     entries = resolved.get((mcr_key(resident.get("mcr")), normalized_label(resident.get("name")),
                                             month, source_key(posting["source"])), [])
+                    if posting.get("manual_custom"):
+                        entries = []
+                    explicit = posting.get("manual_offering")
+                    target = explicit_catalogue.get(source_key(explicit)) if explicit else None
+                    if target and target["label"] == posting["value"]:
+                        entries = [{"recorded_year": resident.get("residency_year"), "identity_safe": True,
+                                    "review": {"status": "reviewed", "target": target,
+                                               "requirement_year": target["residency_year"], "reasons": []}}]
                     outcomes = [_allocation(entry, workbook) for entry in entries]
                     outcome = outcomes[0] if outcomes and all(item == outcomes[0] for item in outcomes) else {
                         "status": "pending", "reasons": ["unresolved_history"]}

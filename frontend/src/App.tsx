@@ -10,11 +10,15 @@ import RequestDetails, { RequestOutcomeDetails } from './components/RequestDetai
 import { filterAssignedResidents, leaveFilter, scheduleChoices, type PostingMatcher } from './lib/schedule-filters'
 import RequestOutcomeFilter from './components/RequestOutcomeFilter'
 import type { DraftChange, DraftChangeIssue, DraftSchedule, RequestStatus } from './lib/draft-schedule'
-import { blockStarts, draftBlockerLabel, draftContinuation, draftInsertion, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestRows, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
+import { blockStarts, draftBlockerLabel, draftContinuation, draftInsertion, uploadedMoveLayout, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestRows, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
 import { draftDestinationError, issuesForCell, useDraftBlockEditing } from './lib/use-draft-block-editing'
-import type { DraftBlock, DraftCell, DraftDestination } from './lib/use-draft-block-editing'
-import DraftBlockEditor, { DraftBlockFlagIcon, DraftWarningDetails, DraftMoveFeedback } from './components/DraftBlockEditor'
+import { createMonthSelection } from './lib/month-range-drag'
+import type { HeldMonthControl } from './lib/month-range-drag'
+import type { DraftBlock, DraftCell, DraftDestination, MoveMonth } from './lib/use-draft-block-editing'
+import DraftBlockEditor, { DraftBlockFlagIcon, DraftWarningDetails, DraftMoveFeedback, ScheduleRangeSelection } from './components/DraftBlockEditor'
 import Skeleton from './components/Skeleton'
+import { correctedWorkbook, manualUndoHistory, reviewScheduleChange } from './lib/manual-schedule'
+import type { ManualChange, ManualReview } from './lib/manual-schedule'
 import DraftUndoHistory from './components/DraftUndoHistory'
 import DraftTimer from './components/DraftTimer'
 import DraftActions, { LoadingDraftActions } from './components/DraftActions'
@@ -76,7 +80,7 @@ function draftPreviewParts(positions: (string | undefined)[]) {
 }
 
 function DraftMovePreview({ months, preview, placeholderStart, anchorIndex, anchorLength, source, warnings, requestIndicator, undo, onSettled }: {
-  months: DraftSchedule['residents'][number]['months']; preview: (string | undefined)[] | null
+  months: MoveMonth[]; preview: (string | undefined)[] | null
   placeholderStart?: string; anchorIndex: number; anchorLength: number
   source: Source; warnings: DraftChangeIssue[]; requestIndicator: ReturnType<typeof requestSummary>['indicator']
   undo?: UndoPreview | null; onSettled?: () => void
@@ -105,20 +109,20 @@ function DraftMovePreview({ months, preview, placeholderStart, anchorIndex, anch
     })
     return () => { current = false; cancelAnimationFrame(frame) }
   }, [settling])
-  const positions = (undo ? (undoReady ? undo.positions : null) : preview) ?? blockStarts(months)
+  const positions = (undo ? (undoReady ? undo.positions : null) : preview) ?? months.map(month => month.displayCategory ? month.block_start : month.status === 'posting' ? month.block_start : undefined)
   const restacking = undo && !undo.positions && months.some((month, index) => month.block_start !== undo.restored[index]?.block_start)
   const cardStyle = (index: number, length: number) => ({
     transform: `translateX(${100 * (index - anchorIndex) / anchorLength}cqw)`, width: `calc(${100 * length / anchorLength}% - 8px)`,
   })
   return <div ref={layer} className="draft-move-preview" aria-hidden="true" data-visible={!!(preview || onSettled || undo)}>
     {draftPreviewParts(positions).map(({ start, index, length, key }) => {
-      const block = months.filter((month) => month.status === 'posting' && month.block_start === start)
+      const block = months.filter(month => month.block_start === start && (month.status === 'posting' || month.displayCategory))
       const placeholder = start === placeholderStart
       const issueStyle = placeholder ? '' : draftIssueStyle(issuesForCell(warnings, source, block.map((month) => month.month)))
       const precedingMonths = positions.slice(0, index).filter((position) => position === start).length
       const request = placeholder ? undefined : requestIndicator((block[precedingMonths] ?? block[0]).month)
       const restored = undo && !undo.positions && !restacking && undo.months.includes(months[index].month) ? undo.restored[index] : undefined
-      return <DraftPreviewCard key={key} style={cardStyle(index, length)} category={block[0].target?.category ?? 'core'} issueStyle={issueStyle}
+      return <DraftPreviewCard key={key} style={cardStyle(index, length)} category={block[0].displayCategory ?? block[0].target?.category ?? 'core'} issueStyle={issueStyle}
         placeholder={placeholder} request={request?.status} label={block[0].label} restored={restored} undoReady={undoReady}
         opacity={restacking && undoReady ? 0 : undefined} />
     })}
@@ -313,6 +317,9 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   onLabels: (workbook: Workbook, labels: ScheduleLabels) => void
 }) {
   const { draft, error: draftError, failedAttempt } = draftState
+  const importedReview = draftState.manual.reviews[workbook.target_year] ?? null
+  const requestSchedule = draft ?? importedReview
+  const blockWarnings = requestSchedule?.edit_warnings?.filter(issue => issue.code !== 'incomplete_training') ?? []
   const schedule = useRef<HTMLDivElement>(null)
   const breakdown = useRef<HTMLDivElement>(null)
   const focusedSource = useRef<Source | null>(null)
@@ -339,7 +346,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   const hasEditOptions = !!draft?.edit_options?.length
   const canEdit = hasEditOptions && !loading && !savedReviews.error && !draftState.pending && !exporting
   const [checkingUndo, setCheckingUndo] = useState(false)
-  const [undoError, setUndoError] = useState<{ draft: DraftSchedule; message: string } | null>(null)
+  const [undoError, setUndoError] = useState<{ draft: DraftSchedule | null; message: string } | null>(null)
   const undoValidation = useRef<AbortController | null>(null)
   const canRemark = !loading && !draftState.pending && !exporting && !checkingUndo
   const editing = useDraftBlockEditing(workbook, savedReviews.store, draft, !canRemark, draftState)
@@ -351,7 +358,9 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   const visibleSaved = draftState.savedResult?.data === draft ? draftState.savedResult : null
   const pendingLoa = visibleSaved?.pendingLoa ?? 0
   const loaLabel = pendingLoa > 1 ? `${pendingLoa} changes` : 'LOA'
-  const history = useMemo(() => draftUndoHistory(visibleSaved), [visibleSaved])
+  const mixedUndo = !!draft?.manual_edits
+  const history = useMemo(() => draft ? draftUndoHistory(visibleSaved) : manualUndoHistory(draftState.manual, workbook),
+    [draft, visibleSaved, draftState.manual, workbook])
   const cancelHiddenMove = useEffectEvent(() => {
     if (editing.released && (hideNonmatching || !editing.released.anchor.isConnected)) editing.dismissDrop(false)
     if (hideNonmatching && editing.moving.current) editing.endKeyboardMove(false)
@@ -361,43 +370,111 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   })
   useLayoutEffect(() => { cancelHiddenMove() }, [residents, draft, loading, hideNonmatching, editing.released, editing.returning])
   useLayoutEffect(() => () => undoOperation.current?.finish(false), [])
-  useLayoutEffect(() => () => undoValidation.current?.abort(), [workbook, draft, savedReviews, exporting])
+  useLayoutEffect(() => () => undoValidation.current?.abort(), [workbook, draft, savedReviews, exporting, importLoading])
   const moveSource = (editing.move ?? editing.released)?.from.source
   const editor = editing.editor
   const editorRecord = editor && workbook.residents.find(person => sameSource(person.source, editor.source))
   const editorResident = editor && draft?.residents.find((person) => sameSource(person.source, editor.source))
-  const editorCurrent = editorResident?.months.find((month) => month.month === editor?.start)?.target?.source
+  const selection = useMemo(() => editor
+    ? createMonthSelection([editor.visibleMonths[0], editor.visibleMonths.at(-1)!]) : null, [editor])
+  useLayoutEffect(() => () => selection?.cancelDrag(), [selection])
+  const resetRangeFeedback = useRef<(() => void) | null>(null)
+  const dates = workbook.months.map(month => month.month)
+  const [catalogue, setCatalogue] = useState<{ workbook: Workbook; options: ManualReview['options'] } | null>(null)
+  const [manualFeedback, setManualFeedback] = useState<{ block: DraftBlock; preview: ManualReview | null; checking: boolean; error: string } | null>(null)
+  const manualController = useRef<AbortController | null>(null)
+  const activeFeedback = manualFeedback?.block === editor ? manualFeedback : null
+  const editorOptions = catalogue?.workbook === workbook ? catalogue.options : draft?.edit_options ?? []
+  useEffect(() => {
+    if (!editor || catalogue?.workbook === workbook) return
+    const controller = new AbortController()
+    void reviewScheduleChange(workbook, savedReviews.store, null, null, controller.signal).then(result => {
+      if (!controller.signal.aborted) setCatalogue({ workbook, options: result.options })
+    }).catch(error => {
+      if (!controller.signal.aborted) setManualFeedback({ block: editor, preview: null, checking: false, error: error.message })
+    })
+    return () => controller.abort()
+  }, [editor, workbook, savedReviews.store, catalogue])
+  useLayoutEffect(() => () => manualController.current?.abort(), [editor, workbook, savedReviews.store, draft])
+
+  function checkManualChange(change: ManualChange) {
+    if (!editor) return
+    manualController.current?.abort()
+    const controller = new AbortController()
+    manualController.current = controller
+    setManualFeedback({ block: editor, preview: null, checking: true, error: '' })
+    const signature = JSON.stringify(change)
+    void reviewScheduleChange(workbook, savedReviews.store, draft ?? importedReview, change, controller.signal).then(result => {
+      if (!controller.signal.aborted) setManualFeedback({ block: editor, preview: { ...result, signature }, checking: false, error: '' })
+    }).catch(error => {
+      if (!controller.signal.aborted) setManualFeedback({ block: editor, preview: null, checking: false, error: error.message })
+    })
+  }
+
+  function holdMonthControl(held: HeldMonthControl | null) {
+    if (held && editor) {
+      manualController.current?.abort()
+      const grid = schedule.current
+      const row = document.getElementById(residentRowId(editor.source))?.closest('tr')
+      grid?.setAttribute('data-month-dragging', '')
+      row?.setAttribute('data-month-drag-row', '')
+      resetRangeFeedback.current = () => {
+        grid?.removeAttribute('data-month-dragging')
+        row?.removeAttribute('data-month-drag-row')
+      }
+    } else {
+      resetRangeFeedback.current?.()
+      resetRangeFeedback.current = null
+      selection?.trackDrag()
+    }
+    selection?.hold(held)
+  }
+
+  function selectedBlock(source: Source, months: string[]) {
+    return editor && selection && sameSource(source, editor.source)
+      ? <ScheduleRangeSelection selection={selection} dates={dates} months={months} onHold={holdMonthControl} /> : null
+  }
 
   function undoLastChange() {
     if (undoOperation.current || undoValidation.current || exporting || draftState.pending) return
     const saved = draftState.getSavedResult()
     const restored = undoDraftEdit(saved)
-    if (!saved || !restored || saved.data !== draft) return
-    animateUndo(saved, restored)
+    if (!draft) {
+      if (draftState.undoManualChange()) { setUndoError(null); editing.cancelForUndo(); editing.announceUndo(null) }
+      return
+    }
+    if (saved && restored && saved.data === draft) animateUndo(saved, restored)
   }
 
   async function undoHistoryEntry(entry: DraftUndoEntry) {
     if (entry === history[0]) return undoLastChange()
-    if (!canEdit || undoOperation.current || undoValidation.current || editing.moving.current || editing.released) return
+    if (!(draft && !mixedUndo ? canEdit : canRemark) || undoOperation.current || undoValidation.current || editing.moving.current || editing.released) return
     const saved = draftState.getSavedResult()
     const target = entry.target
-    if (!saved || saved !== visibleSaved || !target) return
+    if ((draft && (!saved || saved !== visibleSaved)) || (!target && entry.manualIndex === undefined)) return
     setUndoNotice(null)
     setUndoError(null)
     const controller = new AbortController()
     undoValidation.current = controller
     setCheckingUndo(true)
     try {
-      const restored = await undoDraftBlock(saved, target.source, target.start, (base, change) =>
-        validateDraftChange(workbook, savedReviews.store, base, change, controller.signal, draftBaseline(saved)))
-      if (restored && !controller.signal.aborted && draftState.getSavedResult() === saved) {
-        animateUndo(saved, restored, target.change)
+      if (draft && saved && target) {
+        const restored = await undoDraftBlock(saved, target.source, target.start, (base, change) =>
+          validateDraftChange(workbook, savedReviews.store, base, change, controller.signal, draftBaseline(saved)))
+        if (restored && !controller.signal.aborted && draftState.getSavedResult() === saved) animateUndo(saved, restored, target.change)
+      } else if (entry.manualIndex !== undefined) {
+        const restored = draft && saved
+          ? await draftState.undoEarlierDraftChange(saved, entry.manualIndex, savedReviews.store, controller.signal)
+          : await draftState.undoEarlierManualChange(entry.manualIndex, savedReviews.store, controller.signal)
+        if (controller.signal.aborted) return
+        if (restored) { editing.cancelForUndo(); editing.announceUndo(null) }
+        else setUndoError({ draft: requestSchedule, message: 'Could not undo this change while keeping later edits.' })
       }
     } catch (error) {
       if (!controller.signal.aborted && draftState.getSavedResult() === saved) {
         const message = error instanceof Error && !['AbortError', 'TimeoutError', 'TypeError'].includes(error.name)
           ? error.message : 'Could not check the later changes. Try undoing this block again.'
-        setUndoError({ draft: saved.data, message })
+        setUndoError({ draft: requestSchedule, message })
       }
     } finally {
       if (undoValidation.current === controller) {
@@ -462,6 +539,20 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     }, finish)
   }
 
+  const undoShortcut = useEffectEvent(undoLastChange)
+  useEffect(() => {
+    if (!canRemark || editor || editing.move || editing.released || editing.returning) return
+    function handleUndo(event: globalThis.KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'z' || event.shiftKey || event.altKey ||
+        event.defaultPrevented || event.isComposing || document.querySelector('dialog[open], [aria-modal="true"], [role="dialog"]:popover-open') ||
+        (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select, [role="textbox"]')))) return
+      event.preventDefault()
+      if (!event.repeat) undoShortcut()
+    }
+    window.addEventListener('keydown', handleUndo)
+    return () => window.removeEventListener('keydown', handleUndo)
+  }, [canRemark, editor, editing.move, editing.released, editing.returning])
+
   function dragDestination(event: DragEvent<HTMLTableCellElement>, cell: DraftCell): DraftDestination {
     if (!cell.months.length) return cell
     const { left, right, width } = event.currentTarget.getBoundingClientRect()
@@ -485,7 +576,8 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     editing.drop(dragDestination(event, cell), event.currentTarget)
   }
 
-  function keyboardMove(event: KeyboardEvent<HTMLButtonElement>, block: DraftBlock, row: DraftSchedule['residents'][number]) {
+  function keyboardMove(event: KeyboardEvent<HTMLButtonElement>, block: DraftBlock,
+    row: { months: MoveMonth[]; carryforward: DraftSchedule['residents'][number]['carryforward'] }) {
     const move = editing.moving.current
     if (event.key === 'Tab' && editing.released?.keyboard && editing.checking) {
       editing.dismissDrop(false)
@@ -604,14 +696,13 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
         </div>}
       </div>
       <DraftActions exportSummary={exportSummary} state={draftState} workbook={workbook} yearLabel={`Jul ${workbook.target_year} – Jun ${workbook.target_year + 1}`}
-        exporting={exporting} checkingUndo={checkingUndo} loading={importLoading} onUndo={undoLastChange} onExport={onExport}
+        exporting={exporting} checkingUndo={checkingUndo || !!editing.released} loading={importLoading} onUndo={undoLastChange} onExport={onExport}
         onDiscard={() => { discardRequested.current = true; onDiscard() }} onFind={onFind} />
     </div>
     <div className="workspace-panel schedule-panel">
     {filters}
-    {draft && !draftState.busy && !hasEditOptions && <p className="table-note draft-regenerate-note">Regenerate this draft to edit its posting blocks.</p>}
-    <p className={hiddenUndo || checkingUndo ? 'table-note' : undoError?.draft === draft ? 'draft-error' : 'sr-only'} role="status">
-      {checkingUndo ? 'Checking which later changes can be kept…' : undoError?.draft === draft ? undoError.message
+    <p className={hiddenUndo || checkingUndo ? 'table-note' : undoError?.draft === requestSchedule ? 'draft-error' : 'sr-only'} role="status">
+      {checkingUndo ? 'Checking which later changes can be kept…' : undoError?.draft === requestSchedule ? undoError.message
         : hiddenUndo ? `Undid the last change to ${hiddenUndo}’s draft. The resident’s row was filtered out when you selected Undo.` : editing.announcement}
     </p>
     {failedAttempt && <div className="draft-feedback" role="status">
@@ -623,7 +714,8 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     {exportError && <p className="draft-error" role="alert">{exportError}</p>}
     {error && <div className="schedule-label-error" role="alert"><p>Catalogue labels are unavailable. Original labels are shown. {error}</p><button className="button button-secondary" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry catalogue labels</button></div>}
     {loading && !draftState.busy && <span className="sr-only" role="status">{importLoading ? 'Loading workbook data' : 'Loading catalogue labels'}</span>}
-    <div ref={schedule} aria-busy={scheduleBusy} onDragOver={(event) => {
+    <div className="schedule-editor-layout" data-editing={!!editor}>
+    <div className="schedule-editor-grid" ref={schedule} aria-busy={scheduleBusy} onDragOver={(event) => {
       if (!event.defaultPrevented && !editing.moving.current?.keyboard) editing.selectDestination(null)
     }} onDragLeave={(event) => {
       if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) && !editing.moving.current?.keyboard) editing.selectDestination(null)
@@ -631,9 +723,15 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     {scheduleBusy ? <Skeleton /> : !residents.length ? emptyState : <ScheduleGrid suppressTooltip={!!(editor || editing.move || editing.released || editing.returning || checkingUndo || undo)}><table>
       <caption className="sr-only">{draft ? 'Draft' : 'Imported'} schedule for July {workbook.target_year} to June {workbook.target_year + 1}.</caption>
       <colgroup><col className="resident-column" />{workbook.months.map((month) => <col key={month.month} />)}</colgroup>
-      <thead><tr><th scope="col">Resident</th>{workbook.months.map((month) => <th scope="col" key={month.month} title={sourceLabel(month.source)}>{monthLabel(month.month)}</th>)}</tr></thead>
+      <thead><tr><th scope="col">Resident</th>{workbook.months.map((month) => {
+        const label = monthLabel(month.month)
+        const [name, year] = label.split(' ')
+        return <th scope="col" key={month.month} title={sourceLabel(month.source)} aria-label={label}>
+          {name}<span className="schedule-month-year"> {year}</span>
+        </th>
+      })}</tr></thead>
       <tbody>{groupDraftResidents(residents, draft, resolution?.entries).map((resident) => {
-        const { rows, counts, indicator: requestIndicator } = requestSummary(resident, draft)
+        const { rows, counts, indicator: requestIndicator } = requestSummary(resident, requestSchedule)
         const rowId = residentRowId(resident.source)
         const draftRow = draft?.residents.find((item) => sameSource(item.source, resident.source))
         const draftMonths = draftRow?.months ?? []
@@ -643,28 +741,51 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
         const returning = editing.returning && sameSource(resident.source, editing.returning.from.source) ? editing.returning : null
         const undoing = undo && sameSource(resident.source, undo.resident) ? undo : null
         const destination = editing.destination
-        const canSwap = held && destination && !destination.side && held.start !== destination.start && !draftDestinationError(held, destination)
-        const insertion = held && destination?.side && sameSource(resident.source, destination.source)
-          ? draftInsertion(draftMonths, held.start, destination.start, destination.side, carryforward) : null
+        const canMove = held && destination && held.start !== destination.start && !draftDestinationError(held, destination)
+        const canSwap = canMove && !destination?.side
+        const insertion = canMove && destination?.side
+          ? held.uploadedMonths ? uploadedMoveLayout(held.uploadedMonths, held.start, destination.start, destination.side)
+            : draftInsertion(draftMonths, held.start, destination.start, destination.side, carryforward)
+          : null
         const hover = insertion?.changed ? insertion.blocks : null
         const preview = proposed ?? hover
-        const previewAnchor = draftMonths.findIndex((month) => month.block_start)
-        const previewIssues = draftPreviewIssuesForRow(editing.preview?.issues ?? [], resident.source, moveSource, destination?.source)
+        const releasedUpload = editing.released?.from
+        const previewMonths = held?.uploadedMonths ?? returning?.from.uploadedMonths
+          ?? (releasedUpload && sameSource(resident.source, releasedUpload.source) ? releasedUpload.uploadedMonths : undefined) ?? draftMonths
+        const previewAnchor = previewMonths.findIndex((month) => month.block_start)
+        const blocks = groupPostings(draftPostings(resident, draft, resolution?.completed_months), remarks)
+        function uploadMonths(): MoveMonth[] {
+          return blocks.flatMap(block => {
+            const display = postingDisplay(block, 'catalogue', resolution?.entries)
+            return block.map(month => ({ month: month.month, status: month.status, label: display.label,
+              block_start: month.status === 'loa' ? undefined : block[0].month, displayCategory: postingCategory(display, month.status) }))
+          })
+        }
+        const previewIssues = draftPreviewIssuesForRow(editing.preview?.issues.filter(issue => issue.code !== 'incomplete_training') ?? [], resident.source, moveSource, destination?.source)
+        const training = (requestSchedule?.edit_warnings ?? []).filter(issue => issue.code === 'incomplete_training'
+          && issue.affected.some(cell => sameSource(cell.source, resident.source)))
         return <tr key={rowId} data-previewing={!!(preview || returning || undoing)}>
           <th scope="row" id={rowId} tabIndex={-1}>
-            <span>{words(show(resident.name))}</span><small>{words(`${show(resident.mcr)} · ${show(draftResidentYear(resident, draft))}`)}</small>
+            <span>{words(show(resident.name))}</span>
+            {!!training.length && <><button type="button" className="resident-warning-trigger" aria-label={`Training warnings for ${show(resident.name)}`}
+              aria-describedby={`${rowId}-training`} data-posting-tooltip="Training warnings" data-status-tooltip={`${rowId}-training`}><DraftBlockFlagIcon /></button>
+              <div id={`${rowId}-training`} className="posting-tooltip posting-status-tooltip" popover="manual" role="tooltip">
+                <DraftWarningDetails issues={training} />
+              </div></>}
+            <small>{words(`${show(resident.mcr)} · ${show(draftResidentYear(resident, draft))}`)}</small>
             {rows.length > 0 && <div className="request-counts">{(['met', 'not_met', 'pending'] as const).map((status) => {
               const count = counts[status]
               const label = status === 'not_met' ? 'not met' : status
               return count > 0 && <RequestDetails className={`request-count ${status}`} key={status} name={show(resident.name)} rows={rows.filter((row) => row.status === status)} hint={`${count} ${label} - click for details`}>{count} {label}</RequestDetails>
             })}</div>}
           </th>
-          {groupPostings(draftPostings(resident, draft, resolution?.completed_months), remarks).map((block) => {
+          {blocks.map((block) => {
             const status = block[0].status
             const display = postingDisplay(block, 'catalogue', resolution?.entries)
             const value = display.label
             const match = matchesPosting?.(value, status, display.catalogueSource)
-            if (hideNonmatching && match === false) return <td key={block[0].month} colSpan={block.length} aria-label="Hidden by filter" />
+            if (hideNonmatching && match === false) return <td key={block[0].month} data-posting-month={block[0].month}
+              colSpan={block.length} className="schedule-edit-slot" aria-label="Hidden by filter">{selectedBlock(resident.source, block.map(month => month.month))}</td>
             const category = postingCategory(display, status)
             const classification = category === 'requirements_completed' ? '' : ` - ${postingCategoryLabels[category]}`
             const qualifiers = display.markers.filter((marker) => marker !== 'Elective')
@@ -678,46 +799,52 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             const name = show(resident.name)
             const cellMonths = block.map((month) => month.month)
             const cell = { source: resident.source, start: start ?? block[0].month, leave: status === 'loa', label: value,
-              months: start ? draftMonths.filter((month) => month.block_start === start).map((month) => month.month) : [],
+              months: !draft ? status === 'posting' ? cellMonths : [] : start ? draftMonths.filter((month) => month.block_start === start).map((month) => month.month) : [],
               continuation: start ? draftContinuation(draftMonths, carryforward, start) : undefined }
             const issueMonths = cell.months.length ? cell.months : cellMonths
             const atDestination = destination && sameSource(resident.source, destination.source) && cell.start === destination.start
             const swapping = atDestination && canSwap
             const aimed = atDestination && editing.released
             const changedIssues = aimed ? previewIssues : issuesForCell(previewIssues, resident.source, issueMonths)
-            const savedIssues = issuesForCell(draft?.edit_warnings ?? [], resident.source, cellMonths)
+            const savedIssues = issuesForCell(blockWarnings, resident.source, cellMonths)
             const issueStyle = draftIssueStyle(changedIssues.length ? changedIssues : savedIssues)
-            const picked = held && start === held.start
-            const interrupted = start && draftMonths.find(month => month.block_start === start && month.interrupted)?.interrupted?.label
+            const picked = held && cell.start === held.start
+            const interrupted = (draftRow ?? importedReview?.residents.find(person => sameSource(person.source, resident.source)))
+              ?.months.find(month => month.month === cellMonths[0])?.interrupted?.label
             const remark = remarks[postingRemarkKey(resident.source, cell.start)] ?? ''
             const tip = remark || indicator || savedIssues.length ? `${blockId}-details` : undefined
-            const editable = !!start && canEdit
+            const editable = canRemark && !savedReviews.error && !editing.released
             // Moving a block can also rearrange or preview its hidden neighbours.
-            const movable = editable && !interrupted && !hideNonmatching
+            const movable = !editor && !hideNonmatching && (draft ? !!start && canEdit && !interrupted && status === 'posting' : editable && status === 'posting')
             const blockClass = `posting-value ${category}${match === false ? ' muted-posting' : ''}`
             const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
-            const makeBlock = (anchor: HTMLButtonElement): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark,
-              visibleMonths: cellMonths, interrupted })
-            if (status !== 'posting' && status !== 'loa') return <td key={block[0].month} colSpan={block.length}
+            const makeBlock = (anchor: HTMLButtonElement, movingUpload = false): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark,
+              visibleMonths: cellMonths, interrupted, offering: display.catalogueSource, uploadedMonths: movingUpload ? uploadMonths() : undefined })
+            if (status === 'requirements_completed' && !editable) return <td key={block[0].month} colSpan={block.length}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}
               className={`draft-static-destination ${issueStyle}`}><div className={blockClass} role="group"
                 data-posting-tooltip={`${projection}${hoverName} · ${hoverRange}`}
                 aria-label={blockLabel}>
                 <span className="posting-name">{value}</span>
               </div></td>
-            return <td key={block[0].month} colSpan={block.length} className="draft-block-slot" data-posting-month={block[0].month}
+            return <td key={block[0].month} colSpan={block.length} className="draft-block-slot schedule-edit-slot" data-posting-month={block[0].month}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}>
               <div className={`draft-posting-cell${issueStyle ? ` ${issueStyle}` : ''}${picked ? ' picked' : ''}${aimed ? ' aimed' : ''}${swapping ? ' swap-target' : ''}`}>
                 <button type="button" id={blockId} className={`${blockClass} draft-block-button`} aria-label={blockLabel}
                   aria-describedby={tip} aria-busy={aimed && editing.checking ? true : undefined}
-                  aria-haspopup="dialog" aria-expanded={editor?.id === blockId} disabled={!canRemark}
-                  data-posting-tooltip={`${hoverName} · ${hoverRange}`} data-status-tooltip={tip} data-draft-start={movable ? start : undefined} draggable={movable && !checkingUndo}
+                  aria-haspopup="dialog" aria-expanded={editor?.id === blockId} disabled={!editable}
+                  data-posting-tooltip={`${hoverName} · ${hoverRange}`} data-status-tooltip={tip} data-draft-start={movable ? cell.start : undefined} draggable={movable && !checkingUndo}
                   onClick={(event) => editing.openEditor(makeBlock(event.currentTarget))}
-                  onKeyDown={(event) => { if (movable && draftRow) keyboardMove(event, makeBlock(event.currentTarget), draftRow) }}
+                  onKeyDown={(event) => {
+                    if (!movable || ![' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'Escape', 'Tab'].includes(event.key)) return
+                    const picked = makeBlock(event.currentTarget, !draftRow && !editing.moving.current && event.key === ' ')
+                    const months = draftRow?.months ?? editing.moving.current?.from.uploadedMonths ?? picked.uploadedMonths
+                    if (months) keyboardMove(event, picked, { months, carryforward })
+                  }}
                   onDragStart={(event) => {
                     event.dataTransfer.effectAllowed = 'move'
                     event.dataTransfer.setData('text/plain', blockId)
-                    editing.startMove(makeBlock(event.currentTarget), false)
+                    editing.startMove(makeBlock(event.currentTarget, !draft), false)
                   }} onDragEnd={editing.finishDrag}>
                   <span className="posting-name">{value}</span>
                   {savedIssues.length ? <span className={`draft-block-flag ${issueStyle}`}><DraftBlockFlagIcon /></span>
@@ -733,9 +860,10 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
                   {remark && <div className="whitespace-pre-wrap wrap-anywhere"><strong>Remarks</strong><p>{remark}</p></div>}
                 </div>}
               </div>
-              {(held || proposed || returning || undoing) && draftMonths[previewAnchor]?.month === block[0].month &&
-                <DraftMovePreview key={undoing ? 'undo' : 'move'} months={draftMonths} preview={preview} placeholderStart={hover ? held?.start : undefined}
-                  anchorIndex={previewAnchor} anchorLength={block.length} source={resident.source} warnings={draft?.edit_warnings ?? []}
+              {selectedBlock(resident.source, cellMonths)}
+              {(held || proposed || returning || undoing) && previewMonths[previewAnchor]?.month === block[0].month &&
+                <DraftMovePreview key={undoing ? 'undo' : 'move'} months={previewMonths} preview={preview} placeholderStart={hover ? held?.start : undefined}
+                  anchorIndex={previewAnchor} anchorLength={block.length} source={resident.source} warnings={blockWarnings}
                   requestIndicator={requestIndicator} undo={undoing} onSettled={undoing ? () => undoOperation.current?.finish()
                     : returning && !preview ? () => editing.finishReturn(returning) : undefined} />}
             </td>
@@ -747,25 +875,26 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     {editing.released && <DraftMoveFeedback anchor={editing.released.anchor} kind={editing.released.kind} checking={editing.checking} preview={editing.preview} proposal={editing.proposed?.description}
       crossesCutoff={editing.released.crossesCutoff}
       onApply={editing.confirmDrop} onDismiss={() => editing.dismissDrop()} />}
-    {editor && <DraftBlockEditor block={{ ...editor, warnings: issuesForCell(draft?.edit_warnings ?? [], editor.source, editor.visibleMonths),
-      request: editorRecord ? requestSummary(editorRecord, draft).indicator(editor.visibleMonths[0]) : undefined }}
-      options={draft?.edit_options ?? []} current={editorCurrent}
+    {editor && selection && <DraftBlockEditor key={editor.id} block={editor} months={dates} selection={selection} onHold={holdMonthControl}
+      current={editorResident?.months.find(month => month.month === editor.visibleMonths[0])?.target?.source ?? editor.offering}
       years={`${editorResident?.recorded_year ?? ''};${editorResident?.projected_year ?? ''};${editorRecord?.residency_year ?? ''}`}
-      checking={editing.checking} canApply={!!editing.preview?.draft} issues={editing.preview?.issues ?? []}
-      onLeave={(from_month, through) => editing.check({ kind: editor.leave ? 'restore' : 'loa', resident: editor.source, start: editor.start, from_month, through }, [editor])}
-      onSelect={(option) => option ? editing.check({ kind: 'edit', resident: editor.source, start: editor.start,
-        posting: option.posting, institution: option.institution, offering: option.source }, [editor]) : editing.clearPreview()}
-      onApply={(text, change) => {
-        if (change && !editing.apply(editor)) return
-        if (text !== editor.remark) draftState.saveRemark(editor.source, editor.start, text)
-        if (!change) editing.closeEditor()
+      options={editorOptions} checking={!!activeFeedback?.checking} preview={activeFeedback?.preview ?? null} error={activeFeedback?.error ?? ''}
+      onRemark={text => {
+        draftState.saveRemark(editor.source, editor.start, text)
+        editing.closeEditor()
+      }}
+      onReview={checkManualChange}
+      onApply={(change, text, review) => {
+        if (draftState.saveManualChange(change, review, text, visibleSaved, editor.start)) editing.closeEditor()
       }} onClose={editing.closeEditor} />}
+    </div>
     {!scheduleBusy && <ul className="posting-legend" aria-label="Posting colour legend">{Object.entries(postingCategoryLabels).map(([kind, label]) => <li key={kind}><span aria-hidden="true" className={`legend-marker legend-${kind}`} />{label}</li>)}</ul>}
     </div>
-    {hasEditOptions && history.length > 0 && <DraftUndoHistory entries={history} onUndo={undoHistoryEntry}
+    {(hasEditOptions || !draft || mixedUndo) && history.length > 0 && <DraftUndoHistory key={`${workbook.target_year}:${!!draft}`}
+      entries={history} onUndo={undoHistoryEntry}
       hidden={!!(editor || editing.move || editing.released || editing.returning)}
-      disabled={!canEdit || checkingUndo || !!undo} latestOnly={!!pendingLoa}
-      status={checkingUndo ? 'Checking which later changes can be kept…' : undoError?.draft === draft ? undoError.message : undefined} />}
+      disabled={!(draft && !mixedUndo ? canEdit : canRemark) || checkingUndo || !!undo} latestOnly={!!pendingLoa}
+      status={checkingUndo ? 'Checking which later changes can be kept…' : undoError?.draft === requestSchedule ? undoError.message : undefined} />}
     <div ref={breakdown} hidden={draftState.busy}>
       {!loading && <MonthlyBreakdown key={year} workbook={workbook} draft={draft} {...breakdownFilters} matchesPosting={matchesPosting}
         entries={resolution?.entries || []} completions={resolution?.completed_months} />}
@@ -792,13 +921,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const yearRequests = useRef(new Map<number, { controller: AbortController; result: Promise<Workbook> }>())
   const warmAfterPaint = useRef(false)
   const scheduleLabels = useRef(new Map<Workbook, ScheduleLabels>())
-  const [selectedLabels, setSelectedLabels] = useState<ScheduleLabels>()
-  const saveLabels = useCallback((result: Workbook, labels: ScheduleLabels) => {
-    if (currentSession.current?.workbook === result) {
-      scheduleLabels.current.set(result, labels)
-      setSelectedLabels(labels)
-    }
-  }, [])
+  const [selectedLabels, setSelectedLabels] = useState<ScheduleLabels & { workbook: Workbook }>()
   const clearYearCache = useCallback(() => {
     for (const { controller } of yearRequests.current.values()) controller.abort()
     yearRequests.current.clear()
@@ -829,13 +952,20 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [historyResident, setHistoryResident] = useState({ query: '', visit: 0 })
   const [breakdownFilters, setBreakdownFilters] = useState<BreakdownFilters>({ year: 'R1', expanded: [] })
   const draftMemory = useDraftSchedule(workbook, busy, year)
-  const { getSavedResult, getRemarks, restore: restoreDraft } = draftMemory
+  const { getSavedResult, getRemarks, getManual, restore: restoreDraft } = draftMemory
+  const editedWorkbook = draftMemory.editedWorkbook
+  const saveLabels = useCallback((result: Workbook, labels: ScheduleLabels) => {
+    if (result === editedWorkbook) {
+      if (result === workbook) scheduleLabels.current.set(result, labels)
+      setSelectedLabels({ ...labels, workbook: result })
+    }
+  }, [editedWorkbook, workbook])
   const persistCurrent = useCallback(() => {
     const current = currentSession.current
     const record = current ? { version: 1 as const, ...current, fileName: current.file.name,
-      lastModified: current.file.lastModified, remarks: getRemarks(), draft: getSavedResult() } : null
+      lastModified: current.file.lastModified, remarks: getRemarks(), draft: getSavedResult(), manual: getManual() } : null
     void saveSession(record).then(() => setStorageError('')).catch(() => setStorageError('Browser save failed. The current page still works, but these changes may not survive a refresh.'))
-  }, [getSavedResult, getRemarks])
+  }, [getSavedResult, getRemarks, getManual])
   const draftState = draftMemory
   function discardSavedDraft() { setExportError(null); draftMemory.discard(); persistCurrent() }
   useEffect(() => {
@@ -855,7 +985,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   useEffect(() => () => { activeImport.current?.abort(); clearYearCache() }, [clearYearCache])
   useEffect(() => {
     if (!restoring && currentSession.current) persistCurrent()
-  }, [file, workbook, draftMemory.savedResult, draftMemory.remarks, restoring, persistCurrent])
+  }, [file, workbook, draftMemory.savedResult, draftMemory.remarks, draftMemory.manual, restoring, persistCurrent])
   const hasDraft = isUsableDraft(draftState.draft)
   const exportController = useRef<AbortController | null>(null)
   useEffect(() => () => { exportController.current?.abort() }, [])
@@ -876,24 +1006,26 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       if (kind === 'current') {
         if (matchesPosting && !resolution) throw new Error('Wait for posting labels to load before exporting a filtered schedule.')
         const postingFilter = matchesPosting && resolution
-          ? { workbook, draft: draftState.draft, labels: resolution, matchesPosting, hide: hideNonmatching }
+          ? { workbook: editedWorkbook ?? workbook, draft: draftState.draft, labels: resolution, matchesPosting, hide: hideNonmatching }
           : undefined
         const cached = workbookYears.current.get(latest)
-        const labels = cached && scheduleLabels.current.get(cached)
-        const target = cached
-          ? { workbook: cached, labels: labels?.signature === reviewSignature(reviews.store)
-            ? labels.data : await evaluateHistory(cached, reviews.store, controller.signal, 'schedule') }
-          : await prepareYear(workbook, latest, reviews.store, controller.signal)
+        const prepared = cached ? null : await prepareYear(workbook, latest, reviews.store, controller.signal)
+        const original = cached ?? prepared!.workbook
+        const target = correctedWorkbook(original, getManual().corrections)
+        const cachedLabels = scheduleLabels.current.get(original)
+        const validLabels = cachedLabels?.signature === reviewSignature(reviews.store) ? cachedLabels.data : prepared?.labels
+        const labels = (latest === workbook.target_year ? resolution : target === original && validLabels)
+          || await evaluateHistory(target, reviews.store, controller.signal, 'schedule')
         if (!current()) return
-        const { blob } = await exportCurrentWorkbook(originalFile, target.workbook, draft, target.labels, controller.signal, getRemarks(),
+        const { blob } = await exportCurrentWorkbook(originalFile, target, draft, labels, controller.signal, getRemarks(),
           filtered && workbook.target_sheet ? {
             sheet: workbook.target_sheet,
             rows: scheduleResidents.flatMap(({ source }) => source.row === undefined ? [] : [source.row]),
-          } : undefined, postingFilter)
+          } : undefined, postingFilter, getManual().corrections)
         if (current()) downloadWorkbook(blob, originalFile.name, latest, draft ? 'Draft' : 'Current')
       } else {
         const year = latest + 1
-        const blob = await prepareNextWorkbook(originalFile, year, reviews.store, draft, controller.signal, getRemarks())
+        const blob = await prepareNextWorkbook(originalFile, year, reviews.store, draft, controller.signal, getRemarks(), getManual().corrections)
         if (current()) downloadWorkbook(blob, originalFile.name, year, 'Prepared')
       }
     } catch (problem) {
@@ -911,12 +1043,12 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const selectedLevel = levels.includes(level) ? level : ''
   const rawReviews = useSyncExternalStore(subscribeToReviews, reviewSnapshot)
   const savedReviews = useMemo(() => readScheduleReviews(rawReviews), [rawReviews])
-  const resolution = !busy && !savedReviews.error && selectedLabels?.signature === savedReviews.signature ? selectedLabels.data : undefined
+  const resolution = !busy && !savedReviews.error && selectedLabels?.workbook === editedWorkbook && selectedLabels?.signature === savedReviews.signature ? selectedLabels.data : undefined
   const choices = useMemo(() => scheduleChoices(workbook?.postings, institution, posting, department), [workbook, institution, posting, department])
   const { matchesPosting } = choices
   if (!matchesPosting && hideNonmatching) setHideNonmatching(false)
   const filtered = !!(query || selectedLevel || requestFilter || matchesPosting)
-  const assigned = filterAssignedResidents(workbook?.residents ?? [], draftState.draft, resolution, matchesPosting)
+  const assigned = filterAssignedResidents(editedWorkbook?.residents ?? [], draftState.draft, resolution, matchesPosting)
   const matchingResidents = assigned.filter(resident =>
     (!selectedLevel || residentLevel(resident) === selectedLevel) && matchesResident(query, resident.name, resident.mcr))
   const scheduleResidents = filterRequestResidents(matchingResidents, draftState.draft, requestFilter)
@@ -1002,7 +1134,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     setBreakdownFilters({ year: 'R1', expanded: [] })
     currentSession.current = { file: nextFile, workbook: result }
     workbookYears.current.set(result.target_year, result)
-    setSelectedLabels(scheduleLabels.current.get(result))
+    const labels = scheduleLabels.current.get(result)
+    setSelectedLabels(labels && { ...labels, workbook: result })
     setWorkbook(result); setFile(nextFile); setYear(result.target_year)
   }
   async function load(nextFile: File, nextYear?: number) {
@@ -1183,7 +1316,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
             <LoadingDraftActions state={draftState} />
           </div>
           <div className="workspace-panel schedule-panel" inert>{filters}<Skeleton /></div>
-        </> : workbook && view === 'Schedule' ? <Schedule residents={scheduleResidents} workbook={workbook} year={year ?? workbook.target_year} years={years}
+        </> : workbook && view === 'Schedule' ? <Schedule residents={scheduleResidents} workbook={editedWorkbook ?? workbook} year={year ?? workbook.target_year} years={years}
           onYearChange={selectYear} draftState={draftState} breakdownFilters={{ filters: breakdownFilters, onChange: setBreakdownFilters }}
           onReady={warmPreviousYear} importLoading={busy} exporting={exporting}
           savedReviews={savedReviews} resolution={resolution} onLabels={saveLabels}
@@ -1196,13 +1329,13 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         /> : busy && <><span className="sr-only" role="status">Loading workbook data</span><Skeleton /></>}
         {workbook && views.filter(item => item !== 'Schedule').map(item =>
           <ReviewPage key={item} active={!busy && view === item}>
-            <Review workbook={workbook} view={item} onFind={findInSchedule}
+            <Review workbook={editedWorkbook ?? workbook} view={item} onFind={findInSchedule}
               yearPicker={<label>Planning year<select value={year ?? ''} disabled={busy} onChange={event => selectYear(Number(event.target.value))}>{years.map(value => <option key={value} value={value}>Jul {value} - Jun {value + 1}</option>)}</select></label>}
               onHistoryReview={resident => {
                 setHistoryResident(current => ({ query: resident.mcr || resident.name || '', visit: current.visit + 1 }))
                 visit('History review', true)
               }}
-              historyResident={historyResident} draft={draftState.draft} />
+              historyResident={historyResident} draft={draftState.draft ?? draftState.manual.reviews[workbook.target_year] ?? null} />
           </ReviewPage>)}
       </section>}
     </main>
