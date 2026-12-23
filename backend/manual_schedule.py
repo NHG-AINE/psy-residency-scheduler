@@ -9,7 +9,9 @@ if __package__:
     from .request_preferences import grouped_request_outcomes, placement_fulfils_request, resolve_requests
     from .requirement_ledger import _allocation, _summaries, source_key
     from .history_review import evaluate_review
-    from .rules.r5_rules import COMBINED, r5_runs
+    from .rules.r1_rules import inpatient_before_medicine, medicine_routes
+    from .rules.r4_rules import completed_r1_inpatient_at_imh
+    from .rules.r5_rules import COMBINED, R5_ELECTIVE, elective_durations, r5_runs
     from .scheduler_inputs import prepare_scheduler_inputs
     from .workbook_import import match_posting, month_number, normalized_posting_label
 else:
@@ -17,7 +19,9 @@ else:
     from request_preferences import grouped_request_outcomes, placement_fulfils_request, resolve_requests
     from requirement_ledger import _allocation, _summaries, source_key
     from history_review import evaluate_review
-    from rules.r5_rules import COMBINED, r5_runs
+    from rules.r1_rules import inpatient_before_medicine, medicine_routes
+    from rules.r4_rules import completed_r1_inpatient_at_imh
+    from rules.r5_rules import COMBINED, R5_ELECTIVE, elective_durations, r5_runs
     from scheduler_inputs import prepare_scheduler_inputs
     from workbook_import import match_posting, month_number, normalized_posting_label
 
@@ -69,10 +73,12 @@ def _training_issues(person, before, after, selected, options, carryforward):
                     evidence.append({**target, "month": f"{date // 12:04d}-{date % 12 + 1:02d}", "status": "expected",
                                      "target": target, "requirement_year": target["residency_year"]})
                 date += 1
-        return {req["requirement_id"]: req for req in _summaries(evidence, r5_runs(evidence))[0]}, cluster_coverage(evidence)["visited"]
+        runs = r5_runs(evidence)
+        requirements = {req["requirement_id"]: req for req in _summaries(evidence, runs)[0]}
+        return requirements, cluster_coverage(evidence)["visited"], evidence, runs
 
-    old, old_clusters = progress(before)
-    current, new_clusters = progress(after)
+    old, old_clusters, _, _ = progress(before)
+    current, new_clusters, evidence, runs = progress(after)
     affected = [{"source": person["source"], "month": month} for month in selected]
 
     def warning(message):
@@ -84,11 +90,28 @@ def _training_issues(person, before, after, selected, options, carryforward):
                       f"{req['remaining_months']} {'month' if req['remaining_months'] == 1 else 'months'} left.")
               for key, req in current.items() if not req.get("alternative") and req["remaining_months"] and
               (req["remaining_months"] > old[key]["remaining_months"] or key in touched)]
+    recognised = [m for m in evidence if m["status"] == "expected"]
+    if any(key.startswith("r1.") for key in touched):
+        if len(medicine_routes(recognised)) > 1:
+            issues.append(warning("Keep R1 Medicine and Neurology together at TTSH/NNI, SGH or NUH."))
+        if inpatient_before_medicine(after):
+            issues.append(warning("Complete R1 Medicine and Neurology before Inpatient Psychiatry."))
+    if "r4.inpatient_psychiatry" in touched and completed_r1_inpatient_at_imh(person) and any(
+            m["month"] in selected and m["requirement_id"] == "r4.inpatient_psychiatry" and
+            m["institution"] == "IMH" for m in recognised):
+        issues.append(warning("R1 Inpatient Psychiatry was at IMH. Choose another institution for R4."))
+    if R5_ELECTIVE in touched:
+        for run in runs:
+            if run["requirement_id"] != R5_ELECTIVE or run["end_month"] < after[0]["month"]:
+                continue
+            if run["count"] not in elective_durations(run["target"]):
+                issues.append(warning(f"{run['target']['label']}: check the required elective block length."))
+                break
     completed_r4 = all(not req["remaining_months"] for req in current.values() if req["requirement_year"] == "R4")
     for cluster in (CLUSTERS if selected and completed_r4 else old_clusters):
         if cluster not in new_clusters:
             issues.append(warning(f"{cluster} exposure is outstanding. All three clusters are required by the end of R4."))
-    return issues
+    return issues + _placement_warnings(person, after, selected, options)
 
 
 def _requests(person, months, carryforward, prepared, options):
@@ -266,14 +289,14 @@ def _swap_uploaded(row, change, dates):
     first, second = sorted((first, second))
     if first[1] >= second[0]:
         raise ValueError("Choose two blocks that do not overlap.")
-    a, b, c, d = [dates.index(month) for month in (*first, *second)]
+    first_start, first_end, second_start, second_end = [dates.index(month) for month in (*first, *second)]
     months = row["months"]
-    if any(month["status"] != "posting" for month in months[a:b + 1] + months[c:d + 1]):
+    if any(month["status"] != "posting" for month in months[first_start:first_end + 1] + months[second_start:second_end + 1]):
         raise ValueError("Choose two posting blocks. Leave stays on its recorded dates.")
-    active = [i for i in range(a, d + 1) if months[i]["status"] != "loa"]
-    earlier = list(range(a, b + 1))
-    later = list(range(c, d + 1))
-    between = [i for i in active if b < i < c]
+    active = [i for i in range(first_start, second_end + 1) if months[i]["status"] != "loa"]
+    earlier = list(range(first_start, first_end + 1))
+    later = list(range(second_start, second_end + 1))
+    between = [i for i in active if first_end < i < second_start]
     side = change.get("side")
     if side is None:
         order = later + between + earlier
@@ -284,7 +307,7 @@ def _swap_uploaded(row, change, dates):
     positions = dates.copy()
     old = deepcopy(months)
     middle_starts = {}
-    for _, group in groupby(range(b + 1, c), key=lambda i: (
+    for _, group in groupby(range(first_end + 1, second_start), key=lambda i: (
             old[i]["status"], old[i]["label"], (old[i].get("target") or {}).get("requirement_id"), old[i].get("block_start"))):
         indices = list(group)
         for i in indices:
@@ -294,7 +317,7 @@ def _swap_uploaded(row, change, dates):
         positions[new] = dates[prior]
         month = {**old[prior], "month": dates[new], "manual": True}
         if month["status"] == "posting":
-            start = dates[a] if prior <= b else dates[c] if prior >= c else middle_starts[prior]
+            start = first[0] if prior <= first_end else second[0] if prior >= second_start else middle_starts[prior]
             starts.setdefault(start, dates[new])
             month["block_start"] = starts[start]
             if month.get("target"):
@@ -314,7 +337,13 @@ def review_manual_change(workbook, store, draft, change):
     options = _options(prepared)
     dates = [entry["month"] for entry in workbook["months"]]
     if change is None:
-        return {"draft": None, "issues": [], "options": list(options.values())}
+        people = {_resident_key(person["source"]): person for person in prepared["residents"]}
+        rows = {_resident_key(row["source"]): row for row in (draft or {}).get("residents", []) if "manual_baseline" in row}
+        issues = [issue for issue in (draft or {}).get("edit_warnings", []) if issue["code"] == "incomplete_training"
+                  and not any(_resident_key(cell["source"]) in rows for cell in issue["affected"])]
+        for key, row in rows.items():
+            issues.extend(_saved_training_issues(people[key], row, options))
+        return {"draft": None, "issues": issues, "options": list(options.values())}
     first, last = change["start"], change["through"]
     if first not in dates or last not in dates or first > last:
         raise ValueError("Choose consecutive months in this schedule.")
@@ -417,18 +446,21 @@ def _placement_warnings(person, months, selected, options):
     return list(unique.values())
 
 
+def _saved_training_issues(person, row, options):
+    original = row["manual_baseline"]
+    changed_dates = [m["month"] for m, old in zip(row["months"], original)
+                     if (m["status"], m["label"], m.get("target")) != (old["status"], old["label"], old.get("target"))]
+    return _training_issues(person, original, row["months"], changed_dates, options, row["carryforward"])
+
+
 def _refresh_review(result, workbook, person, row, before, selected, prepared, options):
     identity = _resident_key(person["source"])
-    original = row.setdefault("manual_baseline", before)
+    row.setdefault("manual_baseline", before)
     issues = _training_issues(person, before, row["months"], selected, options, row["carryforward"])
-    issues.extend(_placement_warnings(person, row["months"], selected, options))
     old_warnings = [issue for issue in result.get("edit_warnings", [])
                     if issue["code"] != "incomplete_training" or
                     not any(_resident_key(cell["source"]) == identity for cell in issue["affected"])]
-    changed_dates = [m["month"] for m, old in zip(row["months"], original)
-                     if (m["status"], m["label"]) != (old["status"], old["label"])]
-    row_warnings = _training_issues(person, original, row["months"], changed_dates, options, row["carryforward"])
-    row_warnings.extend(_placement_warnings(person, row["months"], changed_dates, options))
+    row_warnings = _saved_training_issues(person, row, options)
     result.update(status="edited", edit_warnings=[*old_warnings, *row_warnings], manual_edits=True)
     previous_requests = {source_key(r["request"].get("source") or {}): r["status"] for r in row.get("requests", [])}
     capacity, saved_capacity = _capacity_summary(result, workbook, options, person, row, prepared, before)

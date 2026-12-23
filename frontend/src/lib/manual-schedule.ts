@@ -11,6 +11,7 @@ type ManualUndoSummary = Pick<DraftUndoEntry, 'name' | 'detail'>
 type ManualUndoEntry = {
   corrections?: Record<string, ScheduleCorrection>; review?: DraftSchedule; remarks?: Record<string, string>; summary?: ManualUndoSummary
   change?: ManualChange | UploadedSwap; affected?: string[]; remarkChanges?: Record<string, string | null>; warnings?: DraftChangeIssue[]
+  remarkMove?: Record<string, string>
 }
 export type ManualSchedule = { corrections: ScheduleCorrections; reviews: Record<number, DraftSchedule>; undo?: Record<number, ManualUndoEntry[]> }
 export const emptyManualSchedule: ManualSchedule = { corrections: {}, reviews: {} }
@@ -52,7 +53,17 @@ function checksCapacityOrRequests(issue: DraftChangeIssue) {
   return issue.code === 'capacity_overflow' || issue.code === 'resident_requests'
 }
 
-export function restoreManualRemarks(remarks: Record<string, string> | undefined, entry: Pick<ManualUndoEntry, 'remarks' | 'remarkChanges'>) {
+export function restoreManualRemarks(remarks: Record<string, string> | undefined, entry: Pick<ManualUndoEntry, 'remarks' | 'remarkChanges' | 'remarkMove'>) {
+  if (entry.remarkMove) {
+    const restored = { ...remarks }
+    // Move live notes, including notes written after the swap, back to the original months.
+    for (const [from, to] of Object.entries(entry.remarkMove)) {
+      const text = remarks?.[from]
+      if (text) restored[to] = text
+      else delete restored[to]
+    }
+    return Object.keys(restored).length ? restored : undefined
+  }
   if (!entry.remarkChanges) return entry.remarks
   if (!Object.keys(entry.remarkChanges).length) return remarks
   const restored = { ...remarks }
@@ -153,7 +164,11 @@ export function recordManualEdit(manual: ManualSchedule, workbook: Workbook, cha
   const remarkChanges = manualRemarkChanges(before, after)
   const affected = [...new Set([...workbook.months.filter(({ month }) => month >= first && month <= last)
     .map(({ month }) => postingRemarkKey(change.resident, month)), ...Object.keys(remarkChanges)])]
-  const entry = { corrections: manual.corrections[sheet], review: manual.reviews[year], remarks: before,
+  const remarkMove = review.positions && Object.fromEntries(review.positions.flatMap((from, index) => {
+    const to = workbook.months[index].month
+    return from === to ? [] : [[postingRemarkKey(change.resident, to), postingRemarkKey(change.resident, from)]]
+  }))
+  const entry = { corrections: manual.corrections[sheet], review: manual.reviews[year], remarks: before, remarkMove,
     summary, change, affected, remarkChanges, warnings: review.issues.filter(checksCapacityOrRequests) }
   return {
     ...applyManualReview(manual, year, sheet, change, review),

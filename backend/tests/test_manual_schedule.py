@@ -17,6 +17,52 @@ from workbook_import import parse_workbook, prepare_year
 
 
 class ManualScheduleTests(unittest.TestCase):
+    def test_training_badge_rechecks_corrected_history(self):
+        workbook = r4_book()
+        history = workbook["annual_sheets"][-1]["residents"][0]["postings"]
+        previous = history.pop()
+        clinic = next(o for o in workbook["postings"]["core"] if o["posting"] == "TTSH Continuity Clinic")
+        history.pop()
+        draft = review_manual_change(workbook, STORE, None, {
+            "resident": workbook["residents"][0]["source"], "start": "2027-07", "through": "2027-07",
+            "action": "posting", "offering": clinic["source"],
+        })["draft"]
+        self.assertTrue(any("Continuity Clinic" in issue["message"] for issue in draft["edit_warnings"]))
+        history.append(previous)
+        refreshed = review_manual_change(workbook, STORE, draft, None)
+        self.assertFalse(any("Continuity Clinic" in issue["message"] for issue in refreshed["issues"]))
+
+    def test_manual_pairing_and_site_changes_warn_even_when_month_counts_match(self):
+        workbook = r1_book()
+        row = workbook["residents"][0]
+        for month in row["postings"][:4]:
+            month.update(status="posting", value="TTSH General Medicine")
+        for book, label, start, end, expected in [
+            (workbook, "SGH Neurology", "2027-11", "2027-12", "TTSH/NNI"),
+            (r4_book(), "IMH Inpatient Psychiatry", "2027-07", "2027-09", "another institution"),
+        ]:
+            with self.subTest(label=label):
+                site = next(o for o in book["postings"]["core"] if o["posting"] == label
+                            and o["residency_year"] == book["residents"][0]["residency_year"])
+                review = review_manual_change(book, STORE, None, {
+                    "resident": book["residents"][0]["source"], "start": start, "through": end,
+                    "action": "posting", "offering": site["source"],
+                })
+                self.assertTrue(any(expected in issue["message"] for issue in review["issues"]), review["issues"])
+
+    def test_r5_elective_cannot_be_split_into_four_and_two_without_warning(self):
+        book = r5_book()
+        book["postings"]["electives"].append({"residency_year": "R5", "institution": "IMH", "elective": "Mood and Anxiety",
+                                              "remarks": [], "source": {"sheet": "Postings", "row": 501}})
+        row = book["residents"][0]
+        for month in row["postings"][:4]:
+            month.update(status="posting", value="IMH Forensic Psychiatry (Elective)")
+        review = review_manual_change(book, STORE, None, {
+            "resident": row["source"], "start": "2027-11", "through": "2027-12",
+            "action": "posting", "offering": {"sheet": "Postings", "row": 501},
+        })
+        self.assertTrue(any("elective block length" in issue["message"] for issue in review["issues"]), review["issues"])
+
     def test_completing_r4_without_the_last_cluster_warns_on_an_uploaded_row(self):
         workbook = r4_book()
         row = workbook["residents"][0]

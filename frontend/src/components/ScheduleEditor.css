@@ -103,7 +103,7 @@
 }
 .schedule-editor-types, .schedule-month-brush { display: grid; gap: 4px; }
 .schedule-editor-types { grid-template-columns: repeat(3, 1fr); border-radius: 999px; padding: 4px; background: var(--color-surface-strong); }
-.schedule-editor-types button { padding: 6px; border-radius: inherit; font-size: .85rem; }
+.schedule-editor-types button { min-height: 40px; padding: 6px; border-radius: inherit; font-size: .85rem; }
 .schedule-editor-types button[aria-pressed=true] { background: var(--color-primary); color: white; }
 .schedule-month-brush {
   grid-template-columns: repeat(6, 1fr);
@@ -111,7 +111,7 @@
   touch-action: none;
   user-select: none;
 }
-.schedule-month-brush button { min-height: 36px; border-radius: 6px; padding: 6px 0; font-size: .75rem; border: 1px solid var(--color-hairline-strong); }
+.schedule-month-brush button { min-height: 40px; border-radius: 6px; padding: 6px 0; font-size: .75rem; border: 1px solid var(--color-hairline-strong); }
 .schedule-month-brush button[aria-pressed=true] { background: #ecebea; border-color: var(--month-selection); color: var(--color-primary); font-weight: 600; }
 .schedule-month-brush button[data-held] { background: var(--month-selection); color: white; cursor: grabbing; }
 .schedule-editor-grid[data-month-dragging] tbody tr[data-month-drag-row] > * {
@@ -176,7 +176,7 @@
     .schedule-editor footer { gap: 6px; }
     .schedule-editor footer .button { padding-inline: 10px; }
     .schedule-editor-layout[data-editing=true] .schedule thead th:not(:first-child) {
-      font-size: 11px;
+      font-size: 12px;
       padding-inline: 0;
     }
     .schedule-editor-layout[data-editing=true] .schedule-month-year { display: none; }
@@ -192,7 +192,7 @@
 }
 
 @media (pointer: coarse) {
-  .schedule-month-brush button { min-height: 44px; }
+  .schedule-month-brush button, .schedule-editor-types button { min-height: 44px; }
 }
 
 @media (pointer: coarse) and (760px < width < 1120px), (max-width: 330px) {

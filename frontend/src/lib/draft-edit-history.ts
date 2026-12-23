@@ -474,8 +474,9 @@ type MixedDraftStep = { change: DraftChange | ManualChange; dates: Set<string> }
 function inferDrawerChange(before: DraftSchedule, after: DraftSchedule): ManualChange | null {
   const changed = after.residents.flatMap(person => {
     const prior = residentMonths(before, person.source)
-    const months = person.months.filter((month, index) => prior[index] &&
-      (blockAssignment(prior[index]) !== blockAssignment(month) || !!prior[index].manual !== !!month.manual))
+    const months = person.months.filter((month, index) => prior[index]
+      ? blockAssignment(prior[index]) !== blockAssignment(month) || !!prior[index].manual !== !!month.manual
+      : !!month.manual)
     return months.length ? [{ person, months, prior }] : []
   })
   if (changed.length !== 1) return null
@@ -504,11 +505,11 @@ function mixedDraftSteps(saved: SavedDraft): (MixedDraftStep | null)[] {
     if (!change) return null
     const old = residentMonths(before, change.resident)
     const updated = residentMonths(after, change.resident)
-    if (!old.length || old.length !== updated.length) return null
-    const affected = 'action' in change ? old.filter(month => month.month >= change.start && month.month <= change.through)
+    if (!updated.length || (old.length !== updated.length && (old.length || !('action' in change)))) return null
+    const affected = 'action' in change ? updated.filter(month => month.month >= change.start && month.month <= change.through)
       : touchedMonths(before, change)
     const changed = updated.filter((month, i) => assignment(month) !== assignment(old[i]))
-    const noted = old.filter(month => postingRemarkKey(change.resident, month.month) in (drawer?.remarkChanges ?? {}))
+    const noted = updated.filter(month => postingRemarkKey(change.resident, month.month) in (drawer?.remarkChanges ?? {}))
     const dates = new Set([...affected, ...changed, ...noted].map(month => month.month))
     return dates.size ? { change, dates } : null
   })
@@ -559,7 +560,12 @@ export async function undoMixedDraftStep(saved: SavedDraft, index: number, remar
     const checked = await replay(data, change)
     if (!checked.draft || draftSwapOutcome(checked) === 'blocked') return null
     const planned = new Map(residentMonths(expected, change.resident).filter(month => dates.has(month.month)).map(month => [month.month, month]))
-    if (!matchesAssignments(checked.draft, data, { resident: change.resident, months: planned })) return null
+    if (!residentMonths(snapshots[later], change.resident).length) {
+      const updated = residentMonths(checked.draft, change.resident)
+      if (updated.length !== planned.size || updated.some(month => assignment(month) !== assignment(planned.get(month.month)))) return null
+      const residents = checked.draft.residents.filter(person => !sameSource(person.source, change.resident))
+      if (!matchesAssignments({ ...checked.draft, residents }, data)) return null
+    } else if (!matchesAssignments(checked.draft, data, { resident: change.resident, months: planned })) return null
     const record = saved.undoRemarks?.[later]
     const warnings = record?.warnings ?? expected.edit_warnings ?? []
     // Older swaps retained request outcomes but omitted the warning text.

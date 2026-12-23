@@ -36,16 +36,32 @@ R1_REQUIRED_MONTHS = R1["Medicine & Neurology"]["months"] + R1["Inpatient Psychi
 MEDICINE_NEUROLOGY_IDS = {R1[name]["id"] for name in ("General Medicine", "Neurology", "Medicine & Neurology")}
 
 
+def inpatient_before_medicine(months):
+    inpatient = False
+    for month in months:
+        key = (month.get("target") or {}).get("requirement_id")
+        if key == R1["Inpatient Psychiatry"]["id"]:
+            inpatient = True
+        elif inpatient and key in MEDICINE_NEUROLOGY_IDS:
+            return True
+    return False
+
+
+def medicine_routes(history):
+    gm, neuro, combined = [R1[name]["id"] for name in ("General Medicine", "Neurology", "Medicine & Neurology")]
+    return {route for month in history for route, key in (
+        ("TTSH/NNI", (gm, "TTSH")), ("TTSH/NNI", (neuro, "NNI")),
+        ("SGH", (gm, "SGH")), ("SGH", (neuro, "SGH")), ("NUH", (combined, "NUH")))
+        if (month["requirement_id"], month["institution"]) == key}
+
+
 def _paths(person, options):
     """Use ledger credit, never validate the order of historical exceptions."""
     gm, neuro, combined, inpatient = [R1[name]["id"] for name in (
         "General Medicine", "Neurology", "Medicine & Neurology", "Inpatient Psychiatry")]
     remaining = {item["requirement_id"]: item["remaining_months"] for item in person["requirements"]}
     history = [month for month in person["months"] if month["status"] == "expected"]
-    route_evidence = {route for month in history for route, key in (
-        ("TTSH/NNI", (gm, "TTSH")), ("TTSH/NNI", (neuro, "NNI")),
-        ("SGH", (gm, "SGH")), ("SGH", (neuro, "SGH")), ("NUH", (combined, "NUH")))
-        if (month["requirement_id"], month["institution"]) == key}
+    route_evidence = medicine_routes(history)
     preferred_route = next(iter(route_evidence)) if len(route_evidence) == 1 else None
     paired_months = remaining[gm] + remaining[neuro]
     least_remaining = min(paired_months, remaining[combined])
