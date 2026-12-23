@@ -23,6 +23,7 @@ if __package__:
     from .workbook_rollover import prepare_next_workbook
     from .scheduler import DEFAULT_SOLVE_SECONDS, SOLVER_WORKERS, DraftCancelled, DraftSearch, draft_progress, draft_schedule
     from .draft_edits import DraftWarningBaselineRequired, validate_draft_change
+    from .manual_schedule import review_manual_change
     from .requirement_ledger import build_requirement_ledger, recorded_completion_months
     from .history_review import ReviewStore, evaluate_review
     from .workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, prepare_year
@@ -32,6 +33,7 @@ else:
     from workbook_rollover import prepare_next_workbook
     from scheduler import DEFAULT_SOLVE_SECONDS, SOLVER_WORKERS, DraftCancelled, DraftSearch, draft_progress, draft_schedule
     from draft_edits import DraftWarningBaselineRequired, validate_draft_change
+    from manual_schedule import review_manual_change
     from requirement_ledger import build_requirement_ledger, recorded_completion_months
     from history_review import ReviewStore, evaluate_review
     from workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, prepare_year
@@ -244,6 +246,32 @@ class DraftBlockChange(BaseModel):
     start: str = Field(pattern=r"^\d{4}-\d{2}$")
 
 
+class ManualRange(DraftBlockChange):
+    through: str = Field(pattern=r"^\d{4}-\d{2}$")
+    action: Literal["posting", "custom", "loa", "clear", "restore", "swap"]
+    other_start: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+    other_through: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}$")
+    side: Literal["before", "after"] | None = None
+    offering: dict | None = None
+    custom: str | None = Field(default=None, max_length=255)
+
+
+class ManualScheduleRequest(RequirementLedgerRequest):
+    draft: dict | None = None
+    change: ManualRange | None = None
+
+
+@app.post("/api/schedule/review-change")
+async def review_schedule_change(request: ManualScheduleRequest):
+    try:
+        return await run_in_threadpool(review_manual_change, request.workbook, request.store, request.draft,
+                                       request.change.model_dump() if request.change else None)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (KeyError, IndexError, TypeError, AttributeError) as exc:
+        raise HTTPException(422, "The schedule inputs could not be reviewed. Reload the workbook and retry.") from exc
+
+
 class DraftEdit(DraftBlockChange):
     kind: Literal["edit"]
     posting: str = Field(min_length=1)
@@ -365,7 +393,7 @@ class ExportRoute(APIRoute):
 
 async def export_current(originalFile: UploadFile = File(...), target_year: int = Form(...),
                          breakdown: str = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None),
-                         row_filter: str | None = Form(None)):
+                         row_filter: str | None = Form(None), corrections: str | None = Form(None)):
     try:
         if not originalFile.filename or not originalFile.filename.lower().endswith(".xlsx"):
             raise HTTPException(400, "Choose an .xlsx workbook")
@@ -379,7 +407,7 @@ async def export_current(originalFile: UploadFile = File(...), target_year: int 
                 raise ValueError('Invalid monthly breakdown')
             output, retained = await run_in_threadpool(
                 export_workbook, content, target_year, data, snapshot, remarks=json.loads(remarks) if remarks else None,
-                row_filter=json.loads(row_filter) if row_filter else None)
+                row_filter=json.loads(row_filter) if row_filter else None, corrections=json.loads(corrections) if corrections else None)
         except (WorkbookError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
             raise HTTPException(422, str(exc) if isinstance(exc, WorkbookError) else "The current workbook export data is incomplete. Retry exporting the current workbook.") from exc
         basename = originalFile.filename.replace("\\", "/").split("/")[-1][:-5]
@@ -394,7 +422,7 @@ async def export_current(originalFile: UploadFile = File(...), target_year: int 
 app.router.add_api_route("/api/export", export_current, methods=["POST"], route_class_override=ExportRoute)
 
 
-async def export_next_year(originalFile: UploadFile = File(...), target_year: int = Form(...), store: str = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None)):
+async def export_next_year(originalFile: UploadFile = File(...), target_year: int = Form(...), store: str = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None), corrections: str | None = Form(None)):
     try:
         if not originalFile.filename or not originalFile.filename.lower().endswith(".xlsx"):
             raise HTTPException(400, "Choose an .xlsx workbook")
@@ -404,7 +432,8 @@ async def export_next_year(originalFile: UploadFile = File(...), target_year: in
         try:
             reviews = ReviewStore.model_validate_json(store)
             data = json.loads(draft) if draft is not None else None
-            output, target_year, warnings = await run_in_threadpool(prepare_next_workbook, content, reviews, data, target_year=target_year, remarks=json.loads(remarks) if remarks else None)
+            output, target_year, warnings = await run_in_threadpool(prepare_next_workbook, content, reviews, data, target_year=target_year, remarks=json.loads(remarks) if remarks else None,
+                                                                corrections=json.loads(corrections) if corrections else None)
         except (WorkbookError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
             raise HTTPException(422, str(exc) if isinstance(exc, WorkbookError) else "The workbook could not be prepared. Check the workbook and saved review data, then retry.") from exc
         basename = originalFile.filename.replace("\\", "/").split("/")[-1][:-5]

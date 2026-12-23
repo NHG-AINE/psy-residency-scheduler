@@ -1,11 +1,15 @@
 import type { PostingRemarks, Workbook } from './workbook.ts'
 import { isWorkbook, sameSource, workbookError } from './workbook.ts'
 import { restoreDraftEditHistory } from './draft-edit-history.ts'
-import type { DraftChange, DraftSchedule } from './draft-schedule.ts'
+import type { DraftUndoEntry } from './draft-edit-history.ts'
+import type { DraftChange, DraftChangeIssue, DraftSchedule } from './draft-schedule.ts'
+import type { ManualChange } from './manual-schedule.ts'
 
 export type SavedDraft = { year: number; data: DraftSchedule; elapsedSeconds: number; reviewSignature: string;
+  undoRemarks?: Record<number, { sheet: string; remarks: Record<string, string>; summary?: Pick<DraftUndoEntry, 'name' | 'detail'>
+    change?: ManualChange; remarkChanges?: Record<string, string | null>; warnings?: DraftChangeIssue[] }>
   undo?: DraftSchedule[]; undoChanges?: (DraftChange | null)[]; pendingLoa?: number }
-export type WorkbookSession = { version: 1; remarks?: PostingRemarks; file: File; fileName: string; lastModified: number; workbook: Workbook; draft: SavedDraft | null }
+export type WorkbookSession = { version: 1; manual?: import('./manual-schedule.ts').ManualSchedule; remarks?: PostingRemarks; file: File; fileName: string; lastModified: number; workbook: Workbook; draft: SavedDraft | null }
 
 export function detachDraftRemarks(workbook: Workbook | null, draft: SavedDraft | null, remarks: PostingRemarks = {}) {
   const sheet = workbook?.available_years.find(item => item.year === draft?.year)?.sheet

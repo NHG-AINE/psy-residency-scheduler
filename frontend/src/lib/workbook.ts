@@ -104,8 +104,10 @@ export function sourceLabel(source: Source): string {
   return `${source.sheet} · ${source.column ? `${source.column}${source.row}` : `row ${source.row}`}`
 }
 
+const monthFormatter = new Intl.DateTimeFormat('en-SG', { month: 'short', year: '2-digit', timeZone: 'UTC' })
+
 export function monthLabel(month: string): string {
-  return new Date(`${month}-01T00:00:00Z`).toLocaleDateString('en-SG', { month: 'short', year: '2-digit', timeZone: 'UTC' })
+  return monthFormatter.format(new Date(`${month}-01T00:00:00Z`))
 }
 
 export function groupIssuePostings(issue: ImportIssue): { value: string; sources: Source[] }[] {

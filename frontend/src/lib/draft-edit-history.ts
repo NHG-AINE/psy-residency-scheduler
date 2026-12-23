@@ -3,6 +3,8 @@ import type { DraftCarryforward, DraftChange, DraftChangeResult, DraftSchedule }
 import { monthLabel, postingRemarkKey, sameSource } from './workbook.ts'
 import type { PostingRemarks, Source } from './workbook.ts'
 import type { SavedDraft } from './workbook-session.ts'
+import { keepsManualWarnings, restoreManualRemarks } from './manual-schedule.ts'
+import type { ManualChange } from './manual-schedule.ts'
 
 type Month = DraftSchedule['residents'][number]['months'][number]
 type Swap = Extract<DraftChange, { kind: 'swap' }>
@@ -411,6 +413,8 @@ export type DraftUndoEntry = {
   name: string
   detail: string
   target?: { source: Source; start: string; change: DraftChange }
+  manualIndex?: number
+  latestFirst?: boolean
 }
 
 function describeChange(before: DraftSchedule, after: DraftSchedule, change: DraftChange) {
@@ -435,25 +439,141 @@ function describeChange(before: DraftSchedule, after: DraftSchedule, change: Dra
 export function draftUndoHistory(saved: SavedDraft | null): DraftUndoEntry[] {
   if (!saved?.undo?.length) return []
   // A move can change block starts. Only offer Undo on a block that still targets this exact step.
-  const lookup = draftBlockUndoTargets(saved)
   const targets = new Map<number, DraftUndoEntry['target']>()
-  for (const person of saved.data.residents) {
-    if (!person?.source || !Array.isArray(person.months)) continue
-    for (const month of person.months) {
-      const start = month?.block_start
-      if (!start || month.month !== start) continue
-      const entry = lookup(person.source, start)
-      if (entry) targets.set(entry.index, { source: person.source, start, change: entry.change })
+  if (!saved.data.manual_edits) {
+    const lookup = draftBlockUndoTargets(saved)
+    for (const person of saved.data.residents) {
+      if (!person?.source || !Array.isArray(person.months)) continue
+      for (const month of person.months) {
+        const start = month?.block_start
+        if (!start || month.month !== start) continue
+        const entry = lookup(person.source, start)
+        if (entry) targets.set(entry.index, { source: person.source, start, change: entry.change })
+      }
     }
   }
+  const mixed = saved.data.manual_edits ? mixedDraftSteps(saved) : null
   return saved.undo.map((before, index) => {
+    const availability = mixed && (index === mixed.length - 1 || independentDraftStep(mixed, index) ? { manualIndex: index }
+      : mixed.slice(index).some(step => !step) ? { latestFirst: true } : {})
+    const summary = saved.undoRemarks?.[index]?.summary
+    if (summary) return { ...summary, ...availability }
     const after = saved.undo?.[index + 1] ?? saved.data
     const target = targets.get(index)
     const change = target?.change ?? saved.undoChanges?.[index] ?? inferChange(before, after)
-    if (!change) return { name: 'Draft change', detail: 'Saved change ' + (index + 1) }
+    if (!change) return { name: 'Draft change', detail: 'Saved change ' + (index + 1), ...availability }
     const person = before.residents.find((row) => row?.source && sameSource(row.source, change.resident))
-    return { name: person?.name || person?.mcr || 'Resident', detail: describeChange(before, after, change), target }
+    return { name: person?.name || person?.mcr || 'Resident', detail: describeChange(before, after, change), target, ...availability }
   }).reverse()
+}
+
+type MixedDraftStep = { change: DraftChange | ManualChange; dates: Set<string> }
+
+function inferDrawerChange(before: DraftSchedule, after: DraftSchedule): ManualChange | null {
+  const changed = after.residents.flatMap(person => {
+    const prior = residentMonths(before, person.source)
+    const months = person.months.filter((month, index) => prior[index] &&
+      (blockAssignment(prior[index]) !== blockAssignment(month) || !!prior[index].manual !== !!month.manual))
+    return months.length ? [{ person, months, prior }] : []
+  })
+  if (changed.length !== 1) return null
+  const [{ person, months, prior }] = changed
+  const first = months[0], last = months.at(-1)!
+  if (months.length !== person.months.filter(month => month.month >= first.month && month.month <= last.month).length) return null
+  const common = { resident: person.source, start: first.month, through: last.month }
+  if (months.every(month => month.status === 'blank')) return { ...common, action: 'clear' }
+  if (months.every(month => month.status === 'loa')) return { ...common, action: 'loa' }
+  if (months.every(month => {
+    const interrupted = prior.find(old => old.month === month.month)?.interrupted
+    return month.status === 'posting' && interrupted && interrupted.label === month.label && sameSource(interrupted.source, month.target?.source)
+  })) return { ...common, action: 'restore' }
+  if (first.status === 'posting' && months.every(month => blockAssignment(month) === blockAssignment(first))) {
+    if (first.target?.source) return { ...common, action: 'posting', offering: first.target.source }
+    if (first.label) return { ...common, action: 'custom', custom: first.label }
+  }
+  return null
+}
+
+function mixedDraftSteps(saved: SavedDraft): (MixedDraftStep | null)[] {
+  return (saved.undo ?? []).map((before, index) => {
+    const after = saved.undo?.[index + 1] ?? saved.data
+    const drawer = saved.undoRemarks?.[index]
+    const change = drawer ? drawer.change ?? inferDrawerChange(before, after) : saved.undoChanges?.[index] ?? inferChange(before, after)
+    if (!change) return null
+    const old = residentMonths(before, change.resident)
+    const updated = residentMonths(after, change.resident)
+    if (!old.length || old.length !== updated.length) return null
+    const affected = 'action' in change ? old.filter(month => month.month >= change.start && month.month <= change.through)
+      : touchedMonths(before, change)
+    const dates = new Set([...affected, ...updated.filter((month, i) => assignment(month) !== assignment(old[i]))].map(month => month.month))
+    return dates.size ? { change, dates } : null
+  })
+}
+
+function independentDraftStep(steps: (MixedDraftStep | null)[], index: number) {
+  const removed = steps[index]
+  return !!removed && steps.slice(index + 1).every(step => step && (!sameSource(step.change.resident, removed.change.resident)
+    || [...step.dates].every(month => !removed.dates.has(month))))
+}
+
+export async function undoMixedDraftStep(saved: SavedDraft, index: number, remarks: PostingRemarks,
+  replay: (draft: DraftSchedule, change: DraftChange | ManualChange) => Promise<DraftChangeResult>) {
+  const steps = mixedDraftSteps(saved)
+  if (!saved.undo || index < 0 || index >= steps.length - 1 || !independentDraftStep(steps, index)) return null
+  const snapshots = [...saved.undo, saved.data]
+  const removed = steps[index]!
+  const source = removed.change.resident
+  const drawer = saved.undoRemarks?.[index]
+  const undo = saved.undo.slice(0, index)
+  const undoChanges = undo.map((_, step) => saved.undoChanges?.[step] ?? null)
+  const undoRemarks = Object.fromEntries(Object.entries(saved.undoRemarks ?? {}).filter(([step]) => Number(step) < index))
+  function restoreRemarks(current: PostingRemarks) {
+    if (drawer) {
+      const sheet = drawer.sheet
+      const restored = { ...current }
+      const remarkChanges = drawer.remarkChanges ?? Object.fromEntries([...removed.dates].map(month => {
+        const key = postingRemarkKey(source, month)
+        return [key, current[sheet]?.[key] ?? null]
+      }))
+      const notes = restoreManualRemarks(current[sheet], { ...drawer, remarkChanges })
+      if (notes) restored[sheet] = notes
+      else delete restored[sheet]
+      return restored
+    }
+    if ('kind' in removed.change && 'destination' in removed.change) {
+      const before = snapshots[index]
+      const positions = reverseLayout(residentMonths(snapshots[index + 1], source), residentMonths(before, source),
+        residentCarryforward(before, source), removed.change)
+      return movePostingRemarks(current, before, source, positions)
+    }
+    return current
+  }
+  let data = snapshots[index]
+  for (let later = index + 1; later < steps.length; later++) {
+    const { change, dates } = steps[later]!
+    const expected = snapshots[later + 1]
+    const checked = await replay(data, change)
+    if (!checked.draft || draftSwapOutcome(checked) === 'blocked') return null
+    const planned = new Map(residentMonths(expected, change.resident).filter(month => dates.has(month.month)).map(month => [month.month, month]))
+    if (!matchesAssignments(checked.draft, data, { resident: change.resident, months: planned })) return null
+    const record = saved.undoRemarks?.[later]
+    const warnings = record?.warnings ?? expected.edit_warnings ?? []
+    // Older swaps retained request outcomes but omitted the warning text.
+    const misses = (draft: DraftSchedule) => draft.residents.find(person => sameSource(person.source, change.resident))
+      ?.requests?.filter(request => request.status === 'not_met') ?? []
+    const accepted = misses(expected)
+    const current = misses(checked.draft)
+    const sameMisses = current.length > 0 && current.every(request => request.request.source &&
+      accepted.some(prior => sameSource(request.request.source, prior.request.source)))
+    const issues = checked.issues.filter(issue => !(sameMisses && issue.code === 'resident_requests'
+      && issue.affected.every(cell => sameSource(cell.source, change.resident))))
+    if (!keepsManualWarnings(issues, warnings)) return null
+    if (record) undoRemarks[undo.length] = { ...record, remarks: restoreRemarks({ [record.sheet]: record.remarks })[record.sheet] ?? {} }
+    undo.push(data)
+    undoChanges.push('kind' in change ? change : null)
+    data = checked.draft
+  }
+  return { saved: { ...saved, data, undo, undoChanges, undoRemarks }, remarks: restoreRemarks(remarks) }
 }
 
 function changedBlockStarts(before: DraftSchedule, after: DraftSchedule, change: DraftChange) {

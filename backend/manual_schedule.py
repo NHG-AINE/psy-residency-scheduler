@@ -1,0 +1,457 @@
+"""Manual placement review. The solver remains responsible for automatic schedules."""
+from collections import Counter, defaultdict
+from copy import deepcopy
+from datetime import date
+from itertools import groupby
+
+if __package__:
+    from .cluster_coverage import cluster_coverage
+    from .request_preferences import grouped_request_outcomes, placement_fulfils_request, resolve_requests
+    from .requirement_ledger import _allocation, _summaries, source_key
+    from .history_review import evaluate_review
+    from .rules.r5_rules import COMBINED, r5_runs
+    from .scheduler_inputs import prepare_scheduler_inputs
+    from .workbook_import import match_posting, month_number, normalized_posting_label
+else:
+    from cluster_coverage import cluster_coverage
+    from request_preferences import grouped_request_outcomes, placement_fulfils_request, resolve_requests
+    from requirement_ledger import _allocation, _summaries, source_key
+    from history_review import evaluate_review
+    from rules.r5_rules import COMBINED, r5_runs
+    from scheduler_inputs import prepare_scheduler_inputs
+    from workbook_import import match_posting, month_number, normalized_posting_label
+
+
+def _offering(source, options):
+    if source:
+        return options.get(source_key(source))
+
+
+def _resident_key(source):
+    return (source["kind"], source["slot_id"]) if source.get("kind") else source_key(source)
+
+
+def _uploaded_months(resident, options, resolved=None):
+    catalogue = list(options.values())
+    months = []
+    for posting in resident["postings"]:
+        status = posting["status"]
+        value = posting["value"]
+        target = _offering(posting.get("manual_offering"), options)
+        if status == "posting" and not target and not posting.get("manual_custom"):
+            if resolved is not None:
+                target = resolved.get((posting["month"], source_key(posting["source"])))
+            else:
+                match = match_posting(posting, resident.get("residency_year"), catalogue)
+                target = _offering((match.get("selected_candidate") or {}).get("source"), options)
+        months.append({"month": posting["month"], "status": status, "label": value, "target": target})
+    return months
+
+
+def _training_issues(person, before, after, selected, options, carryforward):
+    def progress(months):
+        evidence = list(person["months"])
+        for month in months:
+            target = _offering((month.get("target") or {}).get("source"), options)
+            if month["status"] == "posting" and target and target["valid"]:
+                evidence.append({**target, "month": month["month"], "status": "expected", "target": target,
+                                 "requirement_year": target["residency_year"]})
+            else:
+                evidence.append({"month": month["month"], "status": month["status"]})
+        date = month_number(months[-1]["month"]) + 1
+        for block in carryforward:
+            candidates = [option for option in options.values() if option["valid"] and
+                          (option["requirement_id"], option["institution"]) == (block["requirement_id"], block["institution"])
+                          and block.get("label", option["label"]) == option["label"]]
+            for _ in range(block["months"]):
+                if len(candidates) == 1:
+                    target = candidates[0]
+                    evidence.append({**target, "month": f"{date // 12:04d}-{date % 12 + 1:02d}", "status": "expected",
+                                     "target": target, "requirement_year": target["residency_year"]})
+                date += 1
+        return {req["requirement_id"]: req for req in _summaries(evidence, r5_runs(evidence))[0]}, cluster_coverage(evidence)["visited"]
+
+    old, old_clusters = progress(before)
+    current, new_clusters = progress(after)
+    affected = [{"source": person["source"], "month": month} for month in selected]
+
+    def warning(message):
+        return {"severity": "soft", "code": "incomplete_training", "message": message, "affected": affected}
+
+    touched = {m["target"]["requirement_id"] for m in after
+               if m["month"] in selected and m.get("target") and m["status"] == "posting"}
+    issues = [warning(f"{req['requirement_year']} {req['posting']}: "
+                      f"{req['remaining_months']} {'month' if req['remaining_months'] == 1 else 'months'} left.")
+              for key, req in current.items() if not req.get("alternative") and req["remaining_months"] and
+              (req["remaining_months"] > old[key]["remaining_months"] or key in touched)]
+    for cluster in old_clusters:
+        if cluster not in new_clusters:
+            issues.append(warning(f"{cluster} exposure is outstanding. All three clusters are required by the end of R4."))
+    return issues
+
+
+def _requests(person, months, carryforward, prepared, options):
+    def placement(key, items):
+        option = options[key[0]]
+        indexes = [index for index, _ in items]
+        remaining = sum(future["months"] for future in carryforward
+                        if future.get("block_start") == key[1] and key[1] is not None)
+        if not remaining and key[1] and not any(m["status"] == "posting" for m in months[indexes[-1] + 1:]):
+            legacy = [future["months"] for future in carryforward if "block_start" not in future and
+                      (future["requirement_id"], future["institution"]) == (option["requirement_id"], option["institution"])]
+            if len(legacy) == 1:
+                remaining = legacy[0]
+        return {"option": option, "months": indexes, "remaining": remaining, "block_duration": len(indexes) + remaining}
+
+    def key(item):
+        month = item[1]
+        target = month.get("interrupted") or month.get("target")
+        source = target and source_key(target["source"])
+        return (source, month.get("block_start")) if source in options else None
+
+    original = [placement(k, list(group)) for k, group in groupby(enumerate(months), key=key) if k]
+    leave = {index for index, month in enumerate(months) if month["status"] == "loa"}
+    chosen = [{**p, "months": [index for index in p["months"] if index not in leave]} for p in original]
+    chosen = [p for p in chosen if p["months"]]
+    rows = resolve_requests(person, prepared["requests"], list(options.values()), prepared["planning_months"])
+    dates = [m["month"] for m in prepared["planning_months"]]
+    for row in rows:
+        if "duplicate_of" in row:
+            primary = rows[row["duplicate_of"]]
+            row.update({k: primary[k] for k in ("status", "reason", "reason_code", "assigned", "matched_months", "replacement_months") if k in primary})
+        elif row["status"] in {"evaluable", "not_met"}:
+            matching = [p for p in chosen if p["option"]["requirement_id"] == row["requirement_id"]]
+            met = [p for p in matching if row["status"] == "evaluable" and placement_fulfils_request(p, row)]
+            if not matching and row["requirement_id"] in {*COMBINED["credits"], COMBINED["id"]}:
+                alternatives = COMBINED["credits"] if row["requirement_id"] == COMBINED["id"] else (COMBINED["id"],)
+                matching = [p for p in chosen if p["option"]["requirement_id"] in alternatives]
+            if row["status"] == "evaluable":
+                row["status"] = "met" if met else "not_met"
+                if not met:
+                    row["reason_code"] = "not_selected"
+                    row["reason"] = "The edited schedule does not match the requested posting, duration and dates."
+            row["assigned"] = [{"label": p["option"]["label"], "months": [dates[i] for i in p["months"]]} for p in matching]
+            row["matched_months"] = [dates[i] for p in met for i in p["months"]]
+            row["replacement_months"] = []
+            if row["status"] == "not_met":
+                if len(matching) == 1 and set(matching[0]["months"]).intersection(row["period_months"]):
+                    row["replacement_months"] = [dates[i] for i in matching[0]["months"]]
+                interrupted = {i for p in original if placement_fulfils_request(p, row) for i in p["months"] if i in leave}
+                if interrupted:
+                    row["replacement_months"] = sorted(set(row["replacement_months"]).union(dates[i] for i in interrupted))
+                    row["reason_code"] = "manual_leave"
+                    row["reason"] = "LOA interrupts the requested posting."
+                elif row.get("exact_period") and not row["replacement_months"]:
+                    row["replacement_months"] = [dates[i] for i in row["period_months"]]
+    return rows
+
+
+def _capacity_key(month):
+    target = month.get("target")
+    if month["status"] == "posting" and target:
+        return (month["month"], target["requirement_id"], target["institution"], target["label"])
+
+
+def _capacity_warnings(overflows, increases):
+    runs = []
+    scope = ("requirement_id", "institution", "label", "assigned", "max")
+    for item in overflows:
+        if increases[(item["month"], item["requirement_id"], item["institution"], item["label"])] <= 0:
+            continue
+        previous = runs[-1][-1] if runs else None
+        if (previous and all(previous[field] == item[field] for field in scope)
+                and month_number(item["month"]) == month_number(previous["month"]) + 1):
+            runs[-1].append(item)
+        else:
+            runs.append([item])
+    issues = []
+    for items in runs:
+        first, last = items[0], items[-1]
+        start, end = (date.fromisoformat(item["month"] + "-01") for item in (first, last))
+        period = end.strftime("%b %Y")
+        if first is not last:
+            period = f"{start.strftime('%b' if start.year == end.year else '%b %Y')}–{period}"
+        issues.append({"code": "capacity_overflow", "severity": "soft",
+                       "message": f"{first['label']}, {period}: {first['assigned']} residents (max {first['max']}).",
+                       "affected": [{"source": r["source"], "month": item["month"]} for item in items for r in item["residents"]]})
+    return issues
+
+
+def _capacity_summary(result, workbook, options, person, row, prepared, before):
+    fields = ("requirement_id", "institution", "label", "source", "residency_year", "category")
+    groups = defaultdict(list)
+    draft_rows = {_resident_key(r["source"]): r for r in result["residents"]}
+    dates = [date["month"] for date in prepared["planning_months"]]
+    latest_delta, manual_delta = Counter(), Counter()
+
+    def key(month, original):
+        if not month.get("manual") and month["status"] == "outside_draft_scope":
+            month = original
+        return _capacity_key(month)
+
+    for resident in workbook["residents"]:
+        identity = _resident_key(resident["source"])
+        recorded = _uploaded_months(resident, options)
+        changed = draft_rows.get(identity)
+        planned = changed["months"] if changed else recorded
+        for index, (month, original) in enumerate(zip(planned, recorded)):
+            after = key(month, original)
+            if after:
+                groups[after].append({field: resident[field] for field in ("name", "mcr", "source")})
+            if changed is row:
+                latest_delta[after] += 1
+                latest_delta[key(before[index], original)] -= 1
+            if changed and changed.get("manual_baseline"):
+                manual_delta[after] += 1
+                manual_delta[key(changed["manual_baseline"][index], original)] -= 1
+
+    def capacities(month, option):
+        key = (month, option["requirement_id"], option["institution"], option["label"])
+        residents = groups.get(key, [])
+        return {"month": month, **{field: option[field] for field in fields}, "max": option["capacity"],
+                "assigned": len(residents), "residents": residents}
+
+    by_key = {(o["requirement_id"], o["institution"], o["label"]): o for o in options.values() if o["capacity"] is not None}
+    result["capacity_overflows"] = [capacities(month, by_key[(requirement, institution, label)])
+                                    for (month, requirement, institution, label), residents in sorted(groups.items(), key=lambda entry: (*entry[0][1:], entry[0][0]))
+                                    if (requirement, institution, label) in by_key and
+                                    len(residents) > by_key[(requirement, institution, label)]["capacity"]]
+
+    def attach_capacity(outcome):
+        if outcome.get("alternatives"):
+            options = [attach_capacity(option) for option in outcome["alternatives"]]
+            return grouped_request_outcomes(options)[0]
+        if outcome["status"] == "not_met" and "duplicate_of" not in outcome:
+            outcome["capacity"] = [capacities(dates[index], by_key[tuple(key)])
+                                   for key in outcome.get("option_keys", []) if tuple(key) in by_key
+                                   for index in outcome["period_months"]]
+        return outcome
+
+    row["requests"] = grouped_request_outcomes([attach_capacity(o) for o in _requests(person, row["months"], row["carryforward"], prepared, options)])
+    for other in result["residents"]:
+        if other is not row:
+            other["requests"] = [attach_capacity(o) for o in other.get("requests", [])]
+    return (_capacity_warnings(result["capacity_overflows"], latest_delta),
+            _capacity_warnings(result["capacity_overflows"], manual_delta))
+
+
+
+def _normalise_blocks(months):
+    """Keep old boundaries, except where an edit split a block into two."""
+    seen = set()
+    for _, items in groupby(months, key=lambda m: (
+            m.get("block_start"), (m.get("interrupted") or {}).get("label", m.get("label")))):
+        block = list(items)
+        if not block[0].get("block_start"):
+            continue
+        start = block[0]["block_start"]
+        if start in seen or block[0]["month"] != start:
+            for month in block:
+                month["block_start"] = block[0]["month"]
+        seen.add(start)
+
+
+def _options(prepared):
+    return {source_key(o["source"]): o for o in prepared["catalogue_options"]
+            if o["posting"] and o["institution"] and o["requirement_id"]}
+
+
+def _swap_uploaded(row, change, dates):
+    first = (change["start"], change["through"])
+    second = (change.get("other_start"), change.get("other_through"))
+    if any(month not in dates for month in second) or second[0] > second[1]:
+        raise ValueError("Choose a destination block in the same schedule.")
+    move_first = first < second
+    first, second = sorted((first, second))
+    if first[1] >= second[0]:
+        raise ValueError("Choose two blocks that do not overlap.")
+    a, b, c, d = [dates.index(month) for month in (*first, *second)]
+    months = row["months"]
+    if any(month["status"] != "posting" for month in months[a:b + 1] + months[c:d + 1]):
+        raise ValueError("Choose two posting blocks. Leave stays on its recorded dates.")
+    active = [i for i in range(a, d + 1) if months[i]["status"] != "loa"]
+    earlier = list(range(a, b + 1))
+    later = list(range(c, d + 1))
+    between = [i for i in active if b < i < c]
+    side = change.get("side")
+    if side is None:
+        order = later + between + earlier
+    elif move_first:
+        order = between + (earlier + later if side == "before" else later + earlier)
+    else:
+        order = (later + earlier if side == "before" else earlier + later) + between
+    positions = dates.copy()
+    old = deepcopy(months)
+    middle_starts = {}
+    for _, group in groupby(range(b + 1, c), key=lambda i: (
+            old[i]["status"], old[i]["label"], (old[i].get("target") or {}).get("requirement_id"), old[i].get("block_start"))):
+        indices = list(group)
+        for i in indices:
+            middle_starts[i] = dates[indices[0]]
+    starts = {}
+    for new, prior in zip(active, order):
+        positions[new] = dates[prior]
+        month = {**old[prior], "month": dates[new], "manual": True}
+        if month["status"] == "posting":
+            start = dates[a] if prior <= b else dates[c] if prior >= c else middle_starts[prior]
+            starts.setdefault(start, dates[new])
+            month["block_start"] = starts[start]
+            if month.get("target"):
+                month["label"] = month["target"]["label"]
+        months[new] = month
+    return positions, [dates[i] for i in active if positions[i] != dates[i]]
+
+
+def _correction(month):
+    target = month.get("target")
+    return {"value": month["label"], "offering": target["source"] if target else None,
+            "custom": bool(month["status"] == "posting" and not target)}
+
+
+def review_manual_change(workbook, store, draft, change):
+    prepared = prepare_scheduler_inputs(workbook, store)
+    options = _options(prepared)
+    dates = [entry["month"] for entry in workbook["months"]]
+    if change is None:
+        return {"draft": None, "issues": [], "options": list(options.values())}
+    first, last = change["start"], change["through"]
+    if first not in dates or last not in dates or first > last:
+        raise ValueError("Choose consecutive months in this schedule.")
+    selected = dates[dates.index(first):dates.index(last) + 1]
+    identity = _resident_key(change["resident"])
+    pair = next(((raw, person) for raw, person in zip(workbook["residents"], prepared["residents"])
+                 if _resident_key(raw["source"]) == identity), None)
+    if not pair:
+        raise ValueError("Choose a resident in this schedule.")
+    raw, person = pair
+    result = deepcopy(draft) if draft else {"cutoff": prepared["cutoff"], "residents": [], "blockers": [], "edit_options": list(options.values())}
+    row = next((r for r in result["residents"] if _resident_key(r["source"]) == identity), None)
+    if row is None:
+        resolved = {}
+        for entry in evaluate_review(workbook, store, scope="schedule")["entries"]:
+            allocation = _allocation(entry, workbook)
+            if allocation["status"] == "expected":
+                target = _offering(allocation["target"]["source"], options)
+                for month, source in zip(entry["months"], entry["sources"]):
+                    resolved[(month["month"], source_key(source))] = target
+        row = {"source": raw["source"], "name": raw["name"], "mcr": raw["mcr"], "recorded_year": raw.get("residency_year"),
+               "months": _uploaded_months(raw, options, resolved), "carryforward": []}
+        row["requests"] = grouped_request_outcomes(_requests(person, row["months"], [], prepared, options))
+        result["residents"].append(row)
+    before = deepcopy(row["months"])
+    action = change["action"]
+    if action == "swap":
+        if draft and draft["cutoff"] != prepared["cutoff"]:
+            raise ValueError("Use generated block moving to swap this draft.")
+        positions, selected = _swap_uploaded(row, change, dates)
+        issues = _refresh_review(result, workbook, person, row, before, selected, prepared, options)
+        return {"draft": result, "issues": issues, "options": list(options.values()), "positions": positions,
+                "changes": {m["month"]: _correction(m) for m in row["months"] if m["month"] in selected}}
+    option = _offering(change.get("offering"), options)
+    if action == "posting" and not option:
+        raise ValueError("Choose a posting and institution from the workbook catalogue.")
+    label = option["label"] if option else change.get("custom")
+    if action == "custom":
+        label = change.get("custom")
+        if not isinstance(label, str) or not label.strip() or label.strip().lower() == "loa":
+            raise ValueError("Enter a posting label or choose LOA.")
+        label = label.strip()
+        if any(normalized_posting_label(label) == normalized_posting_label(o["label"]) for o in options.values()):
+            raise ValueError("This label is in the catalogue. Choose its posting and institution.")
+    changes = {}
+    for month in row["months"]:
+        date = month["month"]
+        if date not in selected:
+            continue
+        if action == "restore":
+            interrupted = month.get("interrupted")
+            if not interrupted:
+                continue
+            month.update(status="posting", label=interrupted["label"], target=interrupted, manual=True)
+            month.pop("interrupted", None)
+        else:
+            interrupted = month.get("interrupted") or month.get("target")
+            month.update(status="loa" if action == "loa" else "blank" if action == "clear" else "posting",
+                         label="LOA" if action == "loa" else None if action == "clear" else label,
+                         target=option if action == "posting" else None, manual=True)
+            month.pop("interrupted", None)
+            if action in {"posting", "custom"}:
+                month["block_start"] = first
+            elif action == "loa" and interrupted:
+                month["interrupted"] = interrupted
+            else:
+                month.pop("block_start", None)
+        changes[date] = _correction(month)
+    _normalise_blocks(row["months"])
+    for future in row["carryforward"]:
+        start = future.get("block_start")
+        if not start:
+            continue
+        old = next((month for month in reversed(before) if month.get("block_start") == start), None)
+        if old is None:
+            continue
+        updated = next(month for month in row["months"] if month["month"] == old["month"])
+        if updated.get("interrupted") and not updated.get("block_start"):
+            updated["block_start"] = start
+        future["block_start"] = updated.get("block_start") if updated.get("label") == old.get("label") or updated.get("interrupted") else None
+        if not future["block_start"]:
+            future["training_start"] = sum(m["status"] == "posting" for m in row["months"])
+    issues = _refresh_review(result, workbook, person, row, before, selected, prepared, options)
+    return {"draft": result, "issues": issues, "options": list(options.values()), "changes": changes}
+
+
+def _placement_warnings(person, months, selected, options):
+    def warning(message, month):
+        return {"severity": "soft", "code": "incomplete_training", "message": message,
+                "affected": [{"source": person["source"], "month": month}]}
+
+    issues = []
+    for month in months:
+        if month["month"] not in selected or not month.get("manual") or month["status"] != "posting":
+            continue
+        target = _offering((month.get("target") or {}).get("source"), options)
+        if not target or not target["valid"]:
+            issues.append(warning(f"{month['label']} has no confirmed training credit.", month["month"]))
+    unique = {issue["message"]: issue for issue in issues}
+    return list(unique.values())
+
+
+def _refresh_review(result, workbook, person, row, before, selected, prepared, options):
+    identity = _resident_key(person["source"])
+    original = row.setdefault("manual_baseline", before)
+    issues = _training_issues(person, before, row["months"], selected, options, row["carryforward"])
+    issues.extend(_placement_warnings(person, row["months"], selected, options))
+    old_warnings = [issue for issue in result.get("edit_warnings", [])
+                    if issue["code"] != "incomplete_training" or
+                    not any(_resident_key(cell["source"]) == identity for cell in issue["affected"])]
+    changed_dates = [m["month"] for m, old in zip(row["months"], original)
+                     if (m["status"], m["label"]) != (old["status"], old["label"])]
+    row_warnings = _training_issues(person, original, row["months"], changed_dates, options, row["carryforward"])
+    row_warnings.extend(_placement_warnings(person, row["months"], changed_dates, options))
+    result.update(status="edited", edit_warnings=[*old_warnings, *row_warnings], manual_edits=True)
+    previous_requests = {source_key(r["request"].get("source") or {}): r["status"] for r in row.get("requests", [])}
+    capacity, saved_capacity = _capacity_summary(result, workbook, options, person, row, prepared, before)
+    result["edit_warnings"] = [issue for issue in result["edit_warnings"] if issue["code"] != "capacity_overflow"] + saved_capacity
+    issues.extend(capacity)
+    for request in row["requests"]:
+        if request["status"] == "not_met" and previous_requests.get(source_key(request["request"].get("source") or {})) == "met":
+            issues.append({"code": "resident_requests", "severity": "soft",
+                           "message": f"The request for {request['request']['posting_request']} would no longer be met.",
+                           "affected": [{"source": person["source"], "month": month} for month in selected]})
+    return issues
+
+
+def review_manual_move(workbook, draft, original, moved, prepared):
+    """Recheck a swap after a range edit using the existing block layout."""
+    result = deepcopy(draft)
+    identity = _resident_key(original["source"])
+    person = next(p for p in prepared["residents"] if _resident_key(p["source"]) == identity)
+    index = next(i for i, row in enumerate(result["residents"]) if _resident_key(row["source"]) == identity)
+    result["residents"][index] = moved
+    selected = []
+    for month, prior in zip(moved["months"], original["months"]):
+        if month != prior:
+            month["manual"] = True
+            selected.append(month["month"])
+    issues = _refresh_review(result, workbook, person, moved, original["months"], selected, prepared, _options(prepared))
+    return {"draft": result, "issues": issues}

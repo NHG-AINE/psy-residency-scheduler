@@ -6,6 +6,7 @@ from itertools import groupby
 
 if __package__:
     from .cluster_coverage import CLUSTERS
+    from .manual_schedule import review_manual_move
     from .rules import r1_rules, r4_rules, r5_rules
     from .rules.r5_rules import R5_CORES, R5_TRAINING_MONTHS, r5_credit_progress, r5_runs
     from .scheduler_inputs import prepare_scheduler_inputs
@@ -13,6 +14,7 @@ if __package__:
     from .workbook_import import recorded_years
 else:
     from cluster_coverage import CLUSTERS
+    from manual_schedule import review_manual_move
     from rules import r1_rules, r4_rules, r5_rules
     from rules.r5_rules import R5_CORES, R5_TRAINING_MONTHS, r5_credit_progress, r5_runs
     from scheduler_inputs import prepare_scheduler_inputs
@@ -349,10 +351,14 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
 
     # Validate the complete underlying plan, including the original placements
     # interrupted by manual leave. Recorded workbook leave stays unavailable.
-    for row in fixed.values():
-        for month in row["months"]:
-            if month["status"] == "loa" and month.get("interrupted"):
-                month.update(status="posting", target=month["interrupted"], label=month["interrupted"]["label"])
+    # The fixed model validates every row together, so any manually edited
+    # row can make that whole model infeasible even when another row is moved.
+    manual_move = draft.get("manual_edits") and change["kind"] in {"swap", "insert"}
+    if not manual_move:
+        for row in fixed.values():
+            for month in row["months"]:
+                if month["status"] == "loa" and month.get("interrupted"):
+                    month.update(status="posting", target=month["interrupted"], label=month["interrupted"]["label"])
     first = [m for m in person["months"] if m["status"] == "posting" and m.get("block_start") == start]
     if not first:
         return blocked("not_generated", "Only generated posting blocks can be changed.")
@@ -389,6 +395,8 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
     if not leave_change and any(m.get("interrupted") for m in span):
         return blocked("leave", "Restore the interrupted posting before moving or changing this block.")
     for key, months in order:
+        if not months[0].get("target"):
+            return blocked("catalogue_offering", "Choose a catalogue posting block to move.")
         tail, ambiguous = _block_continuation(person, months)
         if ambiguous:
             return blocked("ambiguous_continuation", "This saved draft does not identify which future months continue the block. Generate a new draft to change this block.")
@@ -416,8 +424,8 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
     warning_scores.discard("singleton_months")  # Older drafts include this retired priority.
     warning_months = [month["month"] for month in prepared["planning_months"]]
     baseline = draft.get("edit_baseline")
-    recover_current = not _has_warning_diagnostics(draft, warning_scores, warning_months)
-    recover_baseline = baseline is not None and not _has_warning_diagnostics(baseline, warning_scores, warning_months)
+    recover_current = not manual_move and not _has_warning_diagnostics(draft, warning_scores, warning_months)
+    recover_baseline = not manual_move and baseline is not None and not _has_warning_diagnostics(baseline, warning_scores, warning_months)
     if recover_baseline and baseline_residents is None:
         raise DraftWarningBaselineRequired("The original placements are needed to recover this draft’s warning data. Reopen it with its Undo history.")
     if recover_baseline and not _matches_original_baseline(baseline, baseline_residents):
@@ -464,6 +472,8 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
             person["carryforward"].append(row)
         offset += length
 
+    if manual_move:
+        return review_manual_move(workbook, draft, original, person, prepared)
     result = draft_schedule(workbook, store, max_seconds=10, fixed=fixed, prepared=prepared)
     if result["status"] == "infeasible":
         return blocked("hard_constraint", _explain_conflict(prepared, person, original, moved))

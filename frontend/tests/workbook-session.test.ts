@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyDraftLoa, movePostingRemarks, draftBaseline, draftBlockUndoTarget, draftUndoHistory, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit, verifyDraftLoa } from '../src/lib/draft-edit-history.ts'
+import { applyDraftLoa, movePostingRemarks, draftBaseline, draftBlockUndoTarget, draftUndoHistory, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit, undoMixedDraftStep, verifyDraftLoa } from '../src/lib/draft-edit-history.ts'
 import { detachDraftRemarks, parseSession, sessionWriter } from '../src/lib/workbook-session.ts'
+import { describeManualEdit, manualUndoHistory, recordManualEdit, recoverManualUndo, undoEarlierManualEdit, undoManualEdit } from '../src/lib/manual-schedule.ts'
+import type { ManualReview } from '../src/lib/manual-schedule.ts'
 import type { WorkbookSession } from '../src/lib/workbook-session.ts'
 import type { DraftChange, DraftChangeIssue, DraftSchedule } from '../src/lib/draft-schedule.ts'
 import { draftPostings, filterRequestResidents, requestTotals, settleDraftAttempt, validateDraftChange } from '../src/lib/draft-schedule.ts'
@@ -63,6 +65,89 @@ test('queued saves cannot resurrect a removed session and in-flight saves preced
   assert.equal(stored, null)
 })
 
+test('restores and consumes uploaded undo only for the selected year, including its posting remarks', () => {
+  const saved = session()
+  const oldReview: DraftSchedule = { status: 'edited', cutoff: '2026-06', residents: [], blockers: [] }
+  const newReview = { ...oldReview, cutoff: '2027-06' }
+  const before = { '2:2026-07': { value: 'Clinic' } }
+  const after = { '2:2026-07': { value: 'LOA' } }
+  const latest = { '2:2027-07': { value: 'Neurology' } }
+  const source = { sheet: 'Old', row: 2 }
+  const summary = describeManualEdit({ resident: source, action: 'loa', start: '2026-07', through: '2026-07' },
+    { draft: oldReview, issues: [], options: [] }, { source, name: 'Resident A' } as Resident)
+  saved.manual = {
+    corrections: { Old: after, Latest: latest }, reviews: { 2026: oldReview, 2027: newReview },
+    undo: { 2026: [{}, { corrections: before, review: oldReview, remarks: { '2:2026-07': 'Clinic note' }, summary }], 2027: [{}] },
+  }
+  saved.remarks = { Old: { '2:2026-07': 'Leave note' }, Latest: { '2:2027-07': 'Keep this note' } }
+  const restored = parseSession(structuredClone(saved))!
+  assert.deepEqual(manualUndoHistory(restored.manual!, restored.workbook), [
+    { name: 'Resident A', detail: 'LOA · Jul 26', manualIndex: 1 },
+    { name: 'Uploaded schedule', detail: 'Saved change 1', latestFirst: true },
+  ])
+  const first = undoManualEdit(restored.manual!, 2026, 'Old', restored.remarks!)!
+  assert.deepEqual(first.manual.corrections, { Old: before, Latest: latest })
+  assert.deepEqual(first.manual.undo, { 2026: [{}], 2027: [{}] })
+  assert.deepEqual(first.remarks, { Old: { '2:2026-07': 'Clinic note' }, Latest: { '2:2027-07': 'Keep this note' } })
+
+  const reopened = parseSession(structuredClone({ ...saved, ...first }))!
+  const second = undoManualEdit(reopened.manual!, 2026, 'Old', reopened.remarks!)!
+  assert.deepEqual(second.manual, { corrections: { Latest: latest }, reviews: { 2027: newReview }, undo: { 2027: [{}] } })
+  assert.deepEqual(second.remarks, { Latest: { '2:2027-07': 'Keep this note' } })
+  assert.equal(undoManualEdit(second.manual, 2026, 'Old', second.remarks), null)
+  assert.equal(parseSession(structuredClone(session()))!.manual, undefined)
+})
+
+test('targeted uploaded Undo replays independent history and keeps its remarks across refresh', async () => {
+  const saved = session()
+  const sheet = 'Old'
+  const year = 2026
+  const source = { sheet, row: 2 }
+  const [jul, aug, sep] = ['2026-07', '2026-08', '2026-09']
+  saved.workbook.months = [jul, aug, sep].map(month => ({ month, source, date_range_text: null }))
+  const loa = { action: 'loa' as const, resident: source, start: jul, through: jul }
+  const clear = { action: 'clear' as const, resident: source, start: aug, through: aug }
+  const summary = { name: 'Resident A', detail: 'Posting edit' }
+  const review = (month: string, value: string | null, issues: DraftChangeIssue[] = []): ManualReview => ({
+    draft: { status: 'edited', cutoff: '2026-06', residents: [], blockers: [], edit_warnings: issues },
+    issues, options: [], changes: { [month]: { value } },
+  })
+  const original = { [`2:${jul}`]: 'Clinic orientation' }
+  const afterLoa = { [`2:${jul}`]: 'Leave note' }
+  const afterClear = { ...afterLoa, [`2:${aug}`]: 'Awaiting assignment' }
+  const first = recordManualEdit({ corrections: {}, reviews: {} }, saved.workbook, loa, review(jul, 'LOA'), summary, original, afterLoa)
+  const second = recordManualEdit(first, saved.workbook, clear, review(aug, null), summary, afterLoa, afterClear)
+  const overlapping = recordManualEdit(first, saved.workbook, { ...loa, action: 'clear' }, review(jul, null), summary, afterLoa, {})
+  assert.equal(manualUndoHistory(overlapping, saved.workbook)[1].manualIndex, undefined)
+  assert.equal(await undoEarlierManualEdit(overlapping, year, sheet, 0, {}, withoutReplay), null)
+
+  const remarks = { Old: { ...afterClear, [`2:${sep}`]: 'Separate later remark' }, Latest: { '4:2027-07': 'Keep' } }
+  const reopened = parseSession(structuredClone({ ...saved, manual: second, remarks }))!
+  assert.equal(manualUndoHistory(reopened.manual!, reopened.workbook)[1].manualIndex, 0)
+  const legacy = { ...second, undo: { [year]: second.undo![year].map(({ corrections, review, remarks, summary }) => ({ corrections, review, remarks, summary })) } }
+  const recovered = recoverManualUndo(legacy, { ...saved.workbook, residents: [{ source } as Resident] }, remarks)
+  assert.equal(recovered.undo?.[year][0].change?.action, 'loa')
+  assert.equal(recovered.undo?.[year][1].change?.action, 'clear')
+  const newCapacity: DraftChangeIssue = { code: 'capacity_overflow', severity: 'soft', message: 'New capacity warning', affected: [{ source, month: aug }] }
+  assert.equal(await undoEarlierManualEdit(reopened.manual!, year, sheet, 0, remarks, async () => review(aug, null, [newCapacity])), null)
+
+  const training: DraftChangeIssue = { ...newCapacity, code: 'incomplete_training', message: 'Outstanding training recalculated' }
+  const restored = await undoEarlierManualEdit(reopened.manual!, year, sheet, 0, remarks, async (base, change) => {
+    assert.deepEqual(base.corrections, {})
+    assert.deepEqual(base.reviews, {})
+    assert.deepEqual(change, clear)
+    return review(aug, null, [training])
+  })
+  assert.ok(restored)
+  assert.deepEqual(restored.manual.corrections, { Old: { [`2:${aug}`]: { value: null } } })
+  assert.deepEqual(restored.manual.reviews[year].edit_warnings, [training])
+  assert.deepEqual(restored.remarks, { ...remarks, Old: { ...remarks.Old, ...original } })
+  const persisted = parseSession(structuredClone({ ...saved, ...restored }))!
+  const remaining = undoManualEdit(persisted.manual!, year, sheet, persisted.remarks!)!
+  assert.deepEqual(remaining.manual.corrections, {})
+  assert.deepEqual(remaining.remarks, { Old: { ...original, [`2:${sep}`]: 'Separate later remark' }, Latest: remarks.Latest })
+})
+
 test('restores edited draft warnings and original undo snapshot alongside workbook bytes', () => {
   const { saved, planned } = draftHistoryFixture()
   const original = saved.draft!.data
@@ -72,6 +157,54 @@ test('restores edited draft warnings and original undo snapshot alongside workbo
   const restored = parseSession(structuredClone(saved))
   assert.deepEqual(restored?.draft, saved.draft)
   assert.equal(restored?.draft?.undo?.at(-1)?.status, 'feasible')
+})
+
+test('reopened generated drawer clears can be undone independently before a later move', async () => {
+  const other = { sheet: 'Latest', row: 3 }
+  const { saved } = draftHistoryFixture(other)
+  const original = saved.draft!.data
+  const request = { request: { posting_request: 'Clinic', period: null, source: { sheet: 'Requests', row: 2 } }, status: 'met' as const }
+  original.residents[0].requests = [request]
+  const requestWarning: DraftChangeIssue = { severity: 'soft', code: 'resident_requests', message: 'The request for Clinic would no longer be met.',
+    affected: [{ source: resident, month: september }] }
+  const clear = (draft: DraftSchedule, row: number, month: string): DraftSchedule => ({
+    ...draft, status: 'edited', manual_edits: true, residents: draft.residents.map(person => ({ ...person,
+      months: person.months.map(item => person.source.row === row && item.month === month
+        ? { month, status: 'blank', label: null, manual: true } : item),
+    })),
+  })
+  const swap = (draft: DraftSchedule): DraftSchedule => ({ ...draft, residents: draft.residents.map(person =>
+    person.source.row === resident.row ? { ...person, requests: [{ ...request, status: 'not_met' }], months: person.months.map((item, index) =>
+      index < 2 ? item : { ...person.months[index === 2 ? 3 : 2], month: item.month, block_start: item.block_start }) } : person) })
+  const first = clear(original, resident.row, july)
+  const second = clear(first, other.row, august)
+  const note = { [`2:${july}`]: 'Orientation' }
+  const laterNote = { [`3:${august}`]: 'Replacement to confirm' }
+  saved.draft = { ...saved.draft!, data: swap(second), undo: [original, first, second], undoChanges: [null, null, swapB],
+    // Legacy drawer entries stored descriptions and remarks but no operation.
+    undoRemarks: { 0: { sheet: 'Latest', remarks: note, summary: { name: 'Resident A', detail: 'Clear posting · Jul 27' } },
+      1: { sheet: 'Latest', remarks: {}, summary: { name: 'Resident B', detail: 'Clear posting · Aug 27' } } } }
+  const reopened = parseSession(structuredClone(saved))!.draft!
+  assert.deepEqual(draftUndoHistory(reopened).map(entry => entry.manualIndex), [2, 1, 0])
+  const replayed: string[] = []
+  const restored = await undoMixedDraftStep(reopened, 0, { Latest: laterNote }, async (base, change) => {
+    if ('action' in change) {
+      replayed.push(change.action)
+      assert.equal(change.resident.row, other.row)
+      assert.equal(change.start, august)
+      return { draft: clear(base, other.row, august), issues: [] }
+    }
+    replayed.push(change.kind)
+    return { draft: swap(base), issues: [requestWarning] }
+  })
+  assert.ok(restored)
+  assert.deepEqual(replayed, ['clear', 'swap'])
+  assert.deepEqual(restored.saved.data, swap(clear(original, other.row, august)))
+  assert.deepEqual(restored.remarks, { Latest: { ...laterNote, ...note } })
+  assert.deepEqual(Object.keys(restored.saved.undoRemarks!), ['0'])
+  assert.deepEqual(restored.saved.undoRemarks?.[0].remarks, note)
+  const refreshed = parseSession(structuredClone({ ...saved, draft: restored.saved, remarks: restored.remarks }))!.draft!
+  assert.deepEqual(draftUndoHistory(refreshed).map(entry => entry.manualIndex), [1, 0])
 })
 
 const [july, august, september, october] = ['2027-07', '2027-08', '2027-09', '2027-10']

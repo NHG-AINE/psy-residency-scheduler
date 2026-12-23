@@ -41,28 +41,25 @@ export default function DraftUndoHistory({ entries, hidden, disabled, latestOnly
   useEffect(() => {
     if (hidden || disabled) return
     function keydown(event: KeyboardEvent) {
-      const shortcut = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z'
-      if (!shortcut && event.key !== 'Escape') return
+      if (event.key !== 'Escape') return
       if (event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey ||
         document.querySelector('dialog[open], [aria-modal="true"], [role="dialog"]:popover-open') ||
         (event.target instanceof HTMLElement && (event.target.isContentEditable || event.target.closest('input, textarea, select, [role="textbox"]')))) return
-      if (shortcut) {
-        event.preventDefault()
-        if (!event.repeat) onUndo(entries[0])
-      } else if (view !== 'dismissed') {
+      if (view !== 'dismissed') {
         if (view === 'expanded') setView('latest')
         else dismiss()
       }
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [hidden, disabled, entries, onUndo, view])
+  }, [hidden, disabled, view])
 
   const close = <button type="button" className="draft-history-close" aria-label="Dismiss changes" onClick={dismiss}>×</button>
   function row(entry: DraftUndoEntry, index: number) {
     return <div className="draft-history-entry" key={count - index}>
       <div>{entry.name}<small>{entry.detail}</small></div>
-      {index && !entry.target ? <small>Superseded</small> :
+      {index > 0 && !entry.target && entry.manualIndex === undefined
+        ? <small>{entry.latestFirst ? 'Undo newer changes first' : 'Superseded'}</small> :
         <button type="button" aria-label={`Undo ${entry.detail} for ${entry.name}`} data-draft-undo
           disabled={disabled || (latestOnly && index > 0)} onClick={() => {
             if (expanded) toggle.current?.focus({ preventScroll: true })

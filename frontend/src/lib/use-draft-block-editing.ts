@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { draftWarningLines } from './draft-warning-copy'
 import { applyDraftLoa, draftBaseline, prepareDraftEdit, type DraftLoa } from './draft-edit-history'
-import { draftContinuation, draftContinuationText, draftDropEdges, draftInsertion, draftSwapLayout, draftSwapOutcome, monthRanges, validateDraftChange } from './draft-schedule'
+import { draftContinuation, draftContinuationText, draftDropEdges, draftInsertion, draftSwapLayout, draftSwapOutcome, monthRanges, uploadedMoveLayout, validateDraftChange } from './draft-schedule'
 import type { DraftChange, DraftChangeIssue, DraftChangeResult, DraftInsertionSide, DraftSchedule } from './draft-schedule'
+import { reviewScheduleChange } from './manual-schedule'
+import type { ManualReview, UploadedSwap } from './manual-schedule'
 import type { ReviewStore } from './history-review'
 import type { DraftState } from './use-draft-schedule'
 import { sameSource } from './workbook'
@@ -10,8 +12,9 @@ import type { Source, Workbook } from './workbook'
 import type { SavedDraft } from './workbook-session'
 
 export type DraftCell = { source: Source; start: string; months: string[]; continuation?: { months: number; ambiguous: boolean }; leave?: boolean; label: string }
+export type MoveMonth = DraftSchedule['residents'][number]['months'][number] & { displayCategory?: string }
 export type DraftBlock = DraftCell & { name: string; id: string; editable: boolean; remark: string; anchor: HTMLButtonElement
-  visibleMonths: string[]; interrupted?: string }
+  visibleMonths: string[]; uploadedMonths?: MoveMonth[]; offering?: Source; interrupted?: string }
 export type DraftDestination = DraftCell & { side?: DraftInsertionSide }
 type ReleasedMove = { from: DraftBlock; focus: DraftBlock; anchor: HTMLElement; keyboard: boolean; kind: 'insert' | 'swap'; blocks: (string | undefined)[] | null; description: string; crossesCutoff: boolean }
 
@@ -22,7 +25,8 @@ function sameBlock(a: DraftCell | null | undefined, b: DraftCell | null | undefi
 export function draftDestinationError(from: DraftBlock, next: DraftDestination) {
   if (!sameSource(from.source, next.source)) return `Choose a block in ${from.name}’s row.`
   if (next.leave) return 'This period is recorded leave. A posting cannot be assigned during leave.'
-  if (!next.months.length) return 'Choose another generated posting block.'
+  if (!next.months.length) return 'Choose another posting block.'
+  if (from.uploadedMonths) return ''
   if (from.continuation?.ambiguous || next.continuation?.ambiguous) {
     return 'This saved draft does not identify which future months continue the block. Generate a new draft to change this block.'
   }
@@ -47,7 +51,7 @@ export function issuesForCell(issues: DraftChangeIssue[], source: Source, months
 }
 
 export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, draft: DraftSchedule | null, disabled: boolean,
-  { getSavedResult, applyChange, savedResult, loaFailed }: Pick<DraftState, 'getSavedResult' | 'applyChange' | 'savedResult' | 'loaFailed'>) {
+  { getSavedResult, applyChange, savedResult, loaFailed, manual, saveManualChange }: Pick<DraftState, 'getSavedResult' | 'applyChange' | 'savedResult' | 'loaFailed' | 'manual' | 'saveManualChange'>) {
   const [editor, setEditor] = useState<DraftBlock | null>(null)
   const [move, setMove] = useState<{ from: DraftBlock; keyboard: boolean } | null>(null)
   const moving = useRef(move)
@@ -65,6 +69,7 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
   const [context, setContext] = useState({ workbook, store, revision, disabled })
   const active = useRef<{ controller: AbortController; leave?: DraftLoa
     waiting?: [DraftChange, DraftCell[], ReleasedMove?]
+    upload?: { change: UploadedSwap; result: ManualReview }
     prepared?: { previous: SavedDraft; next: SavedDraft; issues: DraftChangeIssue[] } } | null>(null)
   if (context.workbook !== workbook || context.store !== store || context.revision !== revision || context.disabled !== disabled) {
     if (move || released) announce('')
@@ -98,9 +103,17 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
     stopMove(); clearPreview(); setEditor(block)
   }
 
+  const returnFocus = useRef<DraftBlock | null>(null)
+  useLayoutEffect(() => {
+    if (!disabled && !editor && returnFocus.current) {
+      focusBlock(returnFocus.current)
+      returnFocus.current = null
+    }
+  }, [disabled, editor])
+
   function closeEditor() {
     clearPreview(); setEditor(null)
-    if (editor) requestAnimationFrame(() => focusBlock(editor))
+    returnFocus.current = editor
   }
 
   function startMove(from: DraftBlock, keyboard: boolean) {
@@ -119,7 +132,11 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
     const cached = dropEdges.current.get(next.start)
     if (cached) return cached
     const row = draft?.residents.find((person) => sameSource(person.source, from.source))
-    const edges = draftDropEdges(row?.months ?? [], from.start, next.start, row?.carryforward)
+    const nearSide = from.start < next.start ? 'before' : 'after'
+    const noOp = from.uploadedMonths && uploadedMoveLayout(from.uploadedMonths, from.start, next.start, nearSide)?.changed === false
+    const edges: [number, number] = from.uploadedMonths
+      ? noOp ? nearSide === 'before' ? [0.1, 0.3] : [0.3, 0.1] : [0.3, 0.3]
+      : draftDropEdges(row?.months ?? [], from.start, next.start, row?.carryforward)
     dropEdges.current.set(next.start, edges)
     return edges
   }
@@ -134,21 +151,22 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
 
   function announceUndo(name: string | null | undefined, kind?: DraftChange['kind']) {
     const action = kind === 'insert' ? 'move' : kind
-    announce(name ? `Undid ${action ? `the posting ${action}` : 'the last change'} to ${name}’s draft.` : 'Undid the last draft change.')
+    announce(name ? `Undid ${action ? `the posting ${action}` : 'the last change'} to ${name}’s draft.` : 'Undid the selected schedule change.')
   }
 
-  function check(change: DraftChange, affected: DraftCell[], release?: ReleasedMove) {
+  function check(change: DraftChange | UploadedSwap, affected: DraftCell[], release?: ReleasedMove) {
     clearPreview()
     const previous = getSavedResult()
-    if (!draft || previous?.data !== draft || disabled) return
+    const uploaded = 'action' in change
+    if (disabled || !uploaded && (!draft || previous?.data !== draft)) return
     const operation: NonNullable<typeof active.current> = { controller: new AbortController() }
     active.current = operation
-    if (change.kind === 'loa') {
+    if (!uploaded && change.kind === 'loa') {
       operation.leave = change
       setPreview({ draft, issues: [] })
       return
     }
-    if (previous.pendingLoa) {
+    if (!uploaded && previous?.pendingLoa) {
       if (loaFailed) {
         setPreview({ draft: null, issues: [{ severity: 'hard', code: 'validation_error', affected: [],
           message: 'Retry the LOA check before applying this change.' }] })
@@ -159,18 +177,24 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
       return
     }
     setChecking(true)
-    const action = change.kind === 'insert' ? 'move' : 'swap'
+    const action = (uploaded ? change.side : change.kind === 'insert') ? 'move' : 'swap'
     if (release) announce(`Checking the ${action}.`)
     const { signal } = operation.controller
     void (async () => {
       let result: DraftChangeResult
       try {
-        const original = draftBaseline(previous)
-        result = await validateDraftChange(workbook, store, draft, change, signal, original)
-        if (!signal.aborted && active.current === operation && result.draft && draftSwapOutcome(result) !== 'blocked') {
-          const next = await prepareDraftEdit(previous, change, result.draft,
-            (base, step) => validateDraftChange(workbook, store, base, step, signal, original))
-          operation.prepared = { previous, next, issues: result.issues }
+        if (uploaded) {
+          const verified = await reviewScheduleChange(workbook, store, manual.reviews[workbook.target_year] ?? null, change, signal)
+          result = verified
+          if (verified.draft) operation.upload = { change, result: verified }
+        } else {
+          const original = draftBaseline(previous)
+          result = await validateDraftChange(workbook, store, draft!, change, signal, original)
+          if (!signal.aborted && active.current === operation && result.draft && draftSwapOutcome(result) !== 'blocked') {
+            const next = await prepareDraftEdit(previous!, change, result.draft,
+              (base, step) => validateDraftChange(workbook, store, base, step, signal, original))
+            operation.prepared = { previous: previous!, next, issues: result.issues }
+          }
         }
       } catch (error) {
         result = { draft: null, issues: [{ severity: 'hard', code: 'validation_error',
@@ -208,9 +232,11 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
     const prepared = leave && previous
       ? { previous, next: applyDraftLoa(previous, leave), issues: [] }
       : active.current?.prepared
-    if (!prepared || !applyChange(prepared.previous, prepared.next, release && { resident: release.from.source, positions: release.blocks })) return false
+    const upload = active.current?.upload
+    if (upload ? !saveManualChange(upload.change, upload.result)
+      : !prepared || !applyChange(prepared.previous, prepared.next, release && { resident: release.from.source, positions: release.blocks })) return false
     cancelMove(); setEditor(null); setReturning(null)
-    const warnings = draftWarningLines(prepared.issues).map(({ title, description }) => title ? `${title}: ${description}` : description)
+    const warnings = draftWarningLines(upload?.result.issues ?? prepared!.issues).map(({ title, description }) => title ? `${title}: ${description}` : description)
     announce([`${block.name}’s draft updated.`, ...warnings].join(' '))
     requestAnimationFrame(() => focusBlock(block))
     return true
@@ -218,7 +244,7 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
 
   async function applyReleased(release: ReleasedMove) {
     const operation = active.current
-    if (!operation?.prepared) return false
+    if (!operation?.prepared && !operation?.upload) return false
     // A fast response can arrive while the cards are still moving into place.
     await new Promise(requestAnimationFrame)
     const layer = release.anchor.closest('tr')?.querySelector('.draft-move-preview')
@@ -238,13 +264,16 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
     if (sameBlock(from, next)) { cancelMove(); return }
     const kind = next.side ? 'insert' : 'swap'
     const row = draft?.residents.find((person) => sameSource(person.source, from.source))
+    const uploaded = from.uploadedMonths
+    const uploadLayout = uploaded && sameSource(from.source, next.source) ? uploadedMoveLayout(uploaded, from.start, next.start, next.side) : null
     const insertion = next.side && row && sameSource(from.source, next.source)
-      ? draftInsertion(row.months, from.start, next.start, next.side, row.carryforward) : null
+      ? draftInsertion(row.months, from.start, next.start, next.side, row.carryforward) : uploadLayout
     if (insertion && !insertion.changed) { cancelMove(); announce('Original position.'); return }
     const message = draftDestinationError(from, next)
-    const blocks = message || !row ? null : next.side ? insertion?.blocks ?? null : draftSwapLayout(row.months, from.start, next.start, row.carryforward)
+    const blocks = message ? null : uploaded ? uploadLayout?.blocks ?? null : !row ? null
+      : next.side ? insertion?.blocks ?? null : draftSwapLayout(row.months, from.start, next.start, row.carryforward)
     const movedIndex = blocks?.indexOf(from.start) ?? -1
-    const focusMonth = row?.months[movedIndex]?.month ?? next.start
+    const focusMonth = (row?.months ?? uploaded)?.[movedIndex]?.month ?? next.start
     const focus = { ...from, id: `${from.id.slice(0, -7)}${focusMonth}` }
     const movedBlocks = row && blocks ? [...new Set(row.months.flatMap((month, index) =>
       month.block_start !== blocks[index] ? [month.block_start, blocks[index]] : []))].filter((start): start is string => !!start) : []
@@ -267,6 +296,11 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
       setPreview({ draft: null, issues: [{ severity: 'hard', code: 'invalid_destination', message,
         affected: [from, next].map(({ source, start }) => ({ source, month: start })) }] })
       announce(message)
+      return
+    }
+    if (uploaded) {
+      check({ action: 'swap', resident: from.source, start: from.start, through: from.visibleMonths.at(-1)!,
+        other_start: next.start, other_through: next.months.at(-1)!, side: next.side }, [from, next], release)
       return
     }
     const change = { resident: from.source, start: from.start, destination: next.start }

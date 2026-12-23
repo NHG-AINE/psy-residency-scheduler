@@ -1,3 +1,4 @@
+import type { ScheduleCorrections } from './manual-schedule'
 import { apiFetch } from './auth.ts'
 import { draftPostings, type DraftSchedule } from './draft-schedule.ts'
 import { groupPostings, postingDisplay } from './posting-blocks.ts'
@@ -21,10 +22,21 @@ async function requestExport(path: string, form: FormData, signal?: AbortSignal)
   return response
 }
 
+function exportForm(file: File, targetYear: number, draft: DraftSchedule | null, remarks?: PostingRemarks, corrections?: ScheduleCorrections) {
+  const form = new FormData()
+  form.append('originalFile', file)
+  form.append('target_year', String(targetYear))
+  if (remarks) form.append('remarks', JSON.stringify(remarks))
+  if (corrections && Object.keys(corrections).length) form.append('corrections', JSON.stringify(corrections))
+  if (draft) form.append('draft', JSON.stringify({ ...draft, edit_baseline: undefined }))
+  return form
+}
+
 export async function exportCurrentWorkbook(file: File, workbook: Workbook, draft: DraftSchedule | null,
   labels: Pick<HistoryReview, 'entries' | 'completed_months'>, signal?: AbortSignal, remarks?: PostingRemarks,
   rowFilter?: { sheet: string; rows: number[] },
-  filter?: { workbook: Workbook; draft: DraftSchedule | null; labels: HistoryReview; matchesPosting: PostingMatcher; hide: boolean }
+  filter?: { workbook: Workbook; draft: DraftSchedule | null; labels: HistoryReview; matchesPosting: PostingMatcher; hide: boolean },
+  corrections?: ScheduleCorrections
 ): Promise<{ blob: Blob; retainedResidents: string[] }> {
   // The selected year can differ from the latest year that receives the draft.
   const selected = filter ?? { workbook, draft, labels }
@@ -45,26 +57,18 @@ export async function exportCurrentWorkbook(file: File, workbook: Workbook, draf
       })),
     })),
   ]))
-  const form = new FormData()
-  form.append('originalFile', file)
-  form.append('target_year', String(workbook.target_year))
+  const form = exportForm(file, workbook.target_year, draft, remarks, corrections)
   form.append('breakdown', JSON.stringify(breakdown))
   if (rowFilter) form.append('row_filter', JSON.stringify({ ...rowFilter, hidden, filteredBreakdown: !!filter }))
-  if (remarks) form.append('remarks', JSON.stringify(remarks))
-  if (draft) form.append('draft', JSON.stringify({ ...draft, edit_baseline: undefined }))
   const response = await requestExport('/api/export', form, signal)
   const retained: unknown = JSON.parse(response.headers.get('X-Export-Retained-Residents') || '[]')
   if (!Array.isArray(retained) || !retained.every((name) => typeof name === 'string')) throw new Error('Excel export warnings could not be read. Retry.')
   return { blob: await response.blob(), retainedResidents: retained }
 }
 
-export async function prepareNextWorkbook(file: File, targetYear: number, store: ReviewStore, draft: DraftSchedule | null, signal?: AbortSignal, remarks?: PostingRemarks) {
-  const form = new FormData()
-  form.append('originalFile', file)
-  form.append('target_year', String(targetYear))
+export async function prepareNextWorkbook(file: File, targetYear: number, store: ReviewStore, draft: DraftSchedule | null, signal?: AbortSignal, remarks?: PostingRemarks, corrections?: ScheduleCorrections) {
+  const form = exportForm(file, targetYear, draft, remarks, corrections)
   form.append('store', JSON.stringify(store))
-  if (remarks) form.append('remarks', JSON.stringify(remarks))
-  if (draft) form.append('draft', JSON.stringify({ ...draft, edit_baseline: undefined }))
   const response = await requestExport('/api/export/prepare-next-year', form, signal)
   return response.blob()
 }

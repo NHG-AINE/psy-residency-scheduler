@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { canGenerateDraft, cancelDraft, startDraft, draftBlockerLabel, draftContinuation, draftDropEdges, draftInsertion, draftPostings, draftPostingChoices, draftPreviewIssuesForRow, draftResidentYear, draftSwapLayout, draftSwapOutcome, generateDraft, groupDraftResidents, groupedDraftWarnings, groupedCapacityRows, requestSummary, requestTotals, filterRequestRows, filterRequestResidents, settleDraftAttempt } from '../src/lib/draft-schedule.ts'
 import type { SavedDraft } from '../src/lib/workbook-session.ts'
+import { uploadedMoveLayout } from '../src/lib/draft-schedule.ts'
 import type { HistoryEntry } from '../src/lib/history-review.ts'
 import type { DraftEditOption, DraftSchedule, RequestOutcome } from '../src/lib/draft-schedule.ts'
 import { groupPostings, postingCategory, postingDisplay } from '../src/lib/posting-blocks.ts'
@@ -476,6 +477,16 @@ test('released swaps wait, require confirmation for warnings, and show blocking 
   } finally {
     await vite.close()
   }
+})
+
+test('uploaded moves preview unequal swaps and edge inserts around fixed leave', () => {
+  const months = ['a', undefined, 'middle', 'middle', 'b', 'b'].map((block, index) => ({
+    month: String(index), status: block ? 'posting' as const : 'loa' as const, label: block ?? 'LOA',
+    block_start: block === 'a' ? '0' : block === 'middle' ? '2' : block === 'b' ? '4' : undefined,
+  }))
+  assert.deepEqual(uploadedMoveLayout(months, '0', '4')?.blocks, ['4', undefined, '4', '2', '2', '0'])
+  assert.deepEqual(uploadedMoveLayout(months, '0', '4', 'before')?.blocks, ['2', undefined, '2', '0', '4', '4'])
+  assert.deepEqual(uploadedMoveLayout(months, '4', '0', 'after')?.blocks, ['0', undefined, '4', '4', '2', '2'])
 })
 
 test('swap previews exchange both posting labels across fixed leave without moving other blocks', () => {

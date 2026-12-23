@@ -34,6 +34,7 @@ export type DraftSchedule = {
   capacity_overflows?: CapacityOverflow[]
   capacity_coverage_notes?: { code: string; source: Source }[]
   status: 'blocked' | 'infeasible' | 'unknown' | 'model_invalid' | 'feasible' | 'optimal' | 'edited'
+  manual_edits?: boolean
   finished_early?: boolean
   edit_options?: DraftEditOption[]
   edit_baseline?: unknown
@@ -44,7 +45,7 @@ export type DraftSchedule = {
   historical_cluster_warnings?: ResidentWarning[]
   residents: { source: Source; name: string | null; mcr: string | null; route?: string; projected_year?: string; recorded_year?: string
     requests?: RequestOutcome[]
-    months: { month: string; status: 'posting' | 'loa' | 'outside_draft_scope' | 'requirements_completed'; label: string | null; block_start?: string; interrupted?: { source: Source; label: string }; target?: { category: 'core' | 'elective'; residency_year?: string; source?: Source; requirement_id?: string; institution?: string } | null }[]
+    months: { month: string; status: 'posting' | 'loa' | 'blank' | 'outside_draft_scope' | 'requirements_completed'; manual?: boolean; label: string | null; block_start?: string; interrupted?: { source: Source; label: string }; target?: { category: 'core' | 'elective'; residency_year?: string; source?: Source; requirement_id?: string; institution?: string } | null }[]
     carryforward: DraftCarryforward[] }[]
   soft_priority?: string[]
   wall_time_seconds?: number
@@ -147,6 +148,23 @@ export function draftSwapLayout(months: DraftMonths, start: string, destination:
 export function draftInsertion(months: DraftMonths, start: string, destination: string,
   side: DraftInsertionSide, carryforward: DraftCarryforward[] = []) {
   return movedLayout(months, start, destination, carryforward, side)
+}
+
+export function uploadedMoveLayout(months: DraftMonths, start: string, destination: string, side?: DraftInsertionSide) {
+  const source = months.filter(month => month.block_start === start && month.status === 'posting')
+  const target = months.filter(month => month.block_start === destination && month.status === 'posting')
+  if (!source.length || !target.length || start === destination) return null
+  const [earlier, later] = start < destination ? [source, target] : [target, source]
+  const beginning = earlier[0].month
+  const end = later.at(-1)!.month
+  const between = months.filter(month => month.month > earlier.at(-1)!.month && month.month < later[0].month && month.status !== 'loa')
+  const order = !side ? [...later, ...between, ...earlier] : start < destination
+    ? [...between, ...(side === 'before' ? [...earlier, ...later] : [...later, ...earlier])]
+    : [...(side === 'before' ? [...later, ...earlier] : [...earlier, ...later]), ...between]
+  let index = 0
+  const blocks = months.map(month => month.month < beginning || month.month > end || month.status === 'loa'
+    ? month.block_start : order[index++]?.block_start)
+  return { blocks, changed: blocks.some((block, i) => block !== months[i].block_start) }
 }
 
 export function draftDropEdges(months: DraftMonths, start: string, destination: string,
@@ -339,6 +357,11 @@ export function draftPostings(resident: Resident, draft: DraftSchedule | null, c
   }
   return resident.postings.map((posting) => {
     const month = person.months.find((candidate) => candidate.month === posting.month)
+    if (month?.manual) {
+      const status = month.status === 'posting' || month.status === 'loa' ? month.status : 'blank'
+      return { ...posting, status, value: month.label, draft: true, draftSource: month.target?.source,
+        draftCategory: month.target?.category, draftBlockStart: month.block_start }
+    }
     if (month?.status === 'loa' && month.interrupted && posting.status !== 'loa') {
       return { ...posting, status: 'loa', value: 'LOA', draft: true, draftBlockStart: month.block_start }
     }
