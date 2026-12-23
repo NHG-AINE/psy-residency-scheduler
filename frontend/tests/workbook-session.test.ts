@@ -124,6 +124,41 @@ test('generation clears only the regenerated year’s remark snapshots and later
   assert.deepEqual(restored.manual.undo?.[2026], manual.undo[2026])
 })
 
+test('undoing a reopened uploaded swap moves a newly added posting remark back', () => {
+  const saved = session()
+  const source = { sheet: 'Old', row: 2 }
+  const first = '2026-07', second = '2026-08'
+  saved.workbook.months = [first, second].map(month => ({ month, source, date_range_text: null }))
+  saved.manual = recordManualEdit({ corrections: {}, reviews: {} }, saved.workbook,
+    { action: 'swap', resident: source, start: first, through: first, other_start: second, other_through: second },
+    { draft: { status: 'edited', cutoff: '2026-06', residents: [], blockers: [] }, options: [], issues: [], positions: [second, first] },
+    { name: 'Resident A', detail: 'Swap' }, {}, {})
+  const reopened = parseSession(structuredClone({ ...saved, remarks: { Old: { [`2:${second}`]: 'New note on moved posting' } } }))!
+  const restored = undoManualEdit(reopened.manual!, 2026, 'Old', reopened.remarks!)!
+  assert.deepEqual(restored.remarks, { Old: { [`2:${first}`]: 'New note on moved posting' } })
+})
+
+test('selective undo preserves a later independent edit that appended a skipped resident', async () => {
+  const other = { sheet: 'Latest', row: 3 }
+  const { saved } = draftHistoryFixture(other)
+  const [first, skipped] = saved.draft!.data.residents
+  const original = { ...saved.draft!.data, residents: [first] }
+  const cleared = { ...original, status: 'edited' as const, manual_edits: true, residents: [{ ...first,
+    months: first.months.map(month => month.month === july ? { month: july, status: 'blank' as const, label: null, manual: true } : month) }] }
+  const appended = { ...skipped, months: skipped.months.map(month => month.month === august
+    ? { month: august, status: 'blank' as const, label: null, manual: true } : month) }
+  saved.draft = { ...saved.draft!, data: { ...cleared, residents: [...cleared.residents, appended] }, undo: [original, cleared], undoChanges: [null, null],
+    undoRemarks: { 0: { sheet: 'Latest', remarks: {} }, 1: { sheet: 'Latest', remarks: {} } } }
+  const reopened = parseSession(structuredClone(saved))!.draft!
+  assert.equal(draftUndoHistory(reopened)[1].manualIndex, 0)
+  const restored = await undoMixedDraftStep(reopened, 0, {}, async (base, change) => {
+    assert.deepEqual(change, { action: 'clear', resident: other, start: august, through: august })
+    return { draft: { ...base, status: 'edited', manual_edits: true, residents: [...base.residents, appended] }, issues: [] }
+  })
+  assert.deepEqual(restored?.saved.data.residents, [first, appended])
+  assert.deepEqual(undoDraftEdit(restored!.saved)?.data, original)
+})
+
 test('reopening a generated LOA and its restoration retains posting remark undo even at the original assignments', () => {
   const { saved } = draftHistoryFixture()
   const original = saved.draft!.data

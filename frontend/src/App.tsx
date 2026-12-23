@@ -329,6 +329,22 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
   const beforeGeneration = useRef<{ draft: DraftSchedule | null } | null>(draftState.busy ? { draft } : null)
   const discardRequested = useRef(false)
   const [attempt, setAttempt] = useState(0)
+  const [trainingReview, setTrainingReview] = useState<{
+    workbook: Workbook; schedule: DraftSchedule; issues: DraftChangeIssue[] | null
+  } | null>(null)
+  const currentTraining = trainingReview?.workbook === workbook && trainingReview.schedule === requestSchedule
+    ? trainingReview.issues : undefined
+  useEffect(() => {
+    if (!requestSchedule?.manual_edits || savedReviews.error) return
+    const controller = new AbortController()
+    // Earlier-year corrections can change the credit behind a saved warning.
+    void reviewScheduleChange(workbook, savedReviews.store, requestSchedule, null, controller.signal).then(result => {
+      if (!controller.signal.aborted) setTrainingReview({ workbook, schedule: requestSchedule, issues: result.issues })
+    }).catch(() => {
+      if (!controller.signal.aborted) setTrainingReview({ workbook, schedule: requestSchedule, issues: null })
+    })
+    return () => controller.abort()
+  }, [workbook, requestSchedule, savedReviews, attempt])
   const [failure, setFailure] = useState<{ original: Workbook; workbook: Workbook; review: typeof savedReviews; attempt: number; message: string } | null>(null)
   useEffect(() => {
     if (importLoading || savedReviews.error || labelsCurrent) return
@@ -718,6 +734,8 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
     </div>}
     {draftError && <p className="draft-error" role="alert">{draftError}</p>}
     {exportError && <p className="draft-error" role="alert">{exportError}</p>}
+    {currentTraining === null && <div className="schedule-label-error" role="alert">Training warnings may be outdated.
+      <button className="button button-secondary" onClick={() => setAttempt(value => value + 1)}>Retry training checks</button></div>}
     {error && <div className="schedule-label-error" role="alert"><p>{resolution ? 'Catalogue labels could not be refreshed.' : 'Catalogue labels are unavailable. Original labels are shown.'} {error}</p><button className="button button-secondary" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry catalogue labels</button></div>}
     {loading && !draftState.busy && <span className="sr-only" role="status">{importLoading ? 'Loading workbook data' : 'Loading catalogue labels'}</span>}
     <div className="schedule-editor-layout" data-editing={!!editor}>
@@ -768,7 +786,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
           })
         }
         const previewIssues = draftPreviewIssuesForRow(editing.preview?.issues.filter(issue => issue.code !== 'incomplete_training') ?? [], resident.source, moveSource, destination?.source)
-        const training = (requestSchedule?.edit_warnings ?? []).filter(issue => issue.code === 'incomplete_training'
+        const training = (currentTraining ?? requestSchedule?.edit_warnings ?? []).filter(issue => issue.code === 'incomplete_training'
           && issue.affected.some(cell => sameSource(cell.source, resident.source)))
         return <tr key={rowId} data-previewing={!!(preview || returning || undoing)}>
           <th scope="row" id={rowId} tabIndex={-1}>

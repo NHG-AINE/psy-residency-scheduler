@@ -473,6 +473,8 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
         offset += length
 
     if manual_move:
+        if r1_rules.inpatient_before_medicine(person["months"]) and not r1_rules.inpatient_before_medicine(original["months"]):
+            return blocked("hard_constraint", "Complete R1 Medicine and Neurology before Inpatient Psychiatry.")
         # A manual override on another row must not disable progression checks.
         if "route" in person:
             roster = [p for p in prepared["residents"] if draft_source_key(p["source"]) == source]
