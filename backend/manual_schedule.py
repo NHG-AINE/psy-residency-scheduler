@@ -11,7 +11,7 @@ if __package__:
     from .history_review import evaluate_review
     from .rules.r1_rules import inpatient_before_medicine, medicine_routes
     from .rules.r4_rules import completed_r1_inpatient_at_imh
-    from .rules.r5_rules import COMBINED, R5_ELECTIVE, elective_durations, r5_runs
+    from .rules.r5_rules import COMBINED, R5_ELECTIVE, elective_durations, r5_runs, shared_credit_blocks
     from .scheduler_inputs import prepare_scheduler_inputs
     from .workbook_import import match_posting, month_number, normalized_posting_label
 else:
@@ -21,7 +21,7 @@ else:
     from history_review import evaluate_review
     from rules.r1_rules import inpatient_before_medicine, medicine_routes
     from rules.r4_rules import completed_r1_inpatient_at_imh
-    from rules.r5_rules import COMBINED, R5_ELECTIVE, elective_durations, r5_runs
+    from rules.r5_rules import COMBINED, R5_ELECTIVE, elective_durations, r5_runs, shared_credit_blocks
     from scheduler_inputs import prepare_scheduler_inputs
     from workbook_import import match_posting, month_number, normalized_posting_label
 
@@ -84,12 +84,29 @@ def _training_issues(person, before, after, selected, options, carryforward):
     def warning(message):
         return {"severity": "soft", "code": "incomplete_training", "message": message, "affected": affected}
 
-    touched = {m["target"]["requirement_id"] for m in after
-               if m["month"] in selected and m.get("target") and m["status"] == "posting"}
+    def selected_requirement_ids(months):
+        return {month["target"]["requirement_id"] for month in months
+                if month["month"] in selected and month.get("target") and month["status"] == "posting"}
+
+    touched = selected_requirement_ids(after)
+    edited = selected_requirement_ids(before) | touched
+    combined = [run for run in shared_credit_blocks(runs) if run["requirement_id"] == COMBINED["id"]] if COMBINED["id"] in edited else []
+    combined_progress = None
+    if not any(run["count"] >= COMBINED["months"] for run in combined):
+        combined_progress = max(combined, key=lambda run: run["count"], default=None)
+    # Explain the unfinished shared block in months of training. Component credit
+    # still comes from the ledger only after the full block is complete.
+    suppressed_component_ids = set(COMBINED["credits"]) - edited if combined_progress else set()
     issues = [warning(f"{req['requirement_year']} {req['posting']}: "
                       f"{req['remaining_months']} {'month' if req['remaining_months'] == 1 else 'months'} left.")
-              for key, req in current.items() if not req.get("alternative") and req["remaining_months"] and
+              for key, req in current.items() if key not in suppressed_component_ids and not req.get("alternative") and req["remaining_months"] and
               (req["remaining_months"] > old[key]["remaining_months"] or key in touched)]
+    if combined_progress:
+        remaining = COMBINED["months"] - combined_progress["count"]
+        message = f"{combined_progress['target']['label']}: {remaining} {'month' if remaining == 1 else 'months'} left."
+        if len({run["identity"][1] for run in combined}) > 1:
+            message += " All 6 months must be at one institution."
+        issues.append(warning(message))
     recognised = [m for m in evidence if m["status"] == "expected"]
     if any(key.startswith("r1.") for key in touched):
         if len(medicine_routes(recognised)) > 1:

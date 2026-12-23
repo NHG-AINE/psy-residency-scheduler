@@ -10,6 +10,7 @@ from tests.test_r1_solver import STORE, r1_book
 from tests.test_requirement_ledger import resident
 from tests.test_r3_rules import r3_book
 from tests.test_r4_rules import r4_book
+from tests.test_r5_combined import LABEL as COMBINED_LABEL, combined_book
 from tests.test_r5_rules import r5_book
 from tests.test_workbook_import import structured_workbook_bytes
 from workbook_export import export_workbook
@@ -62,6 +63,36 @@ class ManualScheduleTests(unittest.TestCase):
             "action": "posting", "offering": {"sheet": "Postings", "row": 501},
         })
         self.assertTrue(any("elective block length" in issue["message"] for issue in review["issues"]), review["issues"])
+
+    def test_r5_combined_warning_reports_training_months_left_until_credit_is_awarded(self):
+        workbook = combined_book()
+        row = workbook["residents"][0]
+        nuh = next(option for option in workbook["postings"]["core"] if option["posting"] == COMBINED_LABEL)
+        cgh = {**nuh, "posting": "CGH Child and Geriatric Psychiatry", "source": {**nuh["source"], "row": nuh["source"]["row"] + 1}}
+        workbook["postings"]["core"].append(cgh)
+        for month in row["postings"][:6]:
+            month.update(status="posting", value=COMBINED_LABEL)
+        for month in row["postings"][6:12]:
+            month.update(status="posting", value="IMH Forensic Psychiatry (Elective)")
+        change = {"resident": row["source"], "start": "2027-11", "through": "2027-12", "action": "clear"}
+
+        def training(issues):
+            return [issue["message"] for issue in issues if issue["code"] == "incomplete_training"]
+
+        partial = review_manual_change(workbook, STORE, None, change)
+        warning = f"{COMBINED_LABEL}: 2 months left."
+        self.assertEqual(training(partial["issues"]), [warning])
+        self.assertEqual(training(partial["draft"]["edit_warnings"]), [warning])
+        self.assertEqual(training(review_manual_change(workbook, STORE, partial["draft"], None)["issues"]), [warning])
+        split = review_manual_change(workbook, STORE, partial["draft"], {**change, "action": "posting", "offering": cgh["source"]})
+        self.assertEqual(training(split["issues"]), [warning + " All 6 months must be at one institution."])
+
+        next_edit = review_manual_change(workbook, STORE, partial["draft"], {**change, "start": "2028-06", "through": "2028-06"})
+        self.assertEqual(training(next_edit["issues"]), ["R5 Elective: 1 month left."])
+        self.assertCountEqual(training(next_edit["draft"]["edit_warnings"]), [warning, "R5 Elective: 1 month left."])
+        completion = review_manual_change(workbook, STORE, next_edit["draft"], {**change, "action": "posting", "offering": nuh["source"]})
+        self.assertEqual(training(completion["issues"]), [])
+        self.assertEqual(training(completion["draft"]["edit_warnings"]), ["R5 Elective: 1 month left."])
 
     def test_completing_r4_without_the_last_cluster_warns_on_an_uploaded_row(self):
         workbook = r4_book()
