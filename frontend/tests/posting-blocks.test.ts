@@ -57,6 +57,19 @@ function resolved(postings: Resident['postings'], status = 'automatic_match', la
   }
 }
 
+test('keeps the edited posting and its filter source while an old label review is on screen', () => {
+  const cell = posting('2027-07', 'SITE New posting', 'G')
+  const stale = resolved([cell], 'automatic_match', 'SITE Old posting')
+  const offering = { sheet: 'Reference', row: 5 }
+  const display = postingDisplay([{ ...cell, manual_offering: offering }], 'catalogue', [stale])
+  assert.equal(display.label, 'SITE New posting')
+  assert.deepEqual(display.catalogueSource, offering)
+  const catalogue = { ...stale.review.target!, source: offering, label: 'SITE New posting', category: 'elective' as const }
+  const refreshed = postingDisplay([{ ...cell, manual_offering: offering }], 'catalogue', [stale], [catalogue])
+  assert.equal(postingCategory(refreshed, 'posting'), 'elective')
+  assert.equal(postingDisplay([{ ...cell, manual_custom: true }], 'catalogue', [stale]).label, 'SITE New posting')
+})
+
 test('Catalogue is the default; Original remains available without changing raw block boundaries', () => {
   const postings = [posting('2027-07', '  site  department ', 'G'), posting('2027-08', '  site  department ', 'H'), posting('2027-09', 'SITE DEPARTMENT', 'I')]
   const original = structuredClone(postings)

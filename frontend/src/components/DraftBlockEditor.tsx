@@ -5,6 +5,7 @@ import './ScheduleEditor.css'
 import { draftPostingChoices, draftSwapOutcome, monthRanges } from '../lib/draft-schedule'
 import type { DraftChangeIssue, DraftChangeResult, DraftEditOption } from '../lib/draft-schedule'
 import type { ManualChange, ManualReview } from '../lib/manual-schedule'
+import { rangeRemarkEdit } from '../lib/manual-schedule'
 import type { DraftBlock } from '../lib/use-draft-block-editing'
 import { monthLabel, sameSource } from '../lib/workbook'
 import type { Source } from '../lib/workbook'
@@ -170,11 +171,11 @@ export function ScheduleRangeSelection({ selection, dates, months, onHold }: {
 }
 
 export default function DraftBlockEditor({ block, months, selection, onHold, options, current, years, checking, preview, error,
-  onReview, onRemark, onApply, onClose }: {
+  remarkAt, onReview, onRemark, onApply, onClose }: {
   block: DraftBlock; months: string[]; selection: MonthSelectionStore; onHold: (held: HeldMonthControl | null) => void
   options: DraftEditOption[]; current?: Source; years: string; checking: boolean; preview: ManualReview | null; error: string
-  onRemark: (text: string) => void
-  onReview: (change: ManualChange) => void; onApply: (change: ManualChange, text: string, review: ManualReview) => void; onClose: () => void
+  remarkAt: (month: string) => string | undefined; onRemark: (remarks: Record<string, string>) => void
+  onReview: (change: ManualChange) => void; onApply: (change: ManualChange, remarks: Record<string, string>, review: ManualReview) => void; onClose: () => void
 }) {
   const id = useId()
   const panel = useRef<HTMLDialogElement>(null)
@@ -186,7 +187,8 @@ export default function DraftBlockEditor({ block, months, selection, onHold, opt
   const [posting, setPosting] = useState<string | null>(null)
   const [site, setSite] = useState<string | null>(null)
   const [custom, setCustom] = useState('')
-  const [remarks, setRemarks] = useState(block.remark)
+  const [remarkDrafts, setRemarkDrafts] = useState<Record<string, string>>({})
+  const keyboardAnchor = useRef<string | null>(null)
   const { range: [first, last], held } = useSyncExternalStore(selection.subscribe, selection.snapshot)
   const dragging = held !== null
   const brushEnd = held && !held.edge ? (first === held.anchor ? last : first) : null
@@ -200,9 +202,10 @@ export default function DraftBlockEditor({ block, months, selection, onHold, opt
     if (block.leave) change.action = 'loa'
     else if (option) change.action = 'posting'
   }
-  const ready = (change.action === 'remarks' ? remarks.trim() !== block.remark
-    : change.action === 'posting' ? !!option : change.action === 'custom' ? !!change.custom : true)
   const remarkOnly = change.action === 'remarks'
+  const remark = rangeRemarkEdit(first, last, block.visibleMonths[0], !remarkOnly, remarkAt, remarkDrafts)
+  const ready = (remarkOnly ? Object.keys(remark.updates).length > 0
+    : change.action === 'posting' ? !!option : change.action === 'custom' ? !!change.custom : true)
   const signature = ready && !remarkOnly && !dragging ? JSON.stringify(change) : ''
   const submit = useRef(onReview)
   useLayoutEffect(() => { submit.current = onReview })
@@ -246,11 +249,15 @@ export default function DraftBlockEditor({ block, months, selection, onHold, opt
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8" /></svg>
       </button>
     </header>
-    <div className="schedule-month-brush" role="group" aria-label="Select months">
+    <div className="schedule-month-brush" role="group" aria-label="Select months" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) keyboardAnchor.current = null
+    }}>
       {months.map(month => <button type="button" key={month} data-month={month} data-held={month === brushEnd || undefined}
         aria-label={monthLabel(month)} aria-pressed={month >= first && month <= last}
         onClick={event => {
-          if (event.detail === 0) selection.select(event.shiftKey && first <= month ? [first, month] : event.shiftKey ? [month, first] : [month, month])
+          if (event.detail !== 0) return
+          const anchor = event.shiftKey ? (keyboardAnchor.current ??= first) : (keyboardAnchor.current = month)
+          selection.select(anchor <= month ? [anchor, month] : [month, anchor])
         }}
         onPointerDown={event => {
           // Measure the brush at its resting position even if it is grabbed mid-entry.
@@ -262,20 +269,21 @@ export default function DraftBlockEditor({ block, months, selection, onHold, opt
           })
           const scroller = panel.current
           const scrollTop = scroller?.scrollTop ?? 0
+          const priorAnchor = keyboardAnchor.current
           const cancel = dragMonthRange(event, brush, {
             initial: month, onDrag: active => onHold(active ? { anchor: month } : null),
             monthAt: (x, y) => nearestMonth(points, x, y + (scroller?.scrollTop ?? 0) - scrollTop),
             update: end => selection.select(month <= end ? [month, end] : [end, month]),
-            onCancel: () => selection.select([first, last]),
+            onCancel: () => { keyboardAnchor.current = priorAnchor; selection.select([first, last]) },
           })
-          if (cancel) selection.trackDrag(cancel)
+          if (cancel) { keyboardAnchor.current = month; selection.trackDrag(cancel) }
         }}>{monthLabel(month).split(' ')[0]}</button>)}
     </div>
     <form onSubmit={event => {
       event.preventDefault()
       if (dragging) return
-      if (remarkOnly && ready) onRemark(remarks.trim())
-      else if (verified && preview.draft && !checking) onApply(change, remarks.trim(), preview)
+      if (remarkOnly && ready) onRemark(remark.updates)
+      else if (verified && preview.draft && !checking) onApply(change, remark.updates, preview)
     }}>
       <div className="schedule-editor-types" role="group" aria-label="Assignment type">
         {(['posting', 'loa', 'clear'] as const).map(type => <button type="button" key={type}
@@ -303,7 +311,8 @@ export default function DraftBlockEditor({ block, months, selection, onHold, opt
         </>}
       </>}
       {mode === 'loa' && block.interrupted && <button type="button" className="button button-secondary" onClick={() => setAction('restore')}>Restore interrupted posting</button>}
-      <label>Remarks<textarea rows={4} placeholder="Add a remark…" value={remarks} onChange={event => setRemarks(event.target.value)} /></label>
+      <label>Remarks<textarea rows={4} placeholder="Add a remark…" value={remark.text}
+        onChange={event => { const text = event.target.value; setRemarkDrafts(drafts => ({ ...drafts, [remark.month]: text })) }} /></label>
       <div className="draft-editor-feedback" role="status">
         {!dragging && (checking ? <p>Checking this change…</p> : error ? <p className="hard">{error}</p> : <EditorWarnings issues={issues} />)}
       </div>

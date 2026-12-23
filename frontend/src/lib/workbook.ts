@@ -8,7 +8,7 @@ export type Resident = {
   remarks: string | null; source: Source
   is_intake_placeholder?: boolean; slot_id?: string
   match_status?: 'matched' | 'unmatched' | 'ambiguous'; matched_resident_source?: Source | null
-  postings: { month: string; value: string | null; status: 'posting' | 'loa' | 'blank' | 'requirements_completed'; source: Source; draft?: true; unresolvedDraft?: true; draftSource?: Source; draftCategory?: 'core' | 'elective'; draftBlockStart?: string }[]
+  postings: { month: string; value: string | null; status: 'posting' | 'loa' | 'blank' | 'requirements_completed'; source: Source; draft?: true; unresolvedDraft?: true; draftSource?: Source; draftCategory?: 'core' | 'elective'; draftBlockStart?: string; manual_offering?: Source | null; manual_custom?: boolean }[]
 }
 export type Request = {
   name: string | null; mcr: string | null; email: string | null; intake: string | null

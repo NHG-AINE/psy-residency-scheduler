@@ -239,6 +239,8 @@ function reversalMonths(before: DraftSchedule, previous: DraftChange, change: Ed
 }
 
 export function restoreDraftEditHistory(saved: SavedDraft): SavedDraft {
+  // A drawer edit can restore the same assignments while still changing a remark.
+  if (saved.data.manual_edits && Object.keys(saved.undoRemarks ?? {}).length) return saved
   const original = restoreGeneratedDraft(saved)
   if (original !== saved || !saved.undo?.length) return original
 
@@ -505,7 +507,9 @@ function mixedDraftSteps(saved: SavedDraft): (MixedDraftStep | null)[] {
     if (!old.length || old.length !== updated.length) return null
     const affected = 'action' in change ? old.filter(month => month.month >= change.start && month.month <= change.through)
       : touchedMonths(before, change)
-    const dates = new Set([...affected, ...updated.filter((month, i) => assignment(month) !== assignment(old[i]))].map(month => month.month))
+    const changed = updated.filter((month, i) => assignment(month) !== assignment(old[i]))
+    const noted = old.filter(month => postingRemarkKey(change.resident, month.month) in (drawer?.remarkChanges ?? {}))
+    const dates = new Set([...affected, ...changed, ...noted].map(month => month.month))
     return dates.size ? { change, dates } : null
   })
 }

@@ -24,6 +24,15 @@ export type HistoryEntry = {
 }
 export type RecordedCompletion = { source: Source; months: string[] }
 export type HistoryReview = { entries: HistoryEntry[]; catalogue: CatalogueEntry[]; decisions: DecisionState[]; completed_months?: RecordedCompletion[] }
+export type ScheduleLabels = { signature: string; data: HistoryReview }
+export type DisplayedScheduleLabels = ScheduleLabels & { workbook: Workbook; revision: Workbook }
+
+export function scheduleLabelState(labels: DisplayedScheduleLabels | undefined, workbook: Workbook | null,
+  revision: Workbook | null, signature: string) {
+  const display = labels?.workbook === workbook && labels.signature === signature ? labels.data : undefined
+  return { display, current: labels?.revision === revision ? display : undefined }
+}
+
 export const REVIEW_CHANGED = 'psy-review-changed'
 export const STORAGE_KEY = 'psy-history-review-v1'
 

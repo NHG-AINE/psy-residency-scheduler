@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decisionKey, emptyStore, evaluateHistory, historyStatusLabel, matchesHistoryFilter, mergeReviewStores, parseReviewStore, prepareYear, readReviewStore, STORAGE_KEY, writeReviewStore } from '../src/lib/history-review.ts'
+import { decisionKey, emptyStore, evaluateHistory, historyStatusLabel, matchesHistoryFilter, mergeReviewStores, parseReviewStore, prepareYear, readReviewStore, scheduleLabelState, STORAGE_KEY, writeReviewStore } from '../src/lib/history-review.ts'
 import type { ReviewDecision, ReviewStore, HistoryEntry } from '../src/lib/history-review.ts'
 import type { Workbook } from '../src/lib/workbook.ts'
 
@@ -10,6 +10,19 @@ function storage() {
   const values = new Map<string, string>()
   return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
 }
+
+test('a new edit revision keeps the same workbook labels on screen without treating them as fresh', () => {
+  const workbook = { target_year: 2027 } as Workbook
+  const edited = { ...workbook }
+  const otherYear = { ...workbook, target_year: 2026 }
+  const data = { entries: [], catalogue: [], decisions: [] }
+  const shown = { workbook, revision: workbook, signature: 'reviews', data }
+  assert.deepEqual(scheduleLabelState(shown, workbook, edited, 'reviews'), { display: data, current: undefined })
+  assert.deepEqual(scheduleLabelState({ ...shown, revision: edited }, workbook, edited, 'reviews'), { display: data, current: data })
+  assert.equal(scheduleLabelState(shown, otherYear, otherYear, 'reviews').display, undefined)
+  assert.equal(scheduleLabelState(shown, { ...workbook }, edited, 'reviews').display, undefined)
+  assert.equal(scheduleLabelState(shown, workbook, edited, 'new reviews').display, undefined)
+})
 
 test('saved review data survives a new read and JSON export/import without rewriting original values', () => {
   const browser = storage()
