@@ -115,7 +115,7 @@ export default function DraftActions({ state, workbook, exportSummary, yearLabel
     </dialog>
     <span className="sr-only" role="status">{state.busy && !state.cancelling
       ? state.finishing ? 'Preparing draft…' : state.ready ? 'A feasible draft is ready to use.' : '' : ''}</span>
-    {!state.canGenerate ? <>{state.canUndo && undoButton}{exportMenu}</> : state.busy ? <>
+    {!state.canGenerate ? <>{undoButton}{exportMenu}</> : state.busy ? <>
       <div className="draft-progress">
         <span className="draft-running" role="status"><span key={state.phase}>{state.phase}</span></span>
         <DraftTimer draft={state.draft} startedAt={state.startedAt} elapsedSeconds={state.elapsedSeconds} />
@@ -156,7 +156,7 @@ export default function DraftActions({ state, workbook, exportSummary, yearLabel
         </div>
       </div>
     </> : <>
-      {state.canUndo && undoButton}
+      {undoButton}
       {exportMenu}
       <div className="draft-generate-controls">
         <DraftSearchLimit {...state.searchLimit} disabled={unavailable} />

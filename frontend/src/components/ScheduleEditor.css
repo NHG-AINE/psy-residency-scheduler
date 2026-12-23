@@ -169,8 +169,6 @@
 
 @media (width > 760px) {
   .schedule-editor-layout[data-editing=true] .schedule table { min-width: 0; }
-  .schedule-editor-layout[data-editing=true] .schedule .resident-column { width: clamp(112px, 13cqw, 180px); }
-  .schedule-editor-layout[data-editing=true] .schedule tr > :first-child { padding-inline: 8px; }
   .schedule-editor-layout[data-editing=true] .schedule .posting-name { position: static; width: auto; max-width: 100%; }
 
   @container (max-width: 1040px) {

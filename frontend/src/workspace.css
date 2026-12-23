@@ -168,12 +168,8 @@
 .schedule-panel td { vertical-align: middle; }
 .schedule-panel :is(td, th) { scroll-margin-top: 44px; }
 
-/* Wide grids scroll with the page. Single-month draft controls need extra room. */
+/* Keep the same scroll container when an edit creates a single-month block. */
 @container (min-width: 920px) {
-  .schedule-panel .schedule:not(:has(.draft-block-slot[colspan="1"])) { overflow: visible; max-height: none; }
-  .schedule-panel .schedule:not(:has(.draft-block-slot[colspan="1"])) thead th { top: var(--header-height); }
-}
-@container (min-width: 1200px) {
   .schedule-panel .schedule { overflow: visible; max-height: none; }
   .schedule-panel .schedule thead th { top: var(--header-height); }
 }

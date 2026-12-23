@@ -35,8 +35,8 @@ import ScheduleGrid from './components/ScheduleGrid'
 import { importWorkbook, monthLabel, postingRemarkKey, sameSource, sourceLabel, workbookError } from './lib/workbook'
 import type { Resident, Source, Workbook } from './lib/workbook'
 import { groupPostings, postingCategory, postingDisplay } from './lib/posting-blocks'
-import { evaluateHistory, prepareYear, readReviewSnapshot, readReviewStore, reviewSignature, reviewSnapshot, subscribeToReviews } from './lib/history-review'
-import type { HistoryReview } from './lib/history-review'
+import { evaluateHistory, prepareYear, readReviewSnapshot, readReviewStore, reviewSignature, reviewSnapshot, scheduleLabelState, subscribeToReviews } from './lib/history-review'
+import type { DisplayedScheduleLabels, HistoryReview, ScheduleLabels } from './lib/history-review'
 import type { PostingBlock } from './lib/posting-blocks'
 
 import GlassNavigation, { WorkspaceLink } from './components/GlassNavigation'
@@ -282,7 +282,10 @@ function residentRowId(source: Source) {
   return `schedule-resident-${encodeURIComponent(JSON.stringify(source.kind ? [source.kind, source.slot_id] : [source.sheet, source.row]))}`
 }
 
-type ScheduleLabels = { signature: string; data: HistoryReview }
+function uploadedRowOrder(workbook: Workbook, labels: ScheduleLabels) {
+  const rows = groupDraftResidents(workbook.residents, null, labels.data.entries)
+  return new Map(rows.map((resident, index) => [residentRowId(resident.source), index]))
+}
 
 function readScheduleReviews(raw: ReturnType<typeof reviewSnapshot>) {
   const saved = readReviewSnapshot(raw)
@@ -304,16 +307,16 @@ function PlanningYear({ year, years = [], disabled = true, onYearChange, draft }
   </div>
 }
 
-function Schedule({ residents, workbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, exportSummary, emptyState, matchesPosting, hideNonmatching, onExport, onDiscard, onFind, exportError, focusSource, savedReviews, resolution, onLabels }: {
+function Schedule({ residents, workbook, originalWorkbook, year, years, onYearChange, draftState, breakdownFilters, onReady, importLoading, exporting, filters, exportSummary, emptyState, matchesPosting, hideNonmatching, onExport, onDiscard, onFind, exportError, focusSource, savedReviews, resolution, labelsCurrent, onLabels }: {
   hideNonmatching: boolean
-  residents: Resident[]; workbook: Workbook; year: number; years: number[]; onYearChange: (year: number) => void
+  residents: Resident[]; workbook: Workbook; originalWorkbook: Workbook; year: number; years: number[]; onYearChange: (year: number) => void
   importLoading: boolean; exporting: ExcelExport | null; draftState: DraftState
   breakdownFilters: { filters: BreakdownFilters; onChange: (next: BreakdownFilters) => void }
   onReady: (workbook: Workbook, labelsReady: boolean) => (() => void) | undefined
   exportSummary?: string; emptyState: ReactNode; matchesPosting?: PostingMatcher
   filters: ReactNode; onExport: (kind: ExcelExport) => void; onDiscard: () => void; onFind: (source: Source) => void
   exportError: string | undefined; focusSource: Source | null
-  savedReviews: ReturnType<typeof readScheduleReviews>; resolution: HistoryReview | undefined
+  savedReviews: ReturnType<typeof readScheduleReviews>; resolution: HistoryReview | undefined; labelsCurrent: boolean
   onLabels: (workbook: Workbook, labels: ScheduleLabels) => void
 }) {
   const { draft, error: draftError, failedAttempt } = draftState
@@ -326,9 +329,9 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
   const beforeGeneration = useRef<{ draft: DraftSchedule | null } | null>(draftState.busy ? { draft } : null)
   const discardRequested = useRef(false)
   const [attempt, setAttempt] = useState(0)
-  const [failure, setFailure] = useState<{ workbook: Workbook; review: typeof savedReviews; attempt: number; message: string } | null>(null)
+  const [failure, setFailure] = useState<{ original: Workbook; workbook: Workbook; review: typeof savedReviews; attempt: number; message: string } | null>(null)
   useEffect(() => {
-    if (importLoading || savedReviews.error || resolution) return
+    if (importLoading || savedReviews.error || labelsCurrent) return
     const controller = new AbortController()
     void evaluateHistory(workbook, savedReviews.store, controller.signal, 'schedule').then((data) => {
       if (controller.signal.aborted) return
@@ -336,12 +339,15 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
       if (latest.error || latest.signature !== savedReviews.signature) return
       onLabels(workbook, { signature: savedReviews.signature, data })
     }).catch((problem: unknown) => {
-      if (!controller.signal.aborted) setFailure({ workbook, review: savedReviews, attempt, message: problem instanceof Error ? problem.message : 'Catalogue labels could not be loaded.' })
+      if (!controller.signal.aborted) setFailure({ original: originalWorkbook, workbook, review: savedReviews, attempt,
+        message: problem instanceof Error ? problem.message : 'Catalogue labels could not be loaded.' })
     })
     return () => controller.abort()
-  }, [workbook, onLabels, savedReviews, attempt, importLoading, resolution])
-  const error = !importLoading && !resolution ? savedReviews.error || (failure?.workbook === workbook && failure.review === savedReviews && failure.attempt === attempt ? failure.message : '') : ''
-  const loading = importLoading || (!resolution && !error)
+  }, [workbook, originalWorkbook, onLabels, savedReviews, attempt, importLoading, labelsCurrent])
+  const initialLoadFailed = failure?.original === originalWorkbook && failure.review === savedReviews
+  const error = !importLoading && !labelsCurrent ? savedReviews.error
+    || (initialLoadFailed && failure.workbook === workbook && failure.attempt === attempt ? failure.message : '') : ''
+  const loading = importLoading || (!resolution && !error && !initialLoadFailed)
   const scheduleBusy = loading || draftState.busy
   const hasEditOptions = !!draft?.edit_options?.length
   const canEdit = hasEditOptions && !loading && !savedReviews.error && !draftState.pending && !exporting
@@ -666,11 +672,11 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     // Let the final schedule and breakdown paint before warming the previous year.
     let frame = requestAnimationFrame(() => {
       frame = requestAnimationFrame(() => {
-        if (schedule.current) stop = onReady(workbook, !!resolution)
+        if (schedule.current) stop = onReady(originalWorkbook, labelsCurrent)
       })
     })
     return () => { cancelAnimationFrame(frame); stop?.() }
-  }, [scheduleBusy, onReady, workbook, resolution])
+  }, [scheduleBusy, onReady, originalWorkbook, labelsCurrent])
   const words = (value: string) => value.split(/(\s+)/).map((word, index) => /\s/.test(word) ? word : <span className="posting-word" key={index}>{word}</span>)
   const range = (block: PostingBlock) => block.length === 1 ? monthLabel(block[0].month) : `${monthLabel(block[0].month)} – ${monthLabel(block[block.length - 1].month)}`
   return <>
@@ -712,7 +718,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
     </div>}
     {draftError && <p className="draft-error" role="alert">{draftError}</p>}
     {exportError && <p className="draft-error" role="alert">{exportError}</p>}
-    {error && <div className="schedule-label-error" role="alert"><p>Catalogue labels are unavailable. Original labels are shown. {error}</p><button className="button button-secondary" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry catalogue labels</button></div>}
+    {error && <div className="schedule-label-error" role="alert"><p>{resolution ? 'Catalogue labels could not be refreshed.' : 'Catalogue labels are unavailable. Original labels are shown.'} {error}</p><button className="button button-secondary" type="button" onClick={() => setAttempt((value) => value + 1)}>Retry catalogue labels</button></div>}
     {loading && !draftState.busy && <span className="sr-only" role="status">{importLoading ? 'Loading workbook data' : 'Loading catalogue labels'}</span>}
     <div className="schedule-editor-layout" data-editing={!!editor}>
     <div className="schedule-editor-grid" ref={schedule} aria-busy={scheduleBusy} onDragOver={(event) => {
@@ -730,7 +736,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
           {name}<span className="schedule-month-year"> {year}</span>
         </th>
       })}</tr></thead>
-      <tbody>{groupDraftResidents(residents, draft, resolution?.entries).map((resident) => {
+      <tbody>{residents.map((resident) => {
         const { rows, counts, indicator: requestIndicator } = requestSummary(resident, requestSchedule)
         const rowId = residentRowId(resident.source)
         const draftRow = draft?.residents.find((item) => sameSource(item.source, resident.source))
@@ -756,7 +762,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
         const blocks = groupPostings(draftPostings(resident, draft, resolution?.completed_months), remarks)
         function uploadMonths(): MoveMonth[] {
           return blocks.flatMap(block => {
-            const display = postingDisplay(block, 'catalogue', resolution?.entries)
+            const display = postingDisplay(block, 'catalogue', resolution?.entries, resolution?.catalogue)
             return block.map(month => ({ month: month.month, status: month.status, label: display.label,
               block_start: month.status === 'loa' ? undefined : block[0].month, displayCategory: postingCategory(display, month.status) }))
           })
@@ -781,7 +787,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
           </th>
           {blocks.map((block) => {
             const status = block[0].status
-            const display = postingDisplay(block, 'catalogue', resolution?.entries)
+            const display = postingDisplay(block, 'catalogue', resolution?.entries, resolution?.catalogue)
             const value = display.label
             const match = matchesPosting?.(value, status, display.catalogueSource)
             if (hideNonmatching && match === false) return <td key={block[0].month} data-posting-month={block[0].month}
@@ -811,7 +817,7 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
             const picked = held && cell.start === held.start
             const interrupted = (draftRow ?? importedReview?.residents.find(person => sameSource(person.source, resident.source)))
               ?.months.find(month => month.month === cellMonths[0])?.interrupted?.label
-            const remark = remarks[postingRemarkKey(resident.source, cell.start)] ?? ''
+            const remark = remarks[postingRemarkKey(resident.source, cellMonths[0])] ?? ''
             const tip = remark || indicator || savedIssues.length ? `${blockId}-details` : undefined
             const editable = canRemark && !savedReviews.error && !editing.released
             // Moving a block can also rearrange or preview its hidden neighbours.
@@ -879,13 +885,14 @@ function Schedule({ residents, workbook, year, years, onYearChange, draftState, 
       current={editorResident?.months.find(month => month.month === editor.visibleMonths[0])?.target?.source ?? editor.offering}
       years={`${editorResident?.recorded_year ?? ''};${editorResident?.projected_year ?? ''};${editorRecord?.residency_year ?? ''}`}
       options={editorOptions} checking={!!activeFeedback?.checking} preview={activeFeedback?.preview ?? null} error={activeFeedback?.error ?? ''}
-      onRemark={text => {
-        draftState.saveRemark(editor.source, editor.start, text)
+      remarkAt={month => remarks[postingRemarkKey(editor.source, month)]}
+      onRemark={updates => {
+        draftState.saveRemarks(editor.source, updates)
         editing.closeEditor()
       }}
       onReview={checkManualChange}
-      onApply={(change, text, review) => {
-        if (draftState.saveManualChange(change, review, text, visibleSaved, editor.start)) editing.closeEditor()
+      onApply={(change, updates, review) => {
+        if (draftState.saveManualChange(change, review, updates, visibleSaved)) editing.closeEditor()
       }} onClose={editing.closeEditor} />}
     </div>
     {!scheduleBusy && <ul className="posting-legend" aria-label="Posting colour legend">{Object.entries(postingCategoryLabels).map(([kind, label]) => <li key={kind}><span aria-hidden="true" className={`legend-marker legend-${kind}`} />{label}</li>)}</ul>}
@@ -921,7 +928,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const yearRequests = useRef(new Map<number, { controller: AbortController; result: Promise<Workbook> }>())
   const warmAfterPaint = useRef(false)
   const scheduleLabels = useRef(new Map<Workbook, ScheduleLabels>())
-  const [selectedLabels, setSelectedLabels] = useState<ScheduleLabels & { workbook: Workbook }>()
+  const [selectedLabels, setSelectedLabels] = useState<DisplayedScheduleLabels & { order: Map<string, number> }>()
   const clearYearCache = useCallback(() => {
     for (const { controller } of yearRequests.current.values()) controller.abort()
     yearRequests.current.clear()
@@ -955,9 +962,12 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const { getSavedResult, getRemarks, getManual, restore: restoreDraft } = draftMemory
   const editedWorkbook = draftMemory.editedWorkbook
   const saveLabels = useCallback((result: Workbook, labels: ScheduleLabels) => {
-    if (result === editedWorkbook) {
+    if (workbook && result === editedWorkbook && currentSession.current?.workbook === workbook) {
       if (result === workbook) scheduleLabels.current.set(result, labels)
-      setSelectedLabels({ ...labels, workbook: result })
+      // Keep residents in place when a corrected posting gains or loses a catalogue match.
+      setSelectedLabels(previous => ({ ...labels, workbook, revision: result,
+        order: previous?.workbook === workbook && previous.signature === labels.signature
+          ? previous.order : uploadedRowOrder(result, labels) }))
     }
   }, [editedWorkbook, workbook])
   const persistCurrent = useCallback(() => {
@@ -1004,9 +1014,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       const reviews = readReviewStore(window.localStorage)
       if (reviews.error) throw new Error(reviews.error)
       if (kind === 'current') {
-        if (matchesPosting && !resolution) throw new Error('Wait for posting labels to load before exporting a filtered schedule.')
-        const postingFilter = matchesPosting && resolution
-          ? { workbook: editedWorkbook ?? workbook, draft: draftState.draft, labels: resolution, matchesPosting, hide: hideNonmatching }
+        if (matchesPosting && !currentResolution) throw new Error('Wait for posting labels to load before exporting a filtered schedule.')
+        const postingFilter = matchesPosting && currentResolution
+          ? { workbook: editedWorkbook ?? workbook, draft: draftState.draft, labels: currentResolution, matchesPosting, hide: hideNonmatching }
           : undefined
         const cached = workbookYears.current.get(latest)
         const prepared = cached ? null : await prepareYear(workbook, latest, reviews.store, controller.signal)
@@ -1014,7 +1024,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         const target = correctedWorkbook(original, getManual().corrections)
         const cachedLabels = scheduleLabels.current.get(original)
         const validLabels = cachedLabels?.signature === reviewSignature(reviews.store) ? cachedLabels.data : prepared?.labels
-        const labels = (latest === workbook.target_year ? resolution : target === original && validLabels)
+        const labels = (latest === workbook.target_year ? currentResolution : target === original && validLabels)
           || await evaluateHistory(target, reviews.store, controller.signal, 'schedule')
         if (!current()) return
         const { blob } = await exportCurrentWorkbook(originalFile, target, draft, labels, controller.signal, getRemarks(),
@@ -1043,7 +1053,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const selectedLevel = levels.includes(level) ? level : ''
   const rawReviews = useSyncExternalStore(subscribeToReviews, reviewSnapshot)
   const savedReviews = useMemo(() => readScheduleReviews(rawReviews), [rawReviews])
-  const resolution = !busy && !savedReviews.error && selectedLabels?.workbook === editedWorkbook && selectedLabels?.signature === savedReviews.signature ? selectedLabels.data : undefined
+  const { display: resolution, current: currentResolution } = scheduleLabelState(busy || savedReviews.error ? undefined : selectedLabels,
+    workbook, editedWorkbook, savedReviews.signature)
   const choices = useMemo(() => scheduleChoices(workbook?.postings, institution, posting, department), [workbook, institution, posting, department])
   const { matchesPosting } = choices
   if (!matchesPosting && hideNonmatching) setHideNonmatching(false)
@@ -1052,6 +1063,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const matchingResidents = assigned.filter(resident =>
     (!selectedLevel || residentLevel(resident) === selectedLevel) && matchesResident(query, resident.name, resident.mcr))
   const scheduleResidents = filterRequestResidents(matchingResidents, draftState.draft, requestFilter)
+  const order = resolution && selectedLabels?.order
+  const displayedResidents = draftState.draft ? groupDraftResidents(scheduleResidents, draftState.draft, resolution?.entries)
+    : order ? scheduleResidents.toSorted((a, b) => order.get(residentRowId(a.source))! - order.get(residentRowId(b.source))!) : scheduleResidents
   function clearLocationFilters() {
     setInstitution('')
     setDepartment('')
@@ -1076,7 +1090,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     if (!matchesResident(query, resident.name, resident.mcr)) setQuery('')
     if (selectedLevel && residentLevel(resident) !== selectedLevel) setLevel('')
     if (requestFilter && !requestSummary(resident, draftState.draft).counts[requestFilter]) setRequestSelection(null)
-    if (!assigned.includes(resident)) {
+    if (!assigned.some(person => sameSource(person.source, resident.source))) {
       clearLocationFilters()
       setPosting('')
     }
@@ -1135,7 +1149,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     currentSession.current = { file: nextFile, workbook: result }
     workbookYears.current.set(result.target_year, result)
     const labels = scheduleLabels.current.get(result)
-    setSelectedLabels(labels && { ...labels, workbook: result })
+    setSelectedLabels(labels && { ...labels, workbook: result, revision: result, order: uploadedRowOrder(result, labels) })
     setWorkbook(result); setFile(nextFile); setYear(result.target_year)
   }
   async function load(nextFile: File, nextYear?: number) {
@@ -1316,10 +1330,10 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
             <LoadingDraftActions state={draftState} />
           </div>
           <div className="workspace-panel schedule-panel" inert>{filters}<Skeleton /></div>
-        </> : workbook && view === 'Schedule' ? <Schedule residents={scheduleResidents} workbook={editedWorkbook ?? workbook} year={year ?? workbook.target_year} years={years}
+        </> : workbook && view === 'Schedule' ? <Schedule residents={displayedResidents} workbook={editedWorkbook ?? workbook} originalWorkbook={workbook} year={year ?? workbook.target_year} years={years}
           onYearChange={selectYear} draftState={draftState} breakdownFilters={{ filters: breakdownFilters, onChange: setBreakdownFilters }}
           onReady={warmPreviousYear} importLoading={busy} exporting={exporting}
-          savedReviews={savedReviews} resolution={resolution} onLabels={saveLabels}
+          savedReviews={savedReviews} resolution={resolution} labelsCurrent={!!currentResolution} onLabels={saveLabels}
           focusSource={focusSource} exportError={exportError && exportError.file === file && exportError.draft === (draftState.savedResult?.data ?? null) ? exportError.message : undefined}
           onExport={(kind) => void downloadExcel(kind)} onDiscard={discardSavedDraft} onFind={findInSchedule}
           exportSummary={filtered ? `Showing ${scheduleResidents.length} of ${workbook.residents.length} ${workbook.residents.length === 1 ? 'resident' : 'residents'}`

@@ -15,6 +15,28 @@ type ManualUndoEntry = {
 export type ManualSchedule = { corrections: ScheduleCorrections; reviews: Record<number, DraftSchedule>; undo?: Record<number, ManualUndoEntry[]> }
 export const emptyManualSchedule: ManualSchedule = { corrections: {}, reviews: {} }
 
+export function rangeRemarkEdit(first: string, last: string, original: string, moving: boolean,
+  stored: (month: string) => string | undefined, drafts: Record<string, string>) {
+  const carriesOriginal = moving && first < original && original <= last && !stored(first) && drafts[first] === undefined
+    && (!!stored(original) || drafts[original] !== undefined)
+  const month = carriesOriginal ? original : first
+  const text = drafts[month] ?? stored(month) ?? ''
+  const updates = Object.fromEntries(Object.entries(drafts)
+    .filter(([date, value]) => value.trim() !== (stored(date) ?? ''))
+    .map(([date, value]) => [date, value.trim()]))
+  if (carriesOriginal) {
+    updates[first] = text.trim()
+    updates[original] = ''
+  }
+  return { month, text, updates }
+}
+
+export function clearManualUndoRemarks(manual: ManualSchedule, year: number): ManualSchedule {
+  const entries = manual.undo?.[year]
+  if (!entries?.length) return manual
+  return { ...manual, undo: { ...manual.undo, [year]: entries.map(entry => ({ ...entry, remarks: undefined, remarkChanges: {} })) } }
+}
+
 function hasManualReplay(entry: ManualUndoEntry) {
   return !!(entry.change && entry.affected && entry.remarkChanges && entry.warnings)
 }
@@ -128,9 +150,9 @@ export function recordManualEdit(manual: ManualSchedule, workbook: Workbook, cha
   const sheet = workbook.target_sheet!
   const first = change.action === 'swap' && change.other_start < change.start ? change.other_start : change.start
   const last = change.action === 'swap' && change.other_through > change.through ? change.other_through : change.through
-  const affected = workbook.months.filter(({ month }) => month >= first && month <= last)
-    .map(({ month }) => postingRemarkKey(change.resident, month))
   const remarkChanges = manualRemarkChanges(before, after)
+  const affected = [...new Set([...workbook.months.filter(({ month }) => month >= first && month <= last)
+    .map(({ month }) => postingRemarkKey(change.resident, month)), ...Object.keys(remarkChanges)])]
   const entry = { corrections: manual.corrections[sheet], review: manual.reviews[year], remarks: before,
     summary, change, affected, remarkChanges, warnings: review.issues.filter(checksCapacityOrRequests) }
   return {

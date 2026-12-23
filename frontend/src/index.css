@@ -422,7 +422,6 @@
 .draft-edited-label, .draft-finish-note { color: var(--color-muted); font-size: .75rem; }
 .draft-regenerate-note { margin: 0 1.5rem .75rem; padding: 0; line-height: 1.5; }
 .draft-posting-cell, .draft-static-destination .posting-value { position: relative; }
-.schedule:has(.draft-block-slot[colspan="1"]) table { min-width: 1200px; }
 .draft-block-slot { position: relative; }
 [data-previewing="true"] .draft-posting-cell:not(:has(.loa)) { opacity: 0; }
 [data-previewing="true"] .draft-static-destination .posting-value { z-index: 2; }

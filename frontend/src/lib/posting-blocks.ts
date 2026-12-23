@@ -1,5 +1,5 @@
-import { postingRemarkKey, type Resident } from './workbook.ts'
-import type { HistoryEntry } from './history-review.ts'
+import { postingRemarkKey, sameSource, type Resident, type Source } from './workbook.ts'
+import type { CatalogueEntry, HistoryEntry } from './history-review.ts'
 import { resolvedCatalogueTarget } from './history-review.ts'
 
 export type PostingBlock = Resident['postings']
@@ -33,20 +33,27 @@ export function postingHistoryEntry(posting: Resident['postings'][number], entri
     }))
 }
 
-export function postingDisplay(block: PostingBlock, mode: PostingLabelMode = DEFAULT_POSTING_LABEL_MODE, entries: HistoryEntry[] = []) {
+export function postingDisplay(block: PostingBlock, mode: PostingLabelMode = DEFAULT_POSTING_LABEL_MODE, entries: HistoryEntry[] = [], catalogue?: CatalogueEntry[]): {
+  label: string; catalogueSource?: Source; canonical: boolean; unresolvedDraft?: boolean; markers: string[]
+} {
   if (block[0].unresolvedDraft) return { label: 'Unresolved', canonical: false, unresolvedDraft: true, markers: [] as string[] }
   const status = block[0].status
   if (status === 'requirements_completed') return { label: 'Requirements completed', canonical: false, markers: [] as string[] }
   const original = status === 'loa' ? 'LOA' : status === 'blank' ? 'Unallocated' : block[0].value || 'Unallocated'
   if (block.every((posting) => posting.draft)) return { label: original, catalogueSource: block[0].draftSource, canonical: true, markers: block[0].draftCategory === 'elective' ? ['Elective'] : [] as string[] }
   if (mode === 'original' || status !== 'posting') return { label: original, canonical: false, markers: [] as string[] }
+  const manualOffering = block.find(posting => posting.manual_offering)?.manual_offering ?? undefined
   const targets = block.map((posting) => {
+    if (posting.manual_custom) return null
     const entry = postingHistoryEntry(posting, entries)
-    return entry ? resolvedCatalogueTarget(entry.review) : null
+    const target = entry ? resolvedCatalogueTarget(entry.review) : null
+    const offering = posting.manual_offering
+    if (!offering || (target && sameSource(offering, target.source) && offering.column === target.source.column)) return target
+    return catalogue?.find(item => sameSource(offering, item.source) && offering.column === item.source.column)
   })
   const target = targets[0]
   if (!target || targets.some((candidate) => candidate?.key !== target.key || candidate.signature !== target.signature)) {
-    return { label: original, canonical: false, markers: [] as string[] }
+    return { label: original, ...(manualOffering ? { catalogueSource: manualOffering } : {}), canonical: false, markers: [] as string[] }
   }
   const markers = []
   if (target.category === 'elective') markers.push('Elective')

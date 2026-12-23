@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyDraftLoa, movePostingRemarks, draftBaseline, draftBlockUndoTarget, draftUndoHistory, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit, undoMixedDraftStep, verifyDraftLoa } from '../src/lib/draft-edit-history.ts'
 import { detachDraftRemarks, parseSession, sessionWriter } from '../src/lib/workbook-session.ts'
-import { describeManualEdit, manualUndoHistory, recordManualEdit, recoverManualUndo, undoEarlierManualEdit, undoManualEdit } from '../src/lib/manual-schedule.ts'
+import { clearManualUndoRemarks, describeManualEdit, manualUndoHistory, rangeRemarkEdit, recordManualEdit, recoverManualUndo, undoEarlierManualEdit, undoManualEdit } from '../src/lib/manual-schedule.ts'
 import type { ManualReview } from '../src/lib/manual-schedule.ts'
 import type { WorkbookSession } from '../src/lib/workbook-session.ts'
 import type { DraftChange, DraftChangeIssue, DraftSchedule } from '../src/lib/draft-schedule.ts'
@@ -96,6 +96,43 @@ test('restores and consumes uploaded undo only for the selected year, including 
   assert.deepEqual(second.remarks, { Latest: { '2:2027-07': 'Keep this note' } })
   assert.equal(undoManualEdit(second.manual, 2026, 'Old', second.remarks), null)
   assert.equal(parseSession(structuredClone(session()))!.manual, undefined)
+})
+
+test('expanding or shifting a range respects distinct notes and does not copy an excluded note', () => {
+  const [jul, aug, sep, oct] = ['2027-07', '2027-08', '2027-09', '2027-10']
+  const notes = { [jul]: 'Earlier note', [sep]: 'Original note' }
+  const stored = (month: string) => notes[month]
+  const renamed = { [sep]: 'Edited original note' }
+  assert.deepEqual(rangeRemarkEdit(jul, oct, sep, true, stored, renamed),
+    { month: jul, text: 'Earlier note', updates: renamed })
+  assert.deepEqual(rangeRemarkEdit(aug, oct, sep, true, stored, renamed),
+    { month: sep, text: 'Edited original note', updates: { [aug]: 'Edited original note', [sep]: '' } })
+  assert.deepEqual(rangeRemarkEdit(oct, oct, sep, true, stored, {}), { month: oct, text: '', updates: {} })
+  const typed = { ...renamed, [aug]: 'New start note' }
+  assert.deepEqual(rangeRemarkEdit(aug, oct, sep, false, stored, typed),
+    { month: aug, text: 'New start note', updates: typed })
+})
+
+test('generation clears only the regenerated year’s remark snapshots and later Undo cannot resurrect them', () => {
+  const manual = { corrections: {}, reviews: {}, undo: {
+    2026: [{ remarks: { '2:2026-07': 'Earlier note' } }],
+    2027: [{ remarks: { '2:2027-07': 'Cleared note' }, remarkChanges: { '2:2027-07': null } }],
+  } }
+  const cleared = clearManualUndoRemarks(manual, 2027)
+  const restored = undoManualEdit(cleared, 2027, 'Latest', { Old: { '2:2026-07': 'Earlier note' } })!
+  assert.deepEqual(restored.remarks, { Old: { '2:2026-07': 'Earlier note' } })
+  assert.deepEqual(restored.manual.undo?.[2026], manual.undo[2026])
+})
+
+test('reopening a generated LOA and its restoration retains posting remark undo even at the original assignments', () => {
+  const { saved } = draftHistoryFixture()
+  const original = saved.draft!.data
+  const leave = applyDraftLoa(saved.draft!, { kind: 'loa', resident, start: july, from_month: july, through: july }).data
+  saved.draft = { ...saved.draft!, data: { ...original, status: 'edited', manual_edits: true }, undo: [original, leave], undoChanges: [null, null],
+    undoRemarks: { 0: { sheet: 'Latest', remarks: {} }, 1: { sheet: 'Latest', remarks: { [`2:${july}`]: 'Leave note' } } } }
+  const restored = parseSession(structuredClone(saved))!.draft!
+  assert.deepEqual(restored.undo, [original, leave])
+  assert.deepEqual(restored.undoRemarks, saved.draft.undoRemarks)
 })
 
 test('targeted uploaded Undo replays independent history and keeps its remarks across refresh', async () => {
