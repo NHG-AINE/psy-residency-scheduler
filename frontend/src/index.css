@@ -95,6 +95,7 @@
   .schedule { --schedule-cell-padding-block: 12px; max-height: 65vh; overflow: auto; }
   .schedule-skeleton { overflow: hidden; }
   .schedule table { table-layout: fixed; min-width: 760px; }
+  .schedule > table > tbody::before { content: ''; display: table-row; height: 8px; }
   .schedule .resident-column { width: 180px; }
   .schedule th, .schedule td { min-width: 0; padding: var(--schedule-cell-padding-block) 4px; }
   .schedule thead th { position: sticky; top: 0; z-index: 20; white-space: nowrap; }
