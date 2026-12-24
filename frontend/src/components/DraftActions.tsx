@@ -99,7 +99,7 @@ export default function DraftActions({ state, workbook, exportSummary, yearLabel
   const exportMenu = <ExportMenu exportSummary={exportSummary} latestYear={latestYear} hasDraft={!!state.draft} includeDraft={includeDraft}
     disabled={state.pending || !!state.savedResult?.pendingLoa || checkingUndo || loading} exporting={exporting} onExport={onExport}
     buttonRef={state.draft ? primary : exportButton} />
-  const undoButton = <button type="button" className="button button-secondary" disabled={unavailable || !state.canUndo}
+  const undoButton = state.canUndo && <button type="button" className="button button-secondary" disabled={unavailable}
     data-draft-undo onClick={onUndo}>Undo last change</button>
   return <div className={state.busy ? 'draft-actions is-generating' : 'draft-actions'} ref={actions}>
     <dialog ref={warning} className="draft-block-editor" aria-labelledby="warning-title" aria-describedby="warning-body">
