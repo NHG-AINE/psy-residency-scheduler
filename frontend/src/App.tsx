@@ -746,8 +746,8 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
     }}>
     {scheduleBusy ? <Skeleton /> : !residents.length ? emptyState : <ScheduleGrid suppressTooltip={!!(editor || editing.move || editing.released || editing.returning || checkingUndo || undo)}><table>
       <caption className="sr-only">{draft ? 'Draft' : 'Imported'} schedule for July {workbook.target_year} to June {workbook.target_year + 1}.</caption>
-      <colgroup><col className="resident-column" />{workbook.months.map((month) => <col key={month.month} />)}</colgroup>
-      <thead><tr><th scope="col">Resident</th>{workbook.months.map((month) => {
+      <colgroup><col className="resident-column" /><col className="resident-gutter" />{workbook.months.map((month) => <col key={month.month} />)}</colgroup>
+      <thead><tr><th scope="col">Resident</th><th aria-hidden="true" />{workbook.months.map((month) => {
         const label = monthLabel(month.month)
         const [name, year] = label.split(' ')
         return <th scope="col" key={month.month} title={sourceLabel(month.source)} aria-label={label}>
@@ -803,6 +803,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
               return count > 0 && <RequestDetails className={`request-count ${status}`} key={status} name={show(resident.name)} rows={rows.filter((row) => row.status === status)} hint={`${count} ${label} - click for details`}>{count} {label}</RequestDetails>
             })}</div>}
           </th>
+          <td aria-hidden="true" />
           {blocks.map((block) => {
             const status = block[0].status
             const display = postingDisplay(block, 'catalogue', resolution?.entries, resolution?.catalogue)
