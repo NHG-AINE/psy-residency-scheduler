@@ -12,9 +12,11 @@ export function revealElement(target: HTMLElement, onlyIfClipped = false) {
   return scrollToPosition(window.scrollY + rect.top - offset)
 }
 
-export function scrollToPosition(top: number, onComplete?: () => void) {
+export function scrollToPosition(top: number, onComplete?: () => void, resetScroll?: HTMLElement) {
   const end = clamp(top, document.documentElement.scrollHeight - window.innerHeight)
-  return scrollTogether([{ start: window.scrollY, end, apply: (top) => window.scrollTo({ top, behavior: 'instant' }) }], onComplete)
+  const positions = [{ start: window.scrollY, end, apply: (top: number) => window.scrollTo({ top, behavior: 'instant' }) }]
+  if (resetScroll) positions.push({ start: resetScroll.scrollTop, end: 0, apply: top => resetScroll.scrollTo({ top, behavior: 'instant' }) })
+  return scrollTogether(positions, onComplete)
 }
 
 function clamp(value: number, max: number) {

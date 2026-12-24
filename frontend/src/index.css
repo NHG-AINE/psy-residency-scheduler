@@ -296,6 +296,12 @@
 }
 .scroll-to-top button:active { transform: scale(0.96); background: var(--color-surface-strong); transition-duration: 80ms; }
 .scroll-to-top button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 4px; }
+.schedule-scroll-to-top button { width: 46px; height: 46px; padding: 0; background: var(--color-primary); color: white; border-color: var(--color-primary); box-shadow: 0 3px 12px #29252424; }
+.schedule-scroll-to-top button:is(:hover, :active) { background: var(--color-ink); border-color: var(--color-ink); }
+.schedule-scroll-to-top svg { width: 22px; height: 22px; stroke-width: 1.75; }
+@media (max-width: 540px) {
+  .draft-history:not([hidden], :has(.draft-history-reopen)) ~ .schedule-scroll-to-top { display: none; }
+}
 @media (max-width: 520px) { .scroll-to-top { right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion: reduce) {
   .scroll-to-top, .scroll-to-top.is-visible { transform: none; transition: opacity 100ms ease-out, visibility 0s 100ms; }

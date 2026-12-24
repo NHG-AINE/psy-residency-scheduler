@@ -925,6 +925,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
       {!loading && <MonthlyBreakdown key={year} workbook={workbook} draft={draft} {...breakdownFilters} matchesPosting={matchesPosting}
         entries={resolution?.entries || []} completions={resolution?.completed_months} />}
     </div>
+    {!scheduleBusy && !editor && <ScrollToTop schedule={schedule} />}
   </>
 }
 
