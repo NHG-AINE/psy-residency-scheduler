@@ -37,10 +37,9 @@ export default function ScrollToTop({ schedule }: { schedule?: ScheduleRef }) {
     cancelScroll.current = scrollToPosition(0, undefined, scheduleTable(schedule))
   }
 
-  return <div className={`scroll-to-top${schedule ? ' schedule-scroll-to-top' : ''}${visible ? ' is-visible' : ''}`} inert={!visible}>
+  return <div className={`scroll-to-top${visible ? ' is-visible' : ''}`} inert={!visible}>
     <button type="button" aria-label="Scroll to top" onClick={goToTop}>
       <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 16V4M4.5 9.5 10 4l5.5 5.5" /></svg>
-      {!schedule && <span>Top</span>}
     </button>
   </div>
 }
