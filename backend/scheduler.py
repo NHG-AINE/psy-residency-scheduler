@@ -11,7 +11,10 @@ from threading import Event, Thread
 from ortools.sat.python import cp_model
 
 if __package__:
-    from .request_preferences import resolve_requests, add_request_objective, unmet_request_reason, placement_fulfils_request, requests_need_r5_split, grouped_request_outcomes
+    from .request_preferences import (
+        resolve_requests, add_request_objective, unmet_request_reason, placement_fulfils_request,
+        requests_need_r5_split, grouped_request_outcomes, request_placement_details,
+    )
     from .cluster_coverage import CLUSTERS, cluster_coverage
     from .rules import r1_rules, r2_rules, r3_rules, r4_rules, r5_rules
     from .history_review import evaluate_review
@@ -20,7 +23,10 @@ if __package__:
     from .scheduler_inputs import prepare_scheduler_inputs
     from .workbook_import import normalized_label, recorded_years
 else:
-    from request_preferences import resolve_requests, add_request_objective, unmet_request_reason, placement_fulfils_request, requests_need_r5_split, grouped_request_outcomes
+    from request_preferences import (
+        resolve_requests, add_request_objective, unmet_request_reason, placement_fulfils_request,
+        requests_need_r5_split, grouped_request_outcomes, request_placement_details,
+    )
     from cluster_coverage import CLUSTERS, cluster_coverage
     from rules import r1_rules, r2_rules, r3_rules, r4_rules, r5_rules
     from history_review import evaluate_review
@@ -1709,6 +1715,7 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
         if leave_by_person and "resident_requests" in priorities:
             result["preference_scores"]["resident_requests"] = add_request_objective(
                 None, request_outcomes, active_placements, solver.value)
+    dates = [month['month'] for month in prepared['planning_months']]
     for i, person in enumerate(selected):
         choice = next(choice for j, choice in enumerate(candidates[i]) if solver.boolean_value(variables[i][j]))
         choice = deepcopy(choice)
@@ -1761,34 +1768,14 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
                     if outcome['status'] == 'not_met':
                         outcome['reason_code'], outcome['reason'] = unmet_request_reason(
                             person, outcome, placements[i], options, stages, edited=fixed is not None)
-                matching = [p for p in chosen if p['option']['requirement_id'] == outcome['requirement_id'] and p['months']]
-                if not matching and outcome['requirement_id'] in {*r5_rules.COMBINED['credits'], r5_rules.COMBINED['id']}:
-                    alternatives = (set(r5_rules.COMBINED['credits']) if outcome['requirement_id'] == r5_rules.COMBINED['id']
-                                    else {r5_rules.COMBINED['id']})
-                    matching = [p for p in chosen if p['option']['requirement_id'] in alternatives and p['months']]
-                outcome['assigned'] = [
-                    {'label': p['option']['label'],
-                     'months': [prepared['planning_months'][m]['month'] for m in p['months']]}
-                    for p in matching]
-                # Display overlap uses the requested calendar window, even when
-                # that window contains no valid start for the training block.
-                requested_months = outcome['period_months']
-                replacement = (outcome['status'] == 'not_met' and len(matching) == 1
-                               and any(m in requested_months for m in matching[0]['months']))
-                outcome['replacement_months'] = ([prepared['planning_months'][m]['month']
-                                                   for m in matching[0]['months']] if replacement else [])
+                outcome.update(request_placement_details(outcome, chosen, dates))
                 if leave and outcome['status'] == 'not_met':
                     missed = [m for p in original_placements if placement_fulfils_request(p, outcome)
                               for m in p['months'] if m in leave]
                     if missed:
-                        outcome['replacement_months'].extend(prepared['planning_months'][m]['month'] for m in missed)
+                        outcome['replacement_months'].extend(dates[m] for m in missed)
                         outcome['reason_code'] = 'manual_leave'
                         outcome['reason'] = 'LOA interrupts the requested posting.'
-                outcome['matched_months'] = [
-                    prepared['planning_months'][m]['month'] for p in matching
-                    if outcome['status'] == 'met'
-                    and placement_fulfils_request(p, outcome)
-                    for m in p['months']]
 
         for outcome in outcomes:
             if 'duplicate_of' in outcome:

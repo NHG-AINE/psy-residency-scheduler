@@ -6,13 +6,13 @@ from math import lcm
 if __package__:
     from .workbook_import import normalized_posting_label
     from .rules.r2_rules import partial_posting_identity
-    from .rules.r5_rules import R5_CORES, R5_ELECTIVE, elective_durations, history_continuations
+    from .rules.r5_rules import COMBINED, R5_CORES, R5_ELECTIVE, elective_durations, history_continuations
     from .programme_requirements import additional_r5_credit
     from .rules.r4_rules import completed_r1_inpatient_at_imh
 else:
     from workbook_import import normalized_posting_label
     from rules.r2_rules import partial_posting_identity
-    from rules.r5_rules import R5_CORES, R5_ELECTIVE, elective_durations, history_continuations
+    from rules.r5_rules import COMBINED, R5_CORES, R5_ELECTIVE, elective_durations, history_continuations
     from programme_requirements import additional_r5_credit
     from rules.r4_rules import completed_r1_inpatient_at_imh
 
@@ -170,6 +170,23 @@ def placement_fulfils_request(placement, request):
         return len(months) == request['duration'] and not placement.get('remaining') and months == request['period_months']
     duration = placement.get('block_duration')
     return duration is None or duration in _request_durations(option, request.get('duration', duration))
+
+
+def request_placement_details(request, placements, dates):
+    """Describe the placements relevant to a resolved request outcome."""
+    key = request['requirement_id']
+    matching = [p for p in placements if p['months'] and p['option']['requirement_id'] == key]
+    if not matching and key in {*COMBINED['credits'], COMBINED['id']}:
+        alternatives = COMBINED['credits'] if key == COMBINED['id'] else (COMBINED['id'],)
+        matching = [p for p in placements if p['months'] and p['option']['requirement_id'] in alternatives]
+    assigned = [{'label': p['option']['label'], 'months': [dates[m] for m in p['months']]} for p in matching]
+    matched = [dates[m] for p in matching
+               if request['status'] == 'met' and placement_fulfils_request(p, request) for m in p['months']]
+    # Overlap uses the requested calendar window, even when it has no valid start.
+    replacement = (request['status'] == 'not_met' and len(matching) == 1
+                   and any(m in request['period_months'] for m in matching[0]['months']))
+    return {'assigned': assigned, 'matched_months': matched,
+            'replacement_months': assigned[0]['months'].copy() if replacement else []}
 
 
 def request_groups(rows):
