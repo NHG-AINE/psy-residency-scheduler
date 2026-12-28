@@ -21,9 +21,7 @@ export default function ResidentHistory({ histories, residentSource }: { histori
             const label = first.status === 'loa' ? 'LOA' : first.status === 'blank' ? 'No entry' : first.value
             return <tr key={periodIndex}>
               <td>{monthLabel(first.month)}{last && ` – ${monthLabel(last.month)}`}</td>
-              <th scope="row" className="history-posting">
-                {first.status === 'loa' ? <span className="posting-value loa">{label}</span> : label}
-              </th>
+              <th scope="row" className="history-posting">{label}</th>
               <td>{continuation.length + 1}</td>
             </tr>
           })}
