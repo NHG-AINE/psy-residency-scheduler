@@ -49,7 +49,6 @@ test('Requirements groups tables by year, highlights missing months and shows pe
     assert.match(noHistory, /No safely matched history before this planning period/)
     assert.doesNotMatch(noHistory, /Unknown/)
     assert.match(noHistory, /General Medicine.*?<td>4<\/td><td>0<\/td><td class="requirement-missing">4<\/td>/)
-    assert.match(noHistory, /General Medicine/)
     assert.match(noHistory, /Alternative: combined route/)
     assert.doesNotMatch(noHistory, /Pending records|Show pending records|Open historical posting warnings/)
     const unsafe = person(); unsafe.identity_safe = false; unsafe.warnings = ['unsafe_identity']
