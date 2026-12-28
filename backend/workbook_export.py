@@ -11,10 +11,10 @@ from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string, get_column_letter
 
 if __package__:
-    from .request_preferences import MONTHS
+    from .request_preferences import parse_request_period
     from .workbook_import import POSTING_REMARK, REMARK_START, REMARK_END, WorkbookError, header, month_number, normalized_posting_label, parse_workbook, posting_catalogue
 else:
-    from request_preferences import MONTHS
+    from request_preferences import parse_request_period
     from workbook_import import POSTING_REMARK, REMARK_START, REMARK_END, WorkbookError, header, month_number, normalized_posting_label, parse_workbook, posting_catalogue
 
 MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
@@ -138,19 +138,9 @@ def _month_ranges(months):
 
 
 def _requested_window(period):
-    match = re.fullmatch(r'([A-Za-z]+)(?:\s+([0-9]{4}))?(?:\s*[-–]\s*([A-Za-z]+)\s+([0-9]{4}))?', period)
-    if not match:
-        return None
-    first, first_year, last, last_year = match.groups()
-    start_month = MONTHS.get(first.lower())
-    end_month = MONTHS.get((last or first).lower())
-    start_year = int(first_year or last_year or 0)
-    end_year = int(last_year or first_year or 0)
-    if not (start_month and end_month and start_year and end_year):
-        return None
-    start = start_year * 12 + start_month - 1
-    end = end_year * 12 + end_month - 1
-    return (start, end) if start <= end else None
+    bounds = parse_request_period(period, for_display=True)
+    if bounds is not None:
+        return month_number(bounds[0]), month_number(bounds[1])
 
 
 def _requested_timing(row, *, in_sentence=False):
@@ -159,7 +149,7 @@ def _requested_timing(row, *, in_sentence=False):
     label = period if period.strip() else 'Any time in planning year'
     window = None
     if row.get('reason') != 'Period is unclear or outside the planning year':
-        window = _requested_window(period.strip())
+        window = _requested_window(period)
     if window:
         start, end = window
         label = _format_month_range(start, end)
@@ -176,7 +166,7 @@ def _requested_timing(row, *, in_sentence=False):
 def _missed_months(option, months):
     if option.get('status') in {'pending', 'met'}:
         return set()
-    window = _requested_window(str(option['request'].get('period') or '').strip())
+    window = _requested_window(str(option['request'].get('period') or ''))
     selected = months
     if window:
         selected = [m for m in months if window[0] <= month_number(m['month']) <= window[1]] or months

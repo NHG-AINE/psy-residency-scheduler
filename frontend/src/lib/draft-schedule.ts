@@ -11,6 +11,7 @@ export type RequestOutcome = {
   status: 'met' | 'not_met' | 'pending'; reason?: string | null; reason_code?: string; duplicate_of?: number
   alternatives?: RequestOutcome[]
   requested_months?: number
+  requested_window?: { start: string; end: string }
   requested_durations?: number[]
   assigned?: { label: string; months: string[] }[]; matched_months?: string[]; replacement_months?: string[]
   capacity?: CapacityRow[]

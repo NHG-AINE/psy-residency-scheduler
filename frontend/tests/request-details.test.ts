@@ -20,6 +20,7 @@ test('Request details render compact calendar ranges and keep meaningful duratio
       [outcome('Jul - Dec 2027', 3), 'Jul–Dec 2027 · 3 months'],
       [outcome('Jul - Dec 2027', 6, { requested_durations: [3, 6] }), 'Jul–Dec 2027 · 3 or 6 months'],
       [outcome('October 2027 – March 2028', 6), 'Oct 2027–Mar 2028'],
+      [outcome('Oct to Mar', 6, { requested_window: { start: '2027-10', end: '2028-03' } }), 'Oct 2027–Mar 2028'],
       [outcome('Jul – July 2027', 1), 'Jul 2027'],
       [outcome('July 2027', 1), 'Jul 2027'],
       [outcome(null, 6), 'Any time in planning year · 6 months'],

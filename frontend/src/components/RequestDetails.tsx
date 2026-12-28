@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { groupedCapacityRows, monthRanges } from '../lib/draft-schedule'
 import type { RequestOutcome } from '../lib/draft-schedule'
+import { monthIndex } from '../lib/workbook'
 import DetailsPopover from './DetailsPopover'
 
 const requestMonths = new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
@@ -15,7 +16,7 @@ function monthNumber(name: string) {
   return monthNames.findIndex((full) => lower === full || lower === full.slice(0, 3)) + 1
 }
 
-function requestedWindow(period: string) {
+function legacyRequestedWindow(period: string) {
   const match = /^([a-z]+)(?:\s+(\d{4}))?(?:\s*[-–]\s*([a-z]+)\s+(\d{4}))?$/i.exec(period)
   if (!match) return null
   const [, first, firstYear, last = first, lastYear = firstYear] = match
@@ -23,16 +24,22 @@ function requestedWindow(period: string) {
   const startMonth = monthNumber(first)
   const endMonth = monthNumber(last)
   if (!Number(startYear) || !Number(lastYear) || !startMonth || !endMonth) return null
-  const months = (Number(lastYear) - Number(startYear)) * 12 + endMonth - startMonth + 1
-  if (months < 1) return null
   const start = `${startYear}-${String(startMonth).padStart(2, '0')}`
   const end = `${lastYear}-${String(endMonth).padStart(2, '0')}`
-  return { label: formatRequestRange(start, end), months }
+  return start <= end ? { start, end } : null
+}
+
+function requestedWindow(row: RequestOutcome, period: string) {
+  if (row.reason === 'Period is unclear or outside the planning year') return null
+  const bounds = row.requested_window ?? legacyRequestedWindow(period)
+  if (!bounds) return null
+  const { start, end } = bounds
+  return { label: formatRequestRange(start, end), months: monthIndex(end) - monthIndex(start) + 1 }
 }
 
 function requestedTiming(row: RequestOutcome) {
   const period = String(row.request.period ?? '')
-  const window = row.reason === 'Period is unclear or outside the planning year' ? null : requestedWindow(period.trim())
+  const window = requestedWindow(row, period.trim())
   const label = window?.label ?? (period.trim() ? period : 'Any time in planning year')
   const durations = row.requested_durations?.length ? row.requested_durations : row.requested_months ? [row.requested_months] : []
   if (!durations.length || (durations.length === 1 && durations[0] === window?.months)) return label
