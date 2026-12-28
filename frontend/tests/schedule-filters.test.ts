@@ -44,7 +44,7 @@ test('department filters distinguish resolved assignments sharing a label and ex
   const month = '2027-07'
   const resident = { source, postings: [{ month, status: 'posting', value: label, source }] }
   const review = { entries: [{ sources: [source], months: resident.postings,
-    review: { status: 'reviewed', target: { source: core, category: 'core', label } } }] }
+    review: { status: 'automatic_match', target: { source: core, category: 'core', label } } }] }
   const draft = { status: 'edited', residents: [{ source, months: [
     { month, status: 'posting', label, target: { source: elective, category: 'elective' } },
   ] }] }

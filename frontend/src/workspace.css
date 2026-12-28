@@ -202,18 +202,16 @@
 .workspace-main { padding: calc(var(--header-height) + 24px) var(--gutter) 36px; }
 :root:has(.issues-page) { scrollbar-gutter: stable both-edges; }
 .issues-page { max-width: 960px; margin-inline: auto; }
-.issues-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+.issues-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 1.25rem; }
 .issues-header > .muted { margin-inline-start: auto; }
-.issues-heading .issue-badge { font-family: var(--font-sans); }
+.issue-panel + .issue-panel { margin-top: .75rem; }
+.issue-panel-count { margin-inline-start: auto; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.issue-panel > .review-content { border-top: 1px solid var(--color-hairline); }
 .workspace-main .schedule-toolbar { margin-bottom: 24px; padding: 0; }
 .workspace-main .schedule-toolbar:has(.draft-generate-controls) { align-items: flex-end; }
 .workspace-main .year-range { font-size: 36px; margin-right: 10px; }
 .workspace-main .year-navigation { flex-wrap: wrap; }
 .workspace-main .year-navigation .muted { margin-left: 6px; }
-.resident-views { display: flex; gap: 4px; }
-.resident-views a { display: grid; place-items: center; min-height: 40px; padding-inline: 12px; border-radius: 999px; font-size: 13px; }
-.resident-views a[aria-current] { background: var(--color-primary); color: white; }
-.resident-views a:not([aria-current]):hover { background: var(--color-hairline); }
 .workspace-main[aria-label="Residents"] > section { max-width: 68rem; margin-inline: auto; }
 .workspace-main .resident-directory .search-toolbar { padding-inline: 0; border-bottom: 0; }
 .resident-directory .search-field { max-width: 24rem; }
@@ -265,19 +263,21 @@
 .resident-requests .record:last-child { border-bottom: 0; }
 .resident-history { border: 1px solid var(--color-hairline); border-radius: .75rem; overflow: hidden; }
 .history-year + .history-year { border-top: 1px solid var(--color-hairline); }
-.history-year > summary {
+.disclosure-panel > summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: .75rem;
   min-height: 44px;
   padding: .5rem .875rem;
   list-style: none;
 }
-.history-year > summary::-webkit-details-marker { display: none; }
-.history-year > summary:hover { background: var(--color-surface-soft); }
-.history-year > summary:active { background: var(--color-surface-strong); }
-.history-year > summary:focus-visible { outline-offset: -2px; }
-.history-year > summary::after {
+.issue-panel > summary { min-height: 52px; padding-inline: 20px; font-size: 1rem; }
+.disclosure-panel > summary::-webkit-details-marker { display: none; }
+.disclosure-panel > summary:hover { background: var(--color-surface-soft); }
+.disclosure-panel > summary:active { background: var(--color-surface-strong); }
+.disclosure-panel > summary:focus-visible { outline-offset: -2px; }
+.disclosure-panel > summary::after {
   content: '';
   flex: 0 0 .5rem;
   height: .5rem;
@@ -285,7 +285,7 @@
   border-width: 0 1.5px 1.5px 0;
   transform: translateY(-2px) rotate(45deg);
 }
-.history-year[open] > summary::after { transform: translateY(2px) rotate(225deg); }
+.disclosure-panel[open] > summary::after { transform: translateY(2px) rotate(225deg); }
 .resident-history-table { table-layout: fixed; border-top: 1px solid var(--color-hairline); }
 .resident-history-table :is(td, th) { padding: .625rem .875rem; overflow-wrap: anywhere; }
 .resident-history-table thead th:first-child { width: 30%; }
@@ -295,15 +295,15 @@
 .history-posting .posting-value { display: inline-block; width: auto; min-height: 0; padding: .125rem .375rem; }
 .history-remarks { color: var(--color-muted); }
 @media (prefers-reduced-motion: no-preference) {
-  .history-year > summary::after { transition: transform 200ms ease-in-out; }
+  .disclosure-panel > summary::after { transition: transform 200ms ease-in-out; }
   @supports (interpolate-size: allow-keywords) and selector(::details-content) {
-    .history-year { interpolate-size: allow-keywords; }
-    .history-year::details-content {
+    .disclosure-panel { interpolate-size: allow-keywords; }
+    .disclosure-panel::details-content {
       block-size: 0;
       overflow: clip;
       transition: block-size 240ms cubic-bezier(.4, 0, .2, 1), content-visibility 240ms allow-discrete;
     }
-    .history-year[open]::details-content { block-size: auto; }
+    .disclosure-panel[open]::details-content { block-size: auto; }
   }
 }
 @media (max-width: 640px) {
@@ -389,5 +389,5 @@
   .workspace-main .schedule-toolbar .button:not(.year-arrow) { padding-inline: 12px; }
 }
 @media (pointer: coarse), (max-width: 800px) {
-  .clear-filters, .glass-nav a, .resident-views a { min-height: 44px; }
+  .clear-filters, .glass-nav a { min-height: 44px; }
 }

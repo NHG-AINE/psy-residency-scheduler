@@ -8,7 +8,7 @@ export type Resident = {
   remarks: string | null; source: Source
   is_intake_placeholder?: boolean; slot_id?: string
   match_status?: 'matched' | 'unmatched' | 'ambiguous'; matched_resident_source?: Source | null
-  postings: { month: string; value: string | null; status: 'posting' | 'loa' | 'blank' | 'requirements_completed'; source: Source; draft?: true; unresolvedDraft?: true; draftSource?: Source; draftCategory?: 'core' | 'elective'; draftBlockStart?: string; manual_offering?: Source | null; manual_custom?: boolean }[]
+  postings: { month: string; value: string | null; status: 'posting' | 'loa' | 'blank' | 'requirements_completed'; source: Source; catalogue_match?: { status: string; reasons: string[] }; draft?: true; unresolvedDraft?: true; draftSource?: Source; draftCategory?: 'core' | 'elective'; draftBlockStart?: string; manual_offering?: Source | null; manual_custom?: boolean }[]
 }
 export type Request = {
   name: string | null; mcr: string | null; email: string | null; intake: string | null
@@ -108,17 +108,6 @@ const monthFormatter = new Intl.DateTimeFormat('en-SG', { month: 'short', year: 
 
 export function monthLabel(month: string): string {
   return monthFormatter.format(new Date(`${month}-01T00:00:00Z`))
-}
-
-export function groupIssuePostings(issue: ImportIssue): { value: string; sources: Source[] }[] {
-  const groups = new Map<string, Source[]>()
-  issue.values?.forEach((value, index) => {
-    const sources = groups.get(value) || []
-    const source = issue.sources?.[index] || issue.source
-    if (!sources.some((existing) => existing.sheet === source.sheet && existing.row === source.row && existing.column === source.column)) sources.push(source)
-    groups.set(value, sources)
-  })
-  return Array.from(groups, ([value, sources]) => ({ value, sources }))
 }
 
 type PostingReference = { department?: string | null; residency_year: string | null; posting?: string | null; elective?: string; institution?: string }

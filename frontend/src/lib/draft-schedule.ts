@@ -3,7 +3,7 @@ import { sameSource, sourceLabel, monthLabel } from './workbook.ts'
 import type { PostingRemarks, Resident, Source, Workbook } from './workbook.ts'
 import { reasonLabel, resolvedCatalogueTarget } from './history-review.ts'
 import { postingHistoryEntry } from './posting-blocks.ts'
-import type { HistoryEntry, RecordedCompletion, ReviewStore } from './history-review.ts'
+import type { HistoryEntry, RecordedCompletion } from './history-review.ts'
 import type { SavedDraft } from './workbook-session.ts'
 
 export type RequestOutcome = {
@@ -299,10 +299,10 @@ export async function finishDraft(token: string, signal: AbortSignal): Promise<v
   if (!response.ok) throw new Error('Could not use the current draft. Check the connection and retry.')
 }
 
-export async function generateDraft(workbook: Workbook, store: ReviewStore, signal: AbortSignal, token?: string, maxSeconds = DEFAULT_SEARCH_SECONDS): Promise<DraftSchedule> {
+export async function generateDraft(workbook: Workbook, signal: AbortSignal, token?: string, maxSeconds = DEFAULT_SEARCH_SECONDS): Promise<DraftSchedule> {
   let response: Response
   try {
-    response = await apiFetch(token ? `/api/draft?token=${encodeURIComponent(token)}` : '/api/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workbook, store, max_seconds: maxSeconds }), signal: AbortSignal.any([signal, AbortSignal.timeout(maxSeconds * 1000 + DRAFT_REQUEST_OVERHEAD_MS)]) })
+    response = await apiFetch(token ? `/api/draft?token=${encodeURIComponent(token)}` : '/api/draft', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ workbook, max_seconds: maxSeconds }), signal: AbortSignal.any([signal, AbortSignal.timeout(maxSeconds * 1000 + DRAFT_REQUEST_OVERHEAD_MS)]) })
   } catch (error) {
     if (error instanceof DOMException && error.name === 'TimeoutError') throw new Error('Draft generation timed out. Check the connection and retry.')
     throw new Error('Could not reach the backend to generate a draft. Check the connection and retry.')
@@ -316,13 +316,13 @@ export async function generateDraft(workbook: Workbook, store: ReviewStore, sign
   return data as DraftSchedule
 }
 
-export async function validateDraftChange(workbook: Workbook, store: ReviewStore, draft: DraftSchedule, change: DraftChange,
+export async function validateDraftChange(workbook: Workbook, draft: DraftSchedule, change: DraftChange,
   signal: AbortSignal, original?: DraftSchedule | null): Promise<DraftChangeResult> {
   async function check(baseline?: DraftSchedule) {
     const baseline_residents = baseline?.residents.map(({ source, route, months, carryforward }) => ({ source, route, months, carryforward }))
     const response = await apiFetch('/api/draft/validate-change', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workbook, store, draft, change, baseline_residents }),
+      body: JSON.stringify({ workbook, draft, change, baseline_residents }),
       signal: AbortSignal.any([signal, AbortSignal.timeout(baseline ? 60_000 : 40_000)]),
     })
     return { response, data: await response.json().catch(() => null) }

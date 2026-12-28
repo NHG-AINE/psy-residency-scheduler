@@ -3,8 +3,8 @@ export const views = [...primaryViews, 'History review', 'Issues', 'Workbook'] a
 export type View = typeof views[number]
 
 export function primaryView(view: View) {
-  if (view === 'Issues' || view === 'Workbook') return undefined
-  return view === 'History review' ? 'Residents' : view
+  if (view === 'Issues' || view === 'History review' || view === 'Workbook') return undefined
+  return view
 }
 
 const slug = (view: View) => view.toLowerCase().replaceAll(' ', '-')

@@ -2,11 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pageUrl, primaryView, readView, workspaceNavigation } from '../src/lib/navigation.ts'
 
-test('history links select Residents and workbook issues leave the primary navigation unselected', () => {
-  for (const path of ['/history-review', '/?view=history-review']) {
-    assert.equal(primaryView(readView('https://example.org' + path)), 'Residents')
-  }
-  for (const path of ['/issues', '/?view=issues']) {
+test('history review and issues links leave the primary navigation unselected', () => {
+  for (const path of ['/history-review', '/?view=history-review', '/issues', '/?view=issues']) {
     assert.equal(primaryView(readView('https://example.org' + path)), undefined)
   }
 })

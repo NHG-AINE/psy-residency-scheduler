@@ -12,7 +12,7 @@ test('history review explains hosting size errors and preserves backend guidance
     Response.json({ detail: 'Workbook exceeds the decoded limit.' }, { status: 413 }),
   ]
   t.mock.method(globalThis, 'fetch', async () => responses.shift())
-  const review = () => evaluateHistory({} as Workbook, { version: 1, decisions: [] })
+  const review = () => evaluateHistory({} as Workbook)
   await assert.rejects(review, /too large.*smaller/i)
   await assert.rejects(review, /too large.*smaller/i)
   await assert.rejects(review, /decoded limit/i)

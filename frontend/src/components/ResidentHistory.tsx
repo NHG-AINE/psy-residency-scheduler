@@ -10,7 +10,7 @@ export default function ResidentHistory({ histories, residentSource }: { histori
   if (!matched.length) return <p className="muted">No matching history.</p>
 
   return <div className="resident-history">
-    {matched.map(({ year, sheet, residents }) => <details className="history-year" key={sheet}>
+    {matched.map(({ year, sheet, residents }) => <details className="history-year disclosure-panel" key={sheet}>
       <summary>{year}–{year + 1}</summary>
       <table className="resident-history-table">
         <caption className="sr-only">Posting history for {year}–{year + 1}</caption>

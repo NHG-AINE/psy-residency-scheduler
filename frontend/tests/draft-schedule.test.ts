@@ -116,31 +116,30 @@ test('generated intake slots match only their synthetic identity and blockers re
   assert.equal(label.split('Schedule').length - 1, 1, 'repeated cell sources collapse to one row reference')
 })
 
-test('draft request sends the original workbook, saved decisions and cancellation signal and reports backend failures', async (context) => {
+test('draft request sends the original workbook and cancellation signal and reports backend failures', async (context) => {
   const controller = new AbortController()
   const workbook = { target_year: 2028 } as Workbook
-  const store = { version: 1 as const, decisions: [] }
   context.mock.method(globalThis, 'fetch', async (url: string, options: RequestInit) => {
     assert.equal(url, '/api/draft')
-    assert.deepEqual(JSON.parse(String(options.body)), { workbook, store, max_seconds: 600 })
+    assert.deepEqual(JSON.parse(String(options.body)), { workbook, max_seconds: 600 })
     assert.ok(options.signal instanceof AbortSignal)
     controller.abort()
     assert.equal(options.signal.aborted, true)
     return new Response(JSON.stringify(draft))
   })
   const timeout = context.mock.method(AbortSignal, 'timeout', () => new AbortController().signal)
-  assert.deepEqual(await generateDraft(workbook, store, controller.signal), draft)
+  assert.deepEqual(await generateDraft(workbook, controller.signal), draft)
   assert.equal(timeout.mock.calls[0].arguments[0], 660_000)
   context.mock.method(globalThis, 'fetch', async (_url: string, options: RequestInit) => {
     assert.equal(JSON.parse(String(options.body)).max_seconds, 121)
     return new Response(JSON.stringify({ detail: 'Review inputs first.' }), { status: 422 })
   })
-  await assert.rejects(generateDraft(workbook, store, controller.signal, undefined, 121), /Review inputs first/)
+  await assert.rejects(generateDraft(workbook, controller.signal, undefined, 121), /Review inputs first/)
   assert.equal(timeout.mock.calls[1].arguments[0], 181_000)
   context.mock.method(globalThis, 'fetch', async () => new Response('invalid json'))
-  await assert.rejects(generateDraft(workbook, store, controller.signal), /Draft generation failed/)
+  await assert.rejects(generateDraft(workbook, controller.signal), /Draft generation failed/)
   context.mock.method(globalThis, 'fetch', async () => new Response('Too Many Requests', { status: 429 }))
-  await assert.rejects(generateDraft(workbook, store, new AbortController().signal, 'token'), /generate a draft.*minute/)
+  await assert.rejects(generateDraft(workbook, new AbortController().signal, 'token'), /generate a draft.*minute/)
 })
 
 
@@ -200,7 +199,7 @@ test('unresolved labels sort last by readable reason groups, excluding LOA, blan
   assert.deepEqual(groupDraftResidents(people, null, entries), [2, 3, 1, 4, 5, 0].map((index) => people[index]))
   const generated = { ...draft, residents: [{ ...draft.residents[0], source: people[0].source, route: 'SGH' }] }
   assert.equal(groupDraftResidents(people, generated, entries)[0], people[0])
-  entries[0].review = { ...entries[0].review, status: 'reviewed', target: { key: 'confirmed' } as NonNullable<HistoryEntry['review']['target']> }
+  entries[0].review = { ...entries[0].review, status: 'automatic_match', target: { key: 'confirmed' } as NonNullable<HistoryEntry['review']['target']> }
   assert.equal(groupDraftResidents(people, null, entries)[0], people[0])
 })
 
@@ -602,7 +601,7 @@ test('capacity review groups exact postings and only merges consecutive months w
 })
 
 test('failed regeneration leaves the saved draft and its timing available until a successful replacement', () => {
-  const original: SavedDraft = { year: 2027, elapsedSeconds: 121, reviewSignature: '[]', data: {
+  const original: SavedDraft = { year: 2027, elapsedSeconds: 121, data: {
     status: 'feasible', cutoff: '2027-06', residents: [], blockers: [],
     optimisation_stages: [{ priority: 'initial_feasibility', status: 'feasible', wall_time_seconds: 4 }],
   } }
@@ -626,7 +625,7 @@ test('failed regeneration leaves the saved draft and its timing available until 
 })
 
 test('a late successful solve cannot replace a retained draft after cancel or restore an invalidated draft', () => {
-  const original: SavedDraft = { year: 2027, elapsedSeconds: 120, reviewSignature: '[]', data: {
+  const original: SavedDraft = { year: 2027, elapsedSeconds: 120, data: {
     status: 'feasible', cutoff: '2027-06', residents: [], blockers: [],
   } }
   const replacement = { ...original, elapsedSeconds: 250, data: { ...original.data, status: 'optimal' as const } }

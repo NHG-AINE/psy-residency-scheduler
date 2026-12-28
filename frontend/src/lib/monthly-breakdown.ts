@@ -64,8 +64,7 @@ export function monthlyBreakdown(workbook: Workbook, draft: DraftSchedule | null
       const target = entry ? resolvedCatalogueTarget(entry.review) : draftTarget
       const targetYears = [...new Set(programmeYears(target?.residency_year))]
       const cohortMatches = targetYears.filter((candidate) => cohortYears.includes(candidate))
-      const reviewedYear = programmeYears(entry?.review.requirement_year)[0]
-      const requirementYear = reviewedYear || (targetYears.length === 1 ? targetYears[0] : cohortMatches.length === 1 ? cohortMatches[0] : undefined)
+      const requirementYear = targetYears.length === 1 ? targetYears[0] : cohortMatches.length === 1 ? cohortMatches[0] : undefined
       // Older drafts can lack a target year. An ambiguous catalogue target still needs review.
       const legacyDraft = posting.draft && !targetYears.length
       const category = recognised && !requirementYear && !legacyDraft ? 'unresolved' : displayCategory

@@ -4,7 +4,6 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
 import { evaluateRequirements, visibleRequirements } from '../src/lib/requirement-ledger.ts'
-import type { ReviewStore } from '../src/lib/history-review.ts'
 import type { Requirement, ResidentLedger } from '../src/lib/requirement-ledger.ts'
 import type { Workbook } from '../src/lib/workbook.ts'
 
@@ -40,7 +39,7 @@ test('Requirements renders one concise table, missing highlights and pending rec
     assert.equal((html.match(/>Inpatient Psychiatry</g) || []).length, 1)
     assert.match(html, /class="requirement-missing"/)
     assert.match(html, /Earlier.*D3/)
-    assert.match(html, /Open History review/)
+    assert.match(html, /Open historical posting warnings/)
     assert.match(html, /option value="all" selected=""/)
     const empty = person(); empty.months = []; empty.r1_routes.forEach((route) => { route.evidence_status = 'not_evidenced' }); empty.requirements.forEach((item) => { item.expected_months = 0; item.remaining_months = item.required_months; item.evidence_status = 'not_evidenced' })
     const noHistory = renderToStaticMarkup(createElement(RequirementContent, { ledger: empty, cutoff: '2027-06', planningStart: '2027-07', onHistoryReview: () => {} }))
@@ -49,7 +48,7 @@ test('Requirements renders one concise table, missing highlights and pending rec
     assert.match(noHistory, /General Medicine.*?<td>4<\/td><td>0<\/td><td>4<\/td>/)
     assert.match(noHistory, /General Medicine/)
     assert.match(noHistory, /Alternative: combined route/)
-    assert.doesNotMatch(noHistory, /Pending records|Show pending records|Open History review/)
+    assert.doesNotMatch(noHistory, /Pending records|Show pending records|Open historical posting warnings/)
     const unsafe = person(); unsafe.identity_safe = false; unsafe.warnings = ['unsafe_identity']
     const blocked = renderToStaticMarkup(createElement(RequirementContent, { ledger: unsafe, cutoff: '2026-06', planningStart: '2026-07', onHistoryReview: () => {} }))
     assert.match(blocked, /identity issues are resolved/)
@@ -62,7 +61,7 @@ test('Requirements renders one concise table, missing highlights and pending rec
   } finally { await vite.close() }
 })
 
-test('client sends each supplied workbook and store with cancellation and actionable failures', async () => {
+test('client sends each supplied workbook with cancellation and actionable failures', async () => {
   const original = globalThis.fetch
   const controller = new AbortController()
   const requests: { body: unknown; signal: AbortSignal | null | undefined }[] = []
@@ -72,18 +71,15 @@ test('client sends each supplied workbook and store with cancellation and action
   }
   try {
     const workbook = { target_year: 2027 } as Workbook
-    const initial = { version: 1 as const, decisions: [] }
-    await evaluateRequirements(workbook, initial, controller.signal)
+    await evaluateRequirements(workbook, controller.signal)
     const nextWorkbook = { target_year: 2026 } as Workbook
-    await evaluateRequirements(nextWorkbook, initial, controller.signal)
-    const saved: ReviewStore = { version: 1, decisions: [{ kind: 'alias', context: { label: 'Old wording', recorded_year: 'R3', category: 'core' }, target: { key: 'stable-content', signature: 'catalogue-content' } }] }
-    await evaluateRequirements(nextWorkbook, saved, controller.signal)
-    assert.deepEqual(requests.map((request) => request.body), [{ workbook, store: initial }, { workbook: nextWorkbook, store: initial }, { workbook: nextWorkbook, store: saved }])
+    await evaluateRequirements(nextWorkbook, controller.signal)
+    assert.deepEqual(requests.map((request) => request.body), [{ workbook }, { workbook: nextWorkbook }])
     assert.equal(requests[0].signal, controller.signal)
     globalThis.fetch = async () => new Response(JSON.stringify({ detail: 'Import the workbook again for the selected planning year.' }), { status: 422 })
-    await assert.rejects(evaluateRequirements(workbook, initial), /selected planning year/)
+    await assert.rejects(evaluateRequirements(workbook), /selected planning year/)
     globalThis.fetch = async () => { throw new Error('offline') }
-    await assert.rejects(evaluateRequirements(workbook, initial), /Check the connection and retry/)
+    await assert.rejects(evaluateRequirements(workbook), /Check the connection and retry/)
   } finally { globalThis.fetch = original }
 })
 
