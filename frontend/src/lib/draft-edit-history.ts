@@ -52,16 +52,21 @@ function affectedMonths(draft: DraftSchedule, change: DraftChange) {
   return touchedMonths(draft, change)
 }
 
-function assignment(month: Month | undefined) {
+function assignment(month: Month | undefined, ignoreBlockStart = false) {
   if (!month) return null
   const target = month.target
   const source = target?.source
-  return JSON.stringify([month.month, month.status, month.block_start, month.label, target?.requirement_id,
+  return JSON.stringify([month.month, month.status, ignoreBlockStart ? undefined : month.block_start, month.label, target?.requirement_id,
     target?.institution, target?.category, target?.residency_year, source?.sheet, source?.row, source?.column, source?.kind, source?.slot_id])
 }
 
 function blockAssignment(month: Month) {
-  return assignment({ ...month, month: '', block_start: undefined })
+  return assignment({ ...month, month: '' }, true)
+}
+
+function sameAssignment(a: Month | undefined, b: Month | undefined, monthsIgnoringBlockStart?: Set<string>) {
+  const ignoreBlockStart = a && monthsIgnoringBlockStart?.has(a.month)
+  return assignment(a, ignoreBlockStart) === assignment(b, ignoreBlockStart)
 }
 
 function reverseLayout(current: Month[], restored: Month[], carryforward: DraftCarryforward[], change: DraftChange | null) {
@@ -139,13 +144,14 @@ export function movePostingRemarks(remarks: PostingRemarks, draft: DraftSchedule
   return { ...remarks, [resident.sheet]: next }
 }
 
-function matchesAssignments(actual: DraftSchedule, expected: DraftSchedule, reversal?: { resident: Source; months: Map<string, Month> }) {
+function matchesAssignments(actual: DraftSchedule, expected: DraftSchedule, reversal?: { resident: Source; months: Map<string, Month>; monthsIgnoringBlockStart?: Set<string> }) {
   return actual.residents.length === expected.residents.length && expected.residents.every((person, index) => {
     const other = actual.residents[index]
     if (!person?.source || !other?.source || !sameSource(other.source, person.source)
       || !Array.isArray(person.months) || !Array.isArray(other.months) || person.months.length !== other.months.length) return false
     const restored = reversal && sameSource(person.source, reversal.resident) ? reversal.months : undefined
-    return person.months.every((month, monthIndex) => assignment(restored?.get(month?.month) ?? month) === assignment(other.months[monthIndex]))
+    return person.months.every((month, monthIndex) => sameAssignment(restored?.get(month?.month) ?? month,
+      other.months[monthIndex], restored && reversal?.monthsIgnoringBlockStart))
   })
 }
 
@@ -471,6 +477,13 @@ export function draftUndoHistory(saved: SavedDraft | null): DraftUndoEntry[] {
 
 type MixedDraftStep = { change: DraftChange | ManualChange; dates: Set<string> }
 
+function drawerBoundaryMonths(change: MixedDraftStep['change'], months: Month[]) {
+  if (!('action' in change) || change.action === 'remarks') return undefined
+  const inRange = ({ month }: Month) => month >= change.start && month <= change.through
+  const starts = new Set(months.filter(inRange).map(month => month.block_start).filter(Boolean))
+  return new Set(months.filter(month => inRange(month) || starts.has(month.block_start)).map(month => month.month))
+}
+
 function inferDrawerChange(before: DraftSchedule, after: DraftSchedule): ManualChange | null {
   const changed = after.residents.flatMap(person => {
     const prior = residentMonths(before, person.source)
@@ -508,7 +521,9 @@ function mixedDraftSteps(saved: SavedDraft): (MixedDraftStep | null)[] {
     if (!updated.length || (old.length !== updated.length && (old.length || !('action' in change)))) return null
     const affected = 'action' in change ? updated.filter(month => month.month >= change.start && month.month <= change.through)
       : touchedMonths(before, change)
-    const changed = updated.filter((month, i) => assignment(month) !== assignment(old[i]))
+    // Drawer edits can split a block and give its untouched tail a new start.
+    const monthsIgnoringBlockStart = drawerBoundaryMonths(change, old)
+    const changed = updated.filter((month, i) => !sameAssignment(month, old[i], monthsIgnoringBlockStart))
     const noted = updated.filter(month => postingRemarkKey(change.resident, month.month) in (drawer?.remarkChanges ?? {}))
     const dates = new Set([...affected, ...changed, ...noted].map(month => month.month))
     return dates.size ? { change, dates } : null
@@ -560,12 +575,13 @@ export async function undoMixedDraftStep(saved: SavedDraft, index: number, remar
     const checked = await replay(data, change)
     if (!checked.draft || draftSwapOutcome(checked) === 'blocked') return null
     const planned = new Map(residentMonths(expected, change.resident).filter(month => dates.has(month.month)).map(month => [month.month, month]))
+    const monthsIgnoringBlockStart = drawerBoundaryMonths(change, residentMonths(data, change.resident))
     if (!residentMonths(snapshots[later], change.resident).length) {
       const updated = residentMonths(checked.draft, change.resident)
       if (updated.length !== planned.size || updated.some(month => assignment(month) !== assignment(planned.get(month.month)))) return null
       const residents = checked.draft.residents.filter(person => !sameSource(person.source, change.resident))
       if (!matchesAssignments({ ...checked.draft, residents }, data)) return null
-    } else if (!matchesAssignments(checked.draft, data, { resident: change.resident, months: planned })) return null
+    } else if (!matchesAssignments(checked.draft, data, { resident: change.resident, months: planned, monthsIgnoringBlockStart })) return null
     const record = saved.undoRemarks?.[later]
     const warnings = record?.warnings ?? expected.edit_warnings ?? []
     // Older swaps retained request outcomes but omitted the warning text.

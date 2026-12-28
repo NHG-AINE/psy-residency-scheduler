@@ -159,6 +159,36 @@ test('selective undo preserves a later independent edit that appended a skipped 
   assert.deepEqual(undoDraftEdit(restored!.saved)?.data, original)
 })
 
+test('selective undo keeps independent clears within one generated posting block', async () => {
+  const { saved } = draftHistoryFixture()
+  const original = saved.draft!.data
+  const posting = original.residents[0].months[0]
+  const dates = [july, august, september, october]
+  const withMonths = (months: DraftMonth[]): DraftSchedule => ({ ...original, status: 'edited', manual_edits: true,
+    residents: [{ ...original.residents[0], months }] })
+  const full = dates.map(month => ({ ...posting, month, block_start: july }))
+  const blank = (month: string): DraftMonth => ({ month, status: 'blank', label: null, manual: true })
+  const before = withMonths(full)
+  const first = withMonths([blank(july), ...full.slice(1).map(month => ({ ...month, block_start: august }))])
+  const second = withMonths([blank(july), blank(august), ...full.slice(2).map(month => ({ ...month, block_start: september }))])
+  const retained = withMonths([full[0], blank(august), ...second.residents[0].months.slice(2)])
+  const draft = { ...saved.draft!, data: second, undo: [before, first], undoChanges: [null, null],
+    undoRemarks: { 0: { sheet: 'Latest', remarks: {} }, 1: { sheet: 'Latest', remarks: {} } } }
+  assert.equal(draftUndoHistory(draft)[1].manualIndex, 0)
+  const result = await undoMixedDraftStep(draft, 0, {}, async (base, change) => {
+    assert.equal(base, before)
+    assert.deepEqual(change, { action: 'clear', resident, start: august, through: august })
+    return { draft: retained, issues: [] }
+  })
+  assert.deepEqual(result?.saved.data, retained)
+  assert.deepEqual(undoDraftEdit(result!.saved)?.data, before)
+
+  const overlap = { ...draft, undoRemarks: { ...draft.undoRemarks,
+    1: { ...draft.undoRemarks[1], change: { action: 'clear' as const, resident, start: july, through: august } } } }
+  assert.equal(draftUndoHistory(overlap)[1].manualIndex, undefined)
+  assert.equal(await undoMixedDraftStep(overlap, 0, {}, withoutReplay), null)
+})
+
 test('reopening a generated LOA and its restoration retains posting remark undo even at the original assignments', () => {
   const { saved } = draftHistoryFixture()
   const original = saved.draft!.data
