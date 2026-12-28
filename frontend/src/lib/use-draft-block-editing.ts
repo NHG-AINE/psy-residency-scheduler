@@ -12,7 +12,7 @@ import type { SavedDraft } from './workbook-session'
 
 export type DraftCell = { source: Source; start: string; months: string[]; continuation?: { months: number; ambiguous: boolean }; leave?: boolean; label: string }
 export type MoveMonth = DraftSchedule['residents'][number]['months'][number] & { displayCategory?: string }
-export type DraftBlock = DraftCell & { name: string; id: string; editable: boolean; remark: string; anchor: HTMLButtonElement
+export type DraftBlock = DraftCell & { name: string; id: string; anchor: HTMLButtonElement
   visibleMonths: string[]; uploadedMonths?: MoveMonth[]; offering?: Source; interrupted?: string }
 export type DraftDestination = DraftCell & { side?: DraftInsertionSide }
 type ReleasedMove = { from: DraftBlock; focus: DraftBlock; anchor: HTMLElement; keyboard: boolean; kind: 'insert' | 'swap'; blocks: (string | undefined)[] | null; description: string; crossesCutoff: boolean }
@@ -328,5 +328,5 @@ export function useDraftBlockEditing(workbook: Workbook, draft: DraftSchedule | 
   }
 
   return { editor, openEditor, closeEditor, move, moving, destination, released, proposed, returning, finishReturn, preview, checking, announcement,
-    clearPreview, check, startMove, pointerDropEdges, selectDestination, apply, drop, dismissDrop, confirmDrop, finishDrag, endKeyboardMove, cancelForUndo, announceUndo }
+    startMove, pointerDropEdges, selectDestination, drop, dismissDrop, confirmDrop, finishDrag, endKeyboardMove, cancelForUndo, announceUndo }
 }

@@ -81,19 +81,19 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
       }
     }
   }
-  const discard = useCallback((reason = '', incoming?: PostingRemarks) => {
+  const discard = useCallback((incoming?: PostingRemarks) => {
     legacyDraft.current = null
     if (active.current) {
       active.current.invalidated = true
       active.current.controller.abort()
     }
     void cancelGeneration()
-    const { remarks, recovery } = detachDraftRemarks(workbook, resultRef.current.saved, resultRef.current.remarks)
+    const { remarks } = detachDraftRemarks(workbook, resultRef.current.saved, resultRef.current.remarks)
     if (incoming) {
       updateManual(emptyManualSchedule)
     }
     updateResult({ saved: null, failure: null, remarks: incoming ?? remarks })
-    setOriginYear(null); setError(''); setNotice(reason ? reason + recovery : '')
+    setOriginYear(null); setError(''); setNotice('')
   }, [cancelGeneration, updateResult, workbook])
   useEffect(() => () => { void cancelGeneration() }, [cancelGeneration])
   const restore = useCallback(({ draft, remarks = {}, legacyDraftRemarks, workbook: original, manual: restoredManual }: WorkbookSession) => {

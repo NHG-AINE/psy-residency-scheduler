@@ -419,10 +419,10 @@ def attach_intake_slots(result):
     return result
 
 
-def review_import(result, yearly_sheets=None):
+def review_import(result):
     """Link source records conservatively, retaining every raw value for review."""
     issues = []
-    sheets = result.get("annual_sheets", yearly_sheets)
+    sheets = result.get("annual_sheets")
     annual = ([s["residents"] for s in sheets] if sheets is not None else
               [result["residents"]] + [s["residents"] for s in result["histories"]])
     identities = [r for rows in annual for r in rows] + result["requests"]
@@ -528,7 +528,7 @@ def review_import(result, yearly_sheets=None):
             target[key(record)].append(record)
         if name(record) and key(record):
             target_names[name(record)].append(record)
-    for record in [r for rows in annual for r in rows] + result["requests"]:
+    for record in identities:
         mcr = key(record)
         candidates = (target[mcr] or target_names[name(record)]) if mcr else []
         ambiguous = (len(candidates) > 1 or name(record) in ambiguous_names

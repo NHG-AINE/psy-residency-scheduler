@@ -115,5 +115,5 @@ def prepare_scheduler_inputs(workbook):
             "cutoff": ledger["cutoff"], "basis": ledger["basis"], "residents": residents,
             "catalogue_options": options, "catalogue_summaries": catalogue_summaries,
             "policy_reviews": policy_reviews, "blockers": blockers,
-            "requests": deepcopy(workbook.get("requests", [])), "import_issues": deepcopy(workbook.get("issues", [])),
+            "requests": deepcopy(workbook.get("requests", [])),
             "input_ready": not blockers and all(r["input_ready"] for r in residents)}

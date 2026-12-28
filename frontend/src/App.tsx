@@ -49,7 +49,6 @@ import type { View } from './lib/navigation'
 import './workspace.css'
 
 const show = (value: string | null | undefined) => value || '—'
-const linked = sameSource
 
 function RequestIndicatorIcon({ status }: { status: RequestStatus }) {
   return <svg viewBox="0 0 16 16" aria-hidden="true">{status === 'met'
@@ -162,7 +161,7 @@ function ResidentDetail({ resident, workbook, onHistoryWarnings, onFind }: {
     const details = detailsRef.current
     if (open && details?.open) return revealElement(details)
   }, [open])
-  const requests = workbook.requests.filter((request) => request.posting_request?.trim() && linked(resident.source, request.matched_resident_source))
+  const requests = workbook.requests.filter((request) => request.posting_request?.trim() && sameSource(resident.source, request.matched_resident_source))
   return <details ref={detailsRef} name="resident-reviews" className="resident-detail"
     onToggle={({ currentTarget }) => setOpen(currentTarget.open)}>
     <summary><span>
@@ -209,7 +208,7 @@ function IssueBadge({ count }: { count: number }) {
   return count > 0 ? <span className="badge issue-badge issue-badge-warning">{count}</span> : null
 }
 
-function ReviewPage({ active, className = 'workspace-panel', children }: { active: boolean; className?: string; children: ReactNode }) {
+function ReviewPage({ active, className, children }: { active: boolean; className: string; children: ReactNode }) {
   const [visited, setVisited] = useState(false)
   if (!visited && !active) return null
   if (!visited) setVisited(true)
@@ -819,7 +818,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
             const movable = !editor && !hideNonmatching && (draft ? !!start && canEdit && !interrupted && status === 'posting' : editable && status === 'posting')
             const blockClass = `posting-value ${category}${match === false ? ' muted-posting' : ''}`
             const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
-            const makeBlock = (anchor: HTMLButtonElement, movingUpload = false): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor, editable, remark,
+            const makeBlock = (anchor: HTMLButtonElement, movingUpload = false): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor,
               visibleMonths: cellMonths, interrupted, offering: display.catalogueSource, uploadedMonths: movingUpload ? uploadMonths() : undefined })
             if (status === 'requirements_completed' && !editable) return <td key={block[0].month} colSpan={block.length}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}
@@ -960,9 +959,9 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   if (view !== 'Schedule' && focusSource) setFocusSource(null)
   const [historyResident, setHistoryResident] = useState({ query: '', visit: 0 })
   const [breakdownFilters, setBreakdownFilters] = useState<BreakdownFilters>({ year: 'R1', expanded: [] })
-  const draftMemory = useDraftSchedule(workbook, busy, year)
-  const { getSavedResult, getLegacyDraft, getRemarks, getManual, restore: restoreDraft } = draftMemory
-  const editedWorkbook = draftMemory.editedWorkbook
+  const draftState = useDraftSchedule(workbook, busy, year)
+  const { getSavedResult, getLegacyDraft, getRemarks, getManual, restore: restoreDraft } = draftState
+  const editedWorkbook = draftState.editedWorkbook
   const saveLabels = useCallback((result: Workbook, labels: ScheduleLabels) => {
     if (workbook && result === editedWorkbook && currentSession.current?.workbook === workbook) {
       if (result === workbook) scheduleLabels.current.set(result, labels)
@@ -980,8 +979,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       legacyDraftRemarks: legacy?.legacyDraftRemarks, manual: getManual() } : null
     void saveSession(record).then(() => setStorageError('')).catch(() => setStorageError('Browser save failed. The current page still works, but these changes may not survive a refresh.'))
   }, [getSavedResult, getLegacyDraft, getRemarks, getManual])
-  const draftState = draftMemory
-  function discardSavedDraft() { setExportError(null); draftMemory.discard(); persistCurrent() }
+  function discardSavedDraft() { setExportError(null); draftState.discard(); persistCurrent() }
   useEffect(() => {
     let cancelled = false
     void restoreSession().then((saved) => {
@@ -999,7 +997,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   useEffect(() => () => { activeImport.current?.abort(); clearYearCache() }, [clearYearCache])
   useEffect(() => {
     if (!restoring && currentSession.current) persistCurrent()
-  }, [file, workbook, draftMemory.savedResult, draftMemory.remarks, draftMemory.manual, restoring, persistCurrent])
+  }, [file, workbook, draftState.savedResult, draftState.remarks, draftState.manual, restoring, persistCurrent])
   const hasDraft = isUsableDraft(draftState.draft)
   const exportController = useRef<AbortController | null>(null)
   useEffect(() => () => { exportController.current?.abort() }, [])
@@ -1164,7 +1162,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
       if (nextYear === undefined) {
         clearYearCache()
         warmAfterPaint.current = true
-        draftMemory.discard('', result.remarks ?? {})
+        draftState.discard(result.remarks ?? {})
         setSessionId(id => id + 1)
         clearFilters(); setHistoryResident({ query: '', visit: 0 })
         if (session || view === 'Workbook') visit('Schedule')
@@ -1349,7 +1347,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         </footer></form>
       </dialog>}
       <div className="import-feedback">
-        <p role="status" className={openingWorkbook && !managingWorkbook ? 'sr-only' : 'whitespace-pre-wrap wrap-anywhere'}>{openingWorkbook ? managingWorkbook ? 'Importing workbook…' : 'Loading schedule' : draftMemory.notice}</p>
+        <p role="status" className={openingWorkbook && !managingWorkbook ? 'sr-only' : 'whitespace-pre-wrap wrap-anywhere'}>{openingWorkbook ? managingWorkbook ? 'Importing workbook…' : 'Loading schedule' : draftState.notice}</p>
         <span className="sr-only" role="status">{file && !busy && !error && `Loaded ${file.name}, ${fileSize}.${issueCount ? ` ${issueLabel}.` : ''}`}</span>
         {storageError && <p role="status" className="error-message">{storageError}</p>}
         {error && <p id="import-error" role="alert" className="error-message">{error}{file && ` Still using ${file.name} (${fileSize}).`}</p>}
