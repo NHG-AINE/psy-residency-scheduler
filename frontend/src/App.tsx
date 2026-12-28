@@ -1380,7 +1380,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         {storageError && <p role="status" className="error-message">{storageError}</p>}
         {error && <p id="import-error" role="alert" className="error-message">{error}{file && ` Still using ${file.name} (${fileSize}).`}</p>}
       </div>
-      {(workbook || busy) && <section hidden={managingWorkbook} ref={review} key={sessionId} style={{ minHeight: loading === 'year' ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
+      {(workbook || busy) && <section hidden={managingWorkbook} ref={review} key={sessionId} className={!openingWorkbook && view === 'Issues' ? 'issues-page' : undefined} style={{ minHeight: loading === 'year' ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
         {workbook && !openingWorkbook && !managingWorkbook && view !== 'Schedule' && <div className="schedule-toolbar">
           <div className="year-navigation">
             <h1 className="year-range">{primaryView(view) ?? view}</h1>
