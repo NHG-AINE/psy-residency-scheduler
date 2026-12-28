@@ -1,6 +1,8 @@
 ﻿import { reasonLabel } from './history-review'
-import { monthLabel, sourceLabel, type Resident, type Source, type Workbook } from './workbook'
-import { groupPostings, type PostingBlock } from './posting-blocks'
+import { monthLabel, sourceLabel } from './workbook'
+import type { Resident, Source, Workbook } from './workbook'
+import { groupPostings } from './posting-blocks'
+import type { PostingBlock } from './posting-blocks'
 
 export const postingWarningCategories = {
   unmatched: 'Unrecognised postings',

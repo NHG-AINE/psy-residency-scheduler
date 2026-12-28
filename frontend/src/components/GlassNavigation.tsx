@@ -1,4 +1,5 @@
-﻿import { useLayoutEffect, useRef, type ComponentProps } from 'react'
+﻿import { useLayoutEffect, useRef } from 'react'
+import type { ComponentProps } from 'react'
 import { pageUrl, primaryView, primaryViews } from '../lib/navigation'
 import type { View } from '../lib/navigation'
 

@@ -1,5 +1,6 @@
 import { groupPostings } from '../lib/posting-blocks'
-import { monthLabel, sameSource, type AnnualSheet, type Source } from '../lib/workbook'
+import { monthLabel, sameSource } from '../lib/workbook'
+import type { AnnualSheet, Source } from '../lib/workbook'
 
 export default function ResidentHistory({ histories, residentSource }: { histories: AnnualSheet[]; residentSource: Source }) {
   const matched = histories
