@@ -19,20 +19,26 @@ def partial_posting_identity(person, requirement_id):
 
 
 def prepare_blocks(person, options, blockers):
+    return prepare_continuous_blocks(person, options, blockers, year="R2")
+
+
+def prepare_continuous_blocks(person, options, blockers, *, year, option_allowed=None):
+    """Prepare remaining blocks, restricting continuations to their historical site and posting."""
     blocks = []
     for requirement in person["requirements"]:
-        if requirement["requirement_year"] != "R2" or not requirement["remaining_months"]:
+        if requirement["requirement_year"] != year or not requirement["remaining_months"]:
             continue
         key = requirement["requirement_id"]
         try:
             partial = partial_posting_identity(person, key)
         except ValueError:
-            blockers.append({"code": "conflicting_partial_r2_history", "source": person["source"]})
+            blockers.append({"code": f"conflicting_partial_{year.lower()}_history", "source": person["source"]})
             continue
         eligible = [o for o in options if o["requirement_id"] == key
-                    and (partial is None or (o["posting"], o["institution"]) == partial)]
+                    and (partial is None or (o["posting"], o["institution"]) == partial)
+                    and (option_allowed is None or option_allowed(o))]
         if not eligible:
-            blockers.append({"code": "missing_r2_catalogue_option", "source": person["source"], "requirement_id": key})
+            blockers.append({"code": f"missing_{year.lower()}_catalogue_option", "source": person["source"], "requirement_id": key})
         blocks.append((requirement, eligible, partial is not None))
     return blocks
 
