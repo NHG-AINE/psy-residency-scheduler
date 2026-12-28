@@ -214,6 +214,42 @@
 .workspace-main .year-navigation .muted { margin-left: 6px; }
 .workspace-main .resident-directory .search-toolbar { padding-inline: 0; border-bottom: 0; }
 .resident-directory .search-field { max-width: 24rem; }
+.workspace-main .requests-view .search-toolbar { padding-inline: 0; border-bottom: 0; }
+.requests-table { table-layout: fixed; font-size: 13px; }
+.requests-table th:first-child { width: 26%; }
+.requests-table th.request-period-column { width: 21%; }
+.requests-table thead th:last-child { width: 8rem; }
+.requests-with-remarks thead th:last-child { width: 25%; }
+.requests-table :is(th, td) { padding: .5rem 1rem; overflow-wrap: anywhere; vertical-align: middle; }
+.requests-table tbody th { font-weight: 550; }
+.requests-table tbody tr:last-child > :is(th, td) { border-bottom: 0; }
+.requests-table .request-status { margin-bottom: 0; }
+.requests-table .request-status.not_met { color: #9f352e; }
+.requests-table .request-period-inline { display: none; }
+.request-resident-link { padding-block: .25rem; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.request-row-toggle { display: flex; align-items: center; gap: .375rem; min-height: 44px; text-align: left; cursor: pointer; }
+.request-row-toggle:hover { text-decoration: underline; }
+.request-row-toggle[aria-expanded="true"] .issue-chevron { transform: rotate(180deg); }
+.requests-table .request-open, .requests-table .request-row-detail { background: var(--color-surface-soft); }
+.requests-table .request-row-detail { padding-block: 1rem; }
+.request-row-remarks { white-space: pre-wrap; }
+.requests-with-remarks .request-row-remarks { line-height: 1.4; }
+.request-row-remarks[data-collapsed="true"] { max-height: 2lh; overflow: hidden; }
+.request-remarks-toggle { margin-top: .25rem; color: var(--color-body); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.request-resident-link, .request-remarks-toggle { min-height: 40px; }
+@media (pointer: coarse) {
+  .request-resident-link, .request-remarks-toggle { min-height: 44px; }
+}
+.request-row-detail > * + *, .request-row-detail dt { margin-top: .625rem; }
+.request-row-detail .request-capacity-periods { margin-top: .25rem; }
+@media (max-width: 640px) {
+  .requests-table .request-period-inline { display: block; }
+  .requests-table :is(th, td) { padding-inline: .5rem; }
+  .requests-table :is(th, td).request-period-column { width: 0; min-width: 0; padding: 0; }
+  .requests-table .request-period-column > span { display: none; }
+  .requests-table thead th:first-child { width: 33%; }
+  .requests-table thead th:last-child { width: 6rem; }
+}
 .resident-count { margin-left: auto; padding-bottom: .625rem; color: var(--color-muted); font-size: 13px; }
 .resident-detail + .resident-detail { border-top: 1px solid var(--color-hairline); }
 .resident-directory .workspace-panel:has(> .resident-detail[open]:last-child) { border-bottom-color: var(--color-hairline-strong); }

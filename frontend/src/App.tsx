@@ -9,8 +9,9 @@ import type { DraftState } from './lib/use-draft-schedule'
 import RequestDetails, { RequestOutcomeDetails } from './components/RequestDetails'
 import { filterAssignedResidents, leaveFilter, scheduleChoices, type PostingMatcher } from './lib/schedule-filters'
 import RequestOutcomeFilter from './components/RequestOutcomeFilter'
+import RequestsTable from './components/RequestsTable'
 import type { DraftChange, DraftChangeIssue, DraftSchedule, RequestStatus } from './lib/draft-schedule'
-import { blockStarts, draftBlockerLabel, draftContinuation, draftInsertion, uploadedMoveLayout, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestRows, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
+import { blockStarts, draftBlockerLabel, draftContinuation, draftInsertion, uploadedMoveLayout, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
 import { draftDestinationError, issuesForCell, useDraftBlockEditing } from './lib/use-draft-block-editing'
 import { createMonthSelection } from './lib/month-range-drag'
 import type { HeldMonthControl } from './lib/month-range-drag'
@@ -48,7 +49,6 @@ import type { View } from './lib/navigation'
 import './workspace.css'
 
 const show = (value: string | null | undefined) => value || '—'
-const source = (value: Source) => <small className="source">{sourceLabel(value)}</small>
 const linked = sameSource
 
 function RequestIndicatorIcon({ status }: { status: RequestStatus }) {
@@ -237,52 +237,21 @@ function Review({ workbook, view, yearPicker, onHistoryWarnings, hasHistoryWarni
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
   if (view === 'Postings') return <PostingReference workbook={workbook} />
-  const requestsPage = view === 'Requests'
-  const outcomes = requestsPage && isUsableDraft(draft)
-    ? draft.residents.flatMap(person => person.requests ?? []) : []
-  const labels = { met: 'Met', not_met: 'Not met', pending: 'Pending' }
+  if (view === 'Requests') return <RequestsTable workbook={workbook} draft={draft} yearPicker={yearPicker} onFind={onFind} />
   const levels = [...new Set(workbook.residents.map(person => person.residency_year).filter(Boolean))].sort()
-  const selected = (requestsPage ? outcomes.length > 0 : levels.includes(filter)) ? filter : ''
-  const residents = requestsPage ? [] : workbook.residents.filter(resident =>
+  const selected = levels.includes(filter) ? filter : ''
+  const residents = workbook.residents.filter(resident =>
     (!selected || resident.residency_year === selected) && matchesResident(query, resident.name, resident.mcr))
   const toolbar = <div className="search-toolbar">
     {yearPicker}
     <SearchField id={view + '-search'} label="Search residents" placeholder="Name or MCR number" value={query} onChange={setQuery} />
-    {requestsPage ? outcomes.length > 0 && <label>Request outcome<select value={selected} onChange={event => setFilter(event.target.value)}>
-      <option value="">All outcomes</option>
-      {Object.entries(labels).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
-    </select></label> : <label>Residency year<select value={selected} onChange={event => setFilter(event.target.value)}>
+    <label>Residency year<select value={selected} onChange={event => setFilter(event.target.value)}>
       <option value="">All years</option>
       {levels.map(level => <option key={level}>{level}</option>)}
-    </select></label>}
+    </select></label>
     {(query || selected) && <button className="clear-filters" type="button" onClick={() => { setQuery(''); setFilter('') }}>Clear filters</button>}
-    {!requestsPage && <p className="resident-count" role="status">{residents.length} {residents.length === 1 ? 'resident' : 'residents'}</p>}
+    <p className="resident-count" role="status">{residents.length} {residents.length === 1 ? 'resident' : 'residents'}</p>
   </div>
-  if (requestsPage) {
-    const matching = workbook.requests.filter(request => request.posting_request?.trim() && matchesResident(query, request.name, request.mcr))
-    const requests = filterRequestRows(matching, outcomes, selected)
-    return <>{toolbar}
-      <p className="table-note">Requests are not assigned to a planning year. The selected year changes resident links, not request dates or the recorded request rows.</p>
-      {requests.length ? <div className="table-scroll"><table>
-        <caption className="sr-only">Workbook posting requests</caption>
-        <thead><tr><th>Resident</th><th>Request</th><th>Period</th><th>Remarks / source</th></tr></thead>
-        <tbody>{requests.map(({ request, outcome, selected }, index) => {
-          const resident = request.match_status === 'matched' && workbook.residents.find(person => linked(person.source, request.matched_resident_source))
-          return <tr key={index}>
-            <th scope="row">{show(request.name)}<small>{show(request.mcr)}</small>
-              {resident && <button className="min-h-11 underline" type="button" onClick={() => onFind(resident.source)}>View schedule<span className="sr-only"> for {resident.name || resident.mcr}</span></button>}
-            </th>
-            <td>{show(request.posting_request)}</td><td>{show(request.period)}</td>
-            <td>{show(request.remarks)}{source(request.source)}<small>Identity: {request.match_status || 'Unresolved'}</small>
-              {outcome && <small>{outcome.alternatives ? 'Group outcome' : 'Draft outcome'}: {labels[outcome.status]}
-                {outcome.reason && ' - ' + outcome.reason}</small>}
-              {selected !== undefined && <small>{selected ? 'Selected alternative' : 'Alternative not selected'}</small>}
-            </td>
-          </tr>
-        })}</tbody>
-      </table></div> : <p className="empty-note">No requests match these filters.</p>}
-    </>
-  }
   return <>{toolbar}
     {residents.length ? <div className="workspace-panel">{residents.map(resident =>
       <ResidentDetail key={JSON.stringify(resident.source)} resident={resident} workbook={workbook} onFind={onFind}
@@ -1412,7 +1381,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           <IssuesPage workbook={workbook} groups={issueGroups} historyResident={historyResident} legacyHistory={view === 'History review'} />
         </ReviewPage>}
         {workbook && warningData && views.filter(item => item === 'Residents' || item === 'Requests' || item === 'Postings').map(item =>
-          <ReviewPage key={item} active={!busy && view === item} className={item === 'Residents' ? 'resident-directory' : undefined}>
+          <ReviewPage key={item} active={!busy && view === item} className={item === 'Residents' ? 'resident-directory' : item === 'Requests' ? 'requests-view' : undefined}>
             <Review workbook={editedWorkbook ?? workbook} view={item} onFind={findInSchedule}
               hasHistoryWarnings={warningData.hasForResident}
               yearPicker={<label>Planning year<select value={year ?? ''} disabled={busy} onChange={event => selectYear(Number(event.target.value))}>{years.map(value => <option key={value} value={value}>Jul {value} - Jun {value + 1}</option>)}</select></label>}
