@@ -17,11 +17,11 @@ from openpyxl.utils.datetime import to_excel
 
 if __package__:
     from .requirement_ledger import build_requirement_ledger, programme_requirements_completed
-    from .workbook_export import DOCREL, EXCEL, MAIN, MONTH_ABBREVIATIONS, VML, _append, _append_style, export_workbook, insert_sheet, worksheet_path
+    from .workbook_export import DOCREL, EXCEL, MAIN, MONTH_ABBREVIATIONS, VML, _append_style, export_workbook, register_worksheet, worksheet_path
     from .workbook_import import IDENTITY_FIELDS, WorkbookError, header, normalized_label, parse_workbook, recorded_years, required_sheet
 else:
     from requirement_ledger import build_requirement_ledger, programme_requirements_completed
-    from workbook_export import DOCREL, EXCEL, MAIN, MONTH_ABBREVIATIONS, VML, _append, _append_style, export_workbook, insert_sheet, worksheet_path
+    from workbook_export import DOCREL, EXCEL, MAIN, MONTH_ABBREVIATIONS, VML, _append_style, export_workbook, register_worksheet, worksheet_path
     from workbook_import import IDENTITY_FIELDS, WorkbookError, header, normalized_label, parse_workbook, recorded_years, required_sheet
 
 
@@ -342,10 +342,7 @@ def prepare_next_workbook(content, draft=None, *, target_year=None, remarks=None
             styles_path, types_path = 'xl/styles.xml', '[Content_Types].xml'
             book_xml, rels_xml = (archive.read(path).decode('utf-8') for path in (book_path, rels_path))
             book, rels = ET.fromstring(book_xml), ET.fromstring(rels_xml)
-            ids = {node.get('Id') for node in rels}
-            rid = next(f'rId{i}' for i in range(1, len(ids) + 2) if f'rId{i}' not in ids)
             sheets = book.find(_tag('sheets'))
-            sheet_id = 1 + max(int(sheet.get('sheetId')) for sheet in sheets)
             paths = set(archive.namelist())
             sheet_path = next(path for i in range(1, len(paths) + 2) if (path := f'xl/worksheets/prepared{i}.xml') not in paths)
             template = original[workbook['target_sheet']]
@@ -358,13 +355,13 @@ def prepare_next_workbook(content, draft=None, *, target_year=None, remarks=None
             requests = required_sheet(original, 'Requests', 'Request')
             requests_path = worksheet_path(book, rels, requests.title)
             touched = {
-                book_path: insert_sheet(book_xml, template_index, title, sheet_id, rid),
-                rels_path: _append(rels_xml, 'Relationships', f'<Relationship Id="{rid}" Type="{DOCREL}/worksheet" Target="/{sheet_path}"/>'),
-                types_path: _append(archive.read(types_path).decode('utf-8'), 'Types',
-                                    f'<Override PartName="/{sheet_path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'),
+                book_path: book_xml,
+                rels_path: rels_xml,
+                types_path: archive.read(types_path).decode('utf-8'),
                 styles_path: styles.xml,
-                **_clear_requests(archive, requests_path, requests),
             }
+            register_worksheet(touched, book, rels, template_index, title, sheet_path)
+            touched.update(_clear_requests(archive, requests_path, requests))
             for entry in archive.infolist():
                 value = touched.get(entry.filename)
                 result.writestr(entry, value.encode('utf-8') if value is not None else archive.read(entry))
