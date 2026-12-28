@@ -189,7 +189,6 @@ function ResidentDetail({ resident, workbook, onHistoryReview, onFind }: {
             <div><dt>MOM number</dt><dd>{show(resident.mom_number)}</dd></div>
           </dl>
           {resident.remarks && <p className="record-note">{resident.remarks}</p>}
-          {source(resident.source)}
         </div>
         <div className="resident-requests">
           <h3>Requests</h3>
