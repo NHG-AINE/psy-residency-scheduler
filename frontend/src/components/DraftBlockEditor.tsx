@@ -5,7 +5,7 @@ import './ScheduleEditor.css'
 import { draftPostingChoices, draftSwapOutcome, monthRanges } from '../lib/draft-schedule'
 import type { DraftChangeIssue, DraftChangeResult, DraftEditOption } from '../lib/draft-schedule'
 import type { ManualChange, ManualReview } from '../lib/manual-schedule'
-import { rangeRemarkEdit } from '../lib/manual-schedule'
+import { clearPostingMonths, rangeRemarkEdit } from '../lib/manual-schedule'
 import type { DraftBlock } from '../lib/use-draft-block-editing'
 import { monthLabel, sameSource } from '../lib/workbook'
 import type { Source } from '../lib/workbook'
@@ -170,9 +170,10 @@ export function ScheduleRangeSelection({ selection, dates, months, onHold }: {
   )}</div>
 }
 
-export default function DraftBlockEditor({ block, months, selection, onHold, options, current, years, checking, preview, error,
+export default function DraftBlockEditor({ block, months, blankMonths, selection, onHold, options, current, years, checking, preview, error,
   remarkAt, onReview, onRemark, onApply, onClose }: {
   block: DraftBlock; months: string[]; selection: MonthSelectionStore; onHold: (held: HeldMonthControl | null) => void
+  blankMonths: string[]
   options: DraftEditOption[]; current?: Source; years: string; checking: boolean; preview: ManualReview | null; error: string
   remarkAt: (month: string) => string | undefined; onRemark: (remarks: Record<string, string>) => void
   onReview: (change: ManualChange) => void; onApply: (change: ManualChange, remarks: Record<string, string>, review: ManualReview) => void; onClose: () => void
@@ -197,13 +198,21 @@ export default function DraftBlockEditor({ block, months, selection, onHold, opt
   const offers = choices.find(choice => choice.key === selectedPosting)?.offers ?? []
   const option = offers.find(offer => JSON.stringify(offer.source) === selectedSite)
   const change: ManualChange = { resident: block.source, start: first, through: last, action, offering: option?.source, custom: custom.trim() }
+  if (action === 'clear') {
+    const clearMonths = clearPostingMonths(months, first, last, blankMonths)
+    if (clearMonths.length) {
+      change.start = clearMonths[0]
+      change.through = clearMonths.at(-1)!
+      change.clear_months = clearMonths
+    } else change.action = 'remarks'
+  }
   const changedRange = first !== block.visibleMonths[0] || last !== block.visibleMonths.at(-1)
   if (action === 'remarks' && changedRange) {
     if (block.leave) change.action = 'loa'
     else if (option) change.action = 'posting'
   }
   const remarkOnly = change.action === 'remarks'
-  const remark = rangeRemarkEdit(first, last, block.visibleMonths[0], !remarkOnly, remarkAt, remarkDrafts)
+  const remark = rangeRemarkEdit(first, last, block.visibleMonths[0], !remarkOnly && action !== 'clear', remarkAt, remarkDrafts)
   const ready = (remarkOnly ? Object.keys(remark.updates).length > 0
     : change.action === 'posting' ? !!option : change.action === 'custom' ? !!change.custom : true)
   const signature = ready && !remarkOnly && !dragging ? JSON.stringify(change) : ''
@@ -314,7 +323,9 @@ export default function DraftBlockEditor({ block, months, selection, onHold, opt
       <label>Remarks<textarea rows={4} placeholder="Add a remark…" value={remark.text}
         onChange={event => { const text = event.target.value; setRemarkDrafts(drafts => ({ ...drafts, [remark.month]: text })) }} /></label>
       <div className="draft-editor-feedback" role="status">
-        {!dragging && (checking ? <p>Checking this change…</p> : error ? <p className="hard">{error}</p> : <EditorWarnings issues={issues} />)}
+        {!dragging && (remarkOnly
+          ? action === 'clear' && !ready && <p>{first === last ? 'The selected month is already blank.' : 'The selected months are already blank.'}</p>
+          : checking ? <p>Checking this change…</p> : error ? <p className="hard">{error}</p> : <EditorWarnings issues={issues} />)}
       </div>
       <footer><button type="button" className="button button-secondary" onClick={onClose}>Cancel</button>
         <button type="submit" className="button" disabled={dragging || (remarkOnly ? !ready : !verified || checking || !preview.draft)}>{issues.length ? 'Save anyway' : 'Save changes'}</button></footer>

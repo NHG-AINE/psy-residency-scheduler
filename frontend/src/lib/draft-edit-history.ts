@@ -15,6 +15,12 @@ function residentMonths(draft: DraftSchedule, resident: Source) {
   return Array.isArray(months) ? months : []
 }
 
+function drawerBaseline(draft: DraftSchedule, resident: Source) {
+  const person = draft.residents.find(person => sameSource(person.source, resident))
+  return Array.isArray(person?.manual_baseline) && person.manual_baseline.length === person.months.length
+    ? person.manual_baseline : undefined
+}
+
 function residentCarryforward(draft: DraftSchedule, resident: Source) {
   return draft.residents.find((person) => person?.source && sameSource(person.source, resident))?.carryforward ?? []
 }
@@ -479,14 +485,20 @@ type MixedDraftStep = { change: DraftChange | ManualChange; dates: Set<string> }
 
 function drawerBoundaryMonths(change: MixedDraftStep['change'], months: Month[]) {
   if (!('action' in change) || change.action === 'remarks') return undefined
-  const inRange = ({ month }: Month) => month >= change.start && month <= change.through
+  const inRange = ({ month }: Month) => isDrawerDate(change, month)
   const starts = new Set(months.filter(inRange).map(month => month.block_start).filter(Boolean))
   return new Set(months.filter(month => inRange(month) || starts.has(month.block_start)).map(month => month.month))
 }
 
+function isDrawerDate(change: ManualChange, month: string) {
+  return change.action === 'clear' && change.clear_months
+    ? change.clear_months.includes(month) : month >= change.start && month <= change.through
+}
+
 function inferDrawerChange(before: DraftSchedule, after: DraftSchedule): ManualChange | null {
   const changed = after.residents.flatMap(person => {
-    const prior = residentMonths(before, person.source)
+    const old = residentMonths(before, person.source)
+    const prior = old.length ? old : drawerBaseline(after, person.source) ?? old
     const months = person.months.filter((month, index) => prior[index]
       ? blockAssignment(prior[index]) !== blockAssignment(month) || !!prior[index].manual !== !!month.manual
       : !!month.manual)
@@ -516,10 +528,11 @@ function mixedDraftSteps(saved: SavedDraft): (MixedDraftStep | null)[] {
     const drawer = saved.undoRemarks?.[index]
     const change = drawer ? drawer.change ?? inferDrawerChange(before, after) : saved.undoChanges?.[index] ?? inferChange(before, after)
     if (!change) return null
-    const old = residentMonths(before, change.resident)
+    const prior = residentMonths(before, change.resident)
+    const old = 'action' in change && !prior.length ? drawerBaseline(after, change.resident) ?? prior : prior
     const updated = residentMonths(after, change.resident)
     if (!updated.length || (old.length !== updated.length && (old.length || !('action' in change)))) return null
-    const affected = 'action' in change ? updated.filter(month => month.month >= change.start && month.month <= change.through)
+    const affected = 'action' in change ? updated.filter(month => isDrawerDate(change, month.month))
       : touchedMonths(before, change)
     // Drawer edits can split a block and give its untouched tail a new start.
     const monthsIgnoringBlockStart = drawerBoundaryMonths(change, old)
@@ -575,10 +588,14 @@ export async function undoMixedDraftStep(saved: SavedDraft, index: number, remar
     const checked = await replay(data, change)
     if (!checked.draft || draftSwapOutcome(checked) === 'blocked') return null
     const planned = new Map(residentMonths(expected, change.resident).filter(month => dates.has(month.month)).map(month => [month.month, month]))
-    const monthsIgnoringBlockStart = drawerBoundaryMonths(change, residentMonths(data, change.resident))
-    if (!residentMonths(snapshots[later], change.resident).length) {
+    const prior = residentMonths(data, change.resident)
+    const baseline = 'action' in change && !prior.length ? drawerBaseline(expected, change.resident) : undefined
+    const monthsIgnoringBlockStart = drawerBoundaryMonths(change, baseline ?? prior)
+    if (!prior.length) {
       const updated = residentMonths(checked.draft, change.resident)
-      if (updated.length !== planned.size || updated.some(month => assignment(month) !== assignment(planned.get(month.month)))) return null
+      const expectedMonths = baseline?.map(month => planned.get(month.month) ?? month) ?? [...planned.values()]
+      if (checked.draft.residents.length !== data.residents.length + 1 || updated.length !== expectedMonths.length
+        || expectedMonths.some((month, i) => !sameAssignment(month, updated[i], monthsIgnoringBlockStart))) return null
       const residents = checked.draft.residents.filter(person => !sameSource(person.source, change.resident))
       if (!matchesAssignments({ ...checked.draft, residents }, data)) return null
     } else if (!matchesAssignments(checked.draft, data, { resident: change.resident, months: planned, monthsIgnoringBlockStart })) return null

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { applyDraftLoa, movePostingRemarks, draftBaseline, draftBlockUndoTarget, draftUndoHistory, draftUndoPreview, prepareDraftEdit, undoDraftBlock, undoDraftEdit, undoMixedDraftStep, verifyDraftLoa } from '../src/lib/draft-edit-history.ts'
 import { detachDraftRemarks, parseSession, sessionWriter } from '../src/lib/workbook-session.ts'
-import { clearManualUndoRemarks, describeManualEdit, manualUndoHistory, rangeRemarkEdit, recordManualEdit, recoverManualUndo, undoEarlierManualEdit, undoManualEdit } from '../src/lib/manual-schedule.ts'
+import { clearManualUndoRemarks, clearPostingMonths, describeManualEdit, manualUndoHistory, rangeRemarkEdit, recordManualEdit, recoverManualUndo, undoEarlierManualEdit, undoManualEdit } from '../src/lib/manual-schedule.ts'
 import type { ManualReview } from '../src/lib/manual-schedule.ts'
 import type { WorkbookSession } from '../src/lib/workbook-session.ts'
 import type { DraftChange, DraftChangeIssue, DraftSchedule } from '../src/lib/draft-schedule.ts'
@@ -187,6 +187,48 @@ test('selective undo keeps independent clears within one generated posting block
     1: { ...draft.undoRemarks[1], change: { action: 'clear' as const, resident, start: july, through: august } } } }
   assert.equal(draftUndoHistory(overlap)[1].manualIndex, undefined)
   assert.equal(await undoMixedDraftStep(overlap, 0, {}, withoutReplay), null)
+
+  const hole = withMonths([full[0], blank(august), ...full.slice(2).map(month => ({ ...month, block_start: september }))])
+  const clearMonths = clearPostingMonths(dates, july, september, [august])
+  assert.deepEqual(clearPostingMonths(dates, july, september, [july]), [august, september])
+  assert.deepEqual(clearPostingMonths(dates, july, september, [july, august, september]), [])
+  assert.deepEqual(clearMonths, [july, september])
+  const laterClear = { action: 'clear' as const, resident, start: july, through: september, clear_months: clearMonths }
+  const cleared = withMonths([blank(july), blank(august), blank(september), { ...full[3], block_start: october }])
+  const masked = { ...draft, data: cleared, undo: [before, hole], undoRemarks: { ...draft.undoRemarks,
+    1: { ...draft.undoRemarks[1], change: laterClear } } }
+  assert.equal(draftUndoHistory(masked)[1].manualIndex, 0)
+  const replayed = withMonths([blank(july), { ...full[1], block_start: august }, blank(september), cleared.residents[0].months[3]])
+  const kept = await undoMixedDraftStep(masked, 0, {}, async (base, change) => {
+    assert.equal(base, before)
+    assert.deepEqual(change, laterClear)
+    return { draft: replayed, issues: [] }
+  })
+  assert.deepEqual(kept?.saved.data, replayed)
+  assert.deepEqual(undoDraftEdit(kept!.saved)?.data, before)
+})
+
+test('selective undo keeps a later clear on a resident initially skipped by generation', async () => {
+  const { saved } = draftHistoryFixture()
+  const original = saved.draft!.data
+  const [person] = original.residents
+  const before = { ...original, residents: [] }
+  const reviewed = (...cleared: string[]): DraftSchedule => ({ ...before, manual_edits: true, residents: [{ ...person,
+    manual_baseline: person.months, months: person.months.map(month => cleared.includes(month.month)
+      ? { month: month.month, status: 'blank', label: null, manual: true } : month) }] })
+  const clear = (month: string) => ({ action: 'clear' as const, resident, start: month, through: month })
+  const draft = { ...saved.draft!, data: reviewed(july, august), undo: [before, reviewed(july)], undoChanges: [null, null],
+    undoRemarks: { 0: { sheet: 'Latest', remarks: {}, change: clear(july) }, 1: { sheet: 'Latest', remarks: {}, change: clear(august) } } }
+  assert.equal(draftUndoHistory(draft)[1].manualIndex, 0)
+  const retained = reviewed(august)
+  const result = await undoMixedDraftStep(draft, 0, {}, async (base, change) => {
+    assert.equal(base, before)
+    assert.deepEqual(change, clear(august))
+    return { draft: retained, issues: [] }
+  })
+  assert.deepEqual(result?.saved.data, retained)
+  assert.deepEqual(undoDraftEdit(result!.saved)?.data, before)
+  assert.equal(await undoMixedDraftStep(draft, 0, {}, async () => ({ draft: reviewed(august, september), issues: [] })), null)
 })
 
 test('reopening a generated LOA and its restoration retains posting remark undo even at the original assignments', () => {

@@ -18,6 +18,23 @@ from workbook_import import parse_workbook, prepare_year
 
 
 class ManualScheduleTests(unittest.TestCase):
+    def test_replaying_clear_keeps_the_posting_restored_in_a_gap(self):
+        workbook = r1_book()
+        row = workbook["residents"][0]
+        first, middle, last = [month["month"] for month in row["postings"][:3]]
+        for month in row["postings"][:3]:
+            month.update(status="posting", value="TTSH General Medicine")
+
+        replay = review_manual_change(workbook, STORE, None, {
+            "resident": row["source"], "start": first, "through": last,
+            "action": "clear", "clear_months": [first, last],
+        })
+
+        self.assertEqual(set(replay["changes"]), {first, last})
+        months = {month["month"]: month for month in replay["draft"]["residents"][0]["months"]}
+        self.assertEqual(months[middle]["label"], "TTSH General Medicine")
+        self.assertEqual([months[date]["status"] for date in (first, middle, last)], ["blank", "posting", "blank"])
+
     def test_training_badge_rechecks_corrected_history(self):
         workbook = r4_book()
         history = workbook["annual_sheets"][-1]["residents"][0]["postings"]
