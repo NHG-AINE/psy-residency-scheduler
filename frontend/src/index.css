@@ -144,16 +144,14 @@
   .review-content > p { @apply mb-5; }
   .muted { @apply max-w-[75ch] text-sm leading-relaxed text-muted; }
   .source { @apply mt-2 block text-xs leading-relaxed text-muted; overflow-wrap: anywhere; }
-  .resident-detail { @apply border-t border-hairline; }
   summary { @apply cursor-pointer py-4 text-[13px] font-medium; }
-  .resident-content { @apply pb-6; }
   .resident-facts { @apply grid grid-cols-3 gap-x-6 gap-y-4; }
   dt { @apply text-xs text-muted; }
   dd { @apply mt-1 text-sm; overflow-wrap: anywhere; }
   .record-note { @apply my-4 max-w-[75ch] whitespace-pre-line text-sm leading-relaxed text-body; }
-  .resident-content h3 { @apply mb-3 mt-7 text-base font-medium; }
   .record { @apply border-b border-hairline py-4 text-sm leading-relaxed; }
-  .history-year { @apply mt-5 border-t border-hairline pt-4; }
+  .history-year { @apply mt-5; }
+  .history-year + .history-year { @apply border-t border-hairline pt-4; }
   .history-year h4 { @apply text-sm font-medium; }
   .history-months { @apply mt-3 grid grid-cols-4 gap-4; }
   .history-months > div { @apply border-b border-hairline pb-3 text-xs; }
@@ -260,7 +258,6 @@
 }
 
 /* Resident requirement evidence stays inside the existing detail surface. */
-.resident-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 24px; }
 .resident-requirements { min-width: 0; }
 .resident-requirements h4 { margin: 24px 0 12px; font-weight: 500; }
 .requirements-table table { min-width: 540px; }
