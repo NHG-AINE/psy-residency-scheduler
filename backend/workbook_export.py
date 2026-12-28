@@ -396,6 +396,20 @@ def insert_sheet(xml, after_index, title, sheet_id, rid):
     return re.sub(rf'<{prefix}(?P<tag>workbookView|definedName)(?=[\s/>])[^>]*>', shift_indexes, xml)
 
 
+def register_worksheet(touched, book, rels, after_index, title, path):
+    """Register a new worksheet using the current workbook package XML."""
+    book_path, rels_path, types_path = 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels', '[Content_Types].xml'
+    ids = {rel.get('Id') for rel in rels}
+    rid = next(f'rId{i}' for i in range(1, len(ids) + 2) if f'rId{i}' not in ids)
+    sheets = book.find(f'{{{MAIN}}}sheets')
+    sheet_id = max(int(sheet.get('sheetId')) for sheet in sheets) + 1
+    touched[book_path] = insert_sheet(touched[book_path], after_index, title, sheet_id, rid)
+    touched[rels_path] = _append(touched[rels_path], 'Relationships',
+                                 f'<Relationship Id="{rid}" Type="{DOCREL}/worksheet" Target="/{path}"/>')
+    touched[types_path] = _append(touched[types_path], 'Types',
+                                 f'<Override PartName="/{path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
+
+
 def _filter_rows(xml, residents, rows):
     resident_rows = {resident['source']['row'] for resident in residents}
     if not isinstance(rows, list) or any(type(row) is not int or row not in resident_rows for row in rows):
@@ -674,8 +688,6 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
 
 def _add_breakdown(touched, parts, book, rels, original, annual, months, breakdown):
     title = 'Monthly breakdown'
-    book_path, rel_path = 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels'
-    sheets = book.find(f'{{{MAIN}}}sheets')
     existing = next((name for name in original.sheetnames if name.lower() == title.lower()), None)
     if existing:
         if not str(original[existing]['A1'].value).startswith('Monthly breakdown    |    '):
@@ -684,14 +696,9 @@ def _add_breakdown(touched, parts, book, rels, original, annual, months, breakdo
     else:
         path = next(f'xl/worksheets/breakdown{i}.xml' for i in range(1, len(parts) + 2)
                     if f'xl/worksheets/breakdown{i}.xml' not in parts)
-        ids = {rel.get('Id') for rel in rels}
-        rid = next(f'rId{i}' for i in range(1, len(ids) + 2) if f'rId{i}' not in ids)
-        sheet_id = max(int(node.get('sheetId')) for node in sheets) + 1
-        touched[book_path] = insert_sheet(parts[book_path].decode(), original.sheetnames.index(annual), title, sheet_id, rid)
-        touched[rel_path] = _append(parts[rel_path].decode(), 'Relationships',
-                                    f'<Relationship Id="{rid}" Type="{DOCREL}/worksheet" Target="/{path}"/>')
-        touched['[Content_Types].xml'] = _append(touched['[Content_Types].xml'], 'Types',
-            f'<Override PartName="/{path}" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>')
+        for name in ('xl/workbook.xml', 'xl/_rels/workbook.xml.rels'):
+            touched[name] = parts[name].decode('utf-8')
+        register_worksheet(touched, book, rels, original.sheetnames.index(annual), title, path)
 
     styles = ET.fromstring(touched['xl/styles.xml'])
 
