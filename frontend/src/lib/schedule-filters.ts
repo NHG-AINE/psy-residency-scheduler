@@ -1,7 +1,10 @@
-import { draftPostings, type DraftSchedule } from './draft-schedule.ts'
-import type { HistoryReview } from './history-review.ts'
+import { draftPostings } from './draft-schedule.ts'
+import type { DraftSchedule } from './draft-schedule.ts'
+import type { HistoryEntry, HistoryReview } from './history-review.ts'
 import { groupPostings, postingDisplay } from './posting-blocks.ts'
-import { corePostingParts, sameSource, type Resident, type Source, type Workbook } from './workbook.ts'
+import type { PostingBlock } from './posting-blocks.ts'
+import { corePostingParts, sameSource } from './workbook.ts'
+import type { Resident, Source, Workbook } from './workbook.ts'
 
 export const leaveFilter = 'LOA (Leave of absence)'
 export type PostingMatcher = (label: string, status: Resident['postings'][number]['status'], source?: Source) => boolean
@@ -43,8 +46,11 @@ export function scheduleChoices(catalogue: Workbook['postings'] | undefined, ins
 
 export function filterAssignedResidents(residents: Resident[], draft: DraftSchedule | null, review?: HistoryReview, matches?: PostingMatcher) {
   if (!matches) return residents
-  return residents.filter(resident => groupPostings(draftPostings(resident, draft, review?.completed_months)).some(block => {
-    const display = postingDisplay(block, review?.entries)
-    return matches(display.label, block[0].status, display.catalogueSource)
-  }))
+  return residents.filter(resident => groupPostings(draftPostings(resident, draft, review?.completed_months))
+    .some(block => matchesPostingBlock(block, matches, review?.entries)))
+}
+
+export function matchesPostingBlock(block: PostingBlock, matches: PostingMatcher, entries?: HistoryEntry[]) {
+  const display = postingDisplay(block, entries)
+  return matches(display.label, block[0].status, display.catalogueSource)
 }

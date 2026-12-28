@@ -1,7 +1,9 @@
 import type { ScheduleCorrections } from './manual-schedule'
 import { apiFetch } from './auth.ts'
-import { draftPostings, type DraftSchedule } from './draft-schedule.ts'
-import { groupPostings, postingDisplay } from './posting-blocks.ts'
+import { draftPostings } from './draft-schedule.ts'
+import type { DraftSchedule } from './draft-schedule.ts'
+import { groupPostings } from './posting-blocks.ts'
+import { matchesPostingBlock } from './schedule-filters.ts'
 import type { PostingMatcher } from './schedule-filters.ts'
 import { monthlyBreakdown } from './monthly-breakdown.ts'
 import type { PostingRemarks, Workbook } from './workbook'
@@ -42,11 +44,10 @@ export async function exportCurrentWorkbook(file: File, workbook: Workbook, draf
   const selected = filter ?? { workbook, draft, labels }
   const hidden = filter?.hide ? filter.workbook.residents.flatMap(resident =>
     groupPostings(draftPostings(resident, filter.draft, filter.labels.completed_months),
-      remarks?.[filter.workbook.target_sheet ?? '']).flatMap(block => {
-      const display = postingDisplay(block, filter.labels.entries)
-      return filter.matchesPosting(display.label, block[0].status, display.catalogueSource)
+      remarks?.[filter.workbook.target_sheet ?? '']).flatMap(block =>
+      matchesPostingBlock(block, filter.matchesPosting, filter.labels.entries)
         ? [] : block.map(({ month }) => `${resident.source.row}:${month}`)
-    })) : undefined
+    )) : undefined
   const breakdown = Object.fromEntries(['R1', 'R2', 'R3', 'R4', 'R5'].map(year => [
     year, monthlyBreakdown(selected.workbook, selected.draft, selected.labels.entries, year,
       selected.labels.completed_months, filter?.matchesPosting).map(group => ({
