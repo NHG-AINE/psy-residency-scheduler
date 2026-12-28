@@ -119,7 +119,7 @@
 .workbook-remove { min-height: 44px; padding-inline: 8px; color: var(--color-body); font-size: 13px; }
 .workbook-remove:enabled:hover { text-decoration: underline; }
 .workbook-remove-confirm { background: #9f352e; }
-.workbook-remove-confirm:enabled:hover { background: #9f352e; filter: brightness(.9); }
+.workbook-remove-confirm:enabled:hover { filter: brightness(.9); }
 .workspace-main .error-message { overflow-wrap: anywhere; }
 
 .site-header .glass-nav {
@@ -202,6 +202,9 @@
 .workspace-main { padding: calc(var(--header-height) + 24px) var(--gutter) 36px; }
 :root:has(.issues-page) { scrollbar-gutter: stable both-edges; }
 .issues-page { max-width: 960px; margin-inline: auto; }
+.issues-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+.issues-header > .muted { margin-inline-start: auto; }
+.issues-heading .issue-badge { font-family: var(--font-sans); }
 .workspace-main .schedule-toolbar { margin-bottom: 24px; padding: 0; }
 .workspace-main .schedule-toolbar:has(.draft-generate-controls) { align-items: flex-end; }
 .workspace-main .year-range { font-size: 36px; margin-right: 10px; }

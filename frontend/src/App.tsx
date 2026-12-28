@@ -219,7 +219,11 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
 }) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('')
-  if (view === 'Issues') return <div className="review-content"><h2 className="issues-heading">Import issues <IssueBadge count={importIssueCount(workbook)} /></h2>
+  if (view === 'Issues') return <div className="review-content">
+    <header className="issues-header">
+      <h1 className="year-range issues-heading">Import issues <IssueBadge count={importIssueCount(workbook)} /></h1>
+      <span className="muted">Jul {workbook.target_year} – Jun {workbook.target_year + 1}</span>
+    </header>
     <ImportIssues issues={workbook.issues || []} warnings={workbook.warnings} />
   </div>
   if (view === 'History review') return <HistoricalPostingReview key={historyResident.visit} workbook={workbook} initialQuery={historyResident.query} />
@@ -1382,7 +1386,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         {error && <p id="import-error" role="alert" className="error-message">{error}{file && ` Still using ${file.name} (${fileSize}).`}</p>}
       </div>
       {(workbook || busy) && <section hidden={managingWorkbook} ref={review} key={sessionId} className={!openingWorkbook && view === 'Issues' ? 'issues-page' : undefined} style={{ minHeight: loading === 'year' ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
-        {workbook && !openingWorkbook && !managingWorkbook && view !== 'Schedule' && <div className="schedule-toolbar">
+        {workbook && !openingWorkbook && !managingWorkbook && view !== 'Schedule' && view !== 'Issues' && <div className="schedule-toolbar">
           <div className="year-navigation">
             <h1 className="year-range">{primaryView(view) ?? view}</h1>
             {primaryView(view) === 'Residents' && <nav className="resident-views" aria-label="Resident views">

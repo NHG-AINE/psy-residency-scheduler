@@ -168,12 +168,17 @@
   .issue-copy strong { @apply block text-sm font-medium text-ink; }
   .issue-copy > span { @apply mt-1 block text-xs font-normal leading-relaxed text-muted; }
   .issue-chevron { @apply h-4 w-4 shrink-0 fill-none stroke-muted; stroke-width: 1.5; transition: transform .15s; }
-  .import-issue[open] .issue-chevron { transform: rotate(180deg); }
+  :is(.import-issue, .posting-source-locations)[open] > summary .issue-chevron { transform: rotate(180deg); }
+  @media (prefers-reduced-motion: reduce) {
+    .issue-chevron { transition: none; }
+  }
   .issue-table { @apply mb-5; }
   .issue-table th, .issue-table td { @apply px-3 py-3; }
   .issue-table td { @apply whitespace-pre-wrap; }
   .posting-issue-table { table-layout: fixed; overflow-wrap: anywhere; }
   .posting-issue-table th:first-child { width: 40%; }
+  .posting-source-locations > summary { @apply min-h-11 justify-start gap-2 py-2; }
+  .posting-source-locations > summary span { @apply underline underline-offset-2; }
   .issues-heading { @apply flex items-center gap-2; }
   .issue-badge { @apply inline-flex min-w-7 items-center justify-center font-medium; }
   .issue-badge-warning { background: #fff4d6; color: #805510; border-color: #ead49b; }
