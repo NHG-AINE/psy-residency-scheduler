@@ -6,7 +6,7 @@ from itertools import groupby
 
 if __package__:
     from .cluster_coverage import CLUSTERS, cluster_coverage
-    from .request_preferences import grouped_request_outcomes, placement_fulfils_request, resolve_requests
+    from .request_preferences import grouped_request_outcomes, placement_fulfils_request, request_placement_details, resolve_requests
     from .requirement_ledger import _allocation, _summaries, source_key
     from .history_review import evaluate_review
     from .rules.r1_rules import inpatient_before_medicine, medicine_routes
@@ -16,7 +16,7 @@ if __package__:
     from .workbook_import import match_posting, month_number, normalized_posting_label
 else:
     from cluster_coverage import CLUSTERS, cluster_coverage
-    from request_preferences import grouped_request_outcomes, placement_fulfils_request, resolve_requests
+    from request_preferences import grouped_request_outcomes, placement_fulfils_request, request_placement_details, resolve_requests
     from requirement_ledger import _allocation, _summaries, source_key
     from history_review import evaluate_review
     from rules.r1_rules import inpatient_before_medicine, medicine_routes
@@ -161,22 +161,13 @@ def _requests(person, months, carryforward, prepared, options):
             primary = rows[row["duplicate_of"]]
             row.update({k: primary[k] for k in ("status", "reason", "reason_code", "assigned", "matched_months", "replacement_months") if k in primary})
         elif row["status"] in {"evaluable", "not_met"}:
-            matching = [p for p in chosen if p["option"]["requirement_id"] == row["requirement_id"]]
-            met = [p for p in matching if row["status"] == "evaluable" and placement_fulfils_request(p, row)]
-            if not matching and row["requirement_id"] in {*COMBINED["credits"], COMBINED["id"]}:
-                alternatives = COMBINED["credits"] if row["requirement_id"] == COMBINED["id"] else (COMBINED["id"],)
-                matching = [p for p in chosen if p["option"]["requirement_id"] in alternatives]
             if row["status"] == "evaluable":
-                row["status"] = "met" if met else "not_met"
-                if not met:
+                row["status"] = "met" if any(placement_fulfils_request(p, row) for p in chosen) else "not_met"
+                if row["status"] == "not_met":
                     row["reason_code"] = "not_selected"
                     row["reason"] = "The edited schedule does not match the requested posting, duration and dates."
-            row["assigned"] = [{"label": p["option"]["label"], "months": [dates[i] for i in p["months"]]} for p in matching]
-            row["matched_months"] = [dates[i] for p in met for i in p["months"]]
-            row["replacement_months"] = []
+            row.update(request_placement_details(row, chosen, dates))
             if row["status"] == "not_met":
-                if len(matching) == 1 and set(matching[0]["months"]).intersection(row["period_months"]):
-                    row["replacement_months"] = [dates[i] for i in matching[0]["months"]]
                 interrupted = {i for p in original if placement_fulfils_request(p, row) for i in p["months"] if i in leave}
                 if interrupted:
                     row["replacement_months"] = sorted(set(row["replacement_months"]).union(dates[i] for i in interrupted))
