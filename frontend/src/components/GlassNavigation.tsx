@@ -2,13 +2,6 @@
 import { pageUrl, primaryView, primaryViews } from '../lib/navigation'
 import type { View } from '../lib/navigation'
 
-// Displace the scrolling backdrop near the rim. The text sits above the filter.
-const rim = 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="540" height="48">
-  <linearGradient id="edge" x2="0" y2="1">
-    <stop stop-color="#80ff80"/><stop offset=".2" stop-color="#808080"/>
-    <stop offset=".8" stop-color="#808080"/><stop offset="1" stop-color="#800080"/>
-  </linearGradient><rect width="100%" height="100%" fill="url(#edge)"/></svg>`)
-
 export function WorkspaceLink({ view, visit, ...props }: ComponentProps<'a'> & {
   view: View; visit?: (page: View) => void
 }) {
@@ -61,7 +54,6 @@ export default function GlassNavigation({ current, visit }: {
         const stretch = Math.min(1, Math.abs(spring.velocity) / 1800)
         lens.style.width = `${spring.width + stretch * 28}px`
         lens.style.transform = `translateX(${spring.x}px) translateX(-50%) scaleY(${1 - stretch * .12})`
-        lens.style.setProperty('--shine', `${50 - Math.sign(spring.velocity) * stretch * 42}%`)
       }
       step(last)
     }
@@ -72,13 +64,6 @@ export default function GlassNavigation({ current, visit }: {
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
   }, [active])
   return <nav className="view-nav glass-nav" ref={nav} aria-label="Workbook views"
-    onPointerMove={event => {
-      const track = event.currentTarget
-      const rect = track.getBoundingClientRect()
-      track.style.setProperty('--light-x', `${event.clientX - rect.left}px`)
-      track.style.setProperty('--light-y', `${event.clientY - rect.top}px`)
-    }}
-    onPointerLeave={event => { event.currentTarget.style.removeProperty('--light-x'); event.currentTarget.style.removeProperty('--light-y') }}
     onKeyDown={event => {
       const links = [...event.currentTarget.querySelectorAll('a')]
       const i = links.indexOf(event.target as HTMLAnchorElement)
@@ -87,12 +72,6 @@ export default function GlassNavigation({ current, visit }: {
       event.preventDefault()
       links[(index + links.length) % links.length].focus()
     }}>
-    <svg width="0" height="0" className="absolute" aria-hidden="true">
-      <filter id="nav-rim" x="0" y="0" width="100%" height="100%" colorInterpolationFilters="sRGB">
-        <feImage href={rim} preserveAspectRatio="none" result="edge" />
-        <feDisplacementMap in="SourceGraphic" in2="edge" scale="24" xChannelSelector="R" yChannelSelector="G" />
-      </filter>
-    </svg>
     {active && <span className="nav-lens" aria-hidden="true" />}
     {primaryViews.map(view => <WorkspaceLink key={view} view={view} visit={visit} aria-current={current === view ? 'page' : active === view ? 'true' : undefined}>
       {view}

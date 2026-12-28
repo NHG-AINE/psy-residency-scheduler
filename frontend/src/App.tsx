@@ -1227,7 +1227,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   }
   const fileSize = file && (file.size < 1024 * 1024 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / (1024 * 1024)).toFixed(1)} MB`)
   const workspace = !!workbook || openingWorkbook
-  const brand = <><img src="/paper-stack.svg" alt="" className="h-9 w-10" /><span>Residency scheduler</span></>
+  const brand = <><img src="/paper-stack.svg" alt="" className="h-9 w-10" /><span>Residency Scheduler</span></>
   const emptyState = <div className="schedule-empty">
     {!workbook?.residents.length ? <p>No resident rows were found for this planning year.</p>
       : !assigned.length ? <>
