@@ -49,6 +49,7 @@ export default function RequestDetails({ name, rows, hint, className, children }
 export function RequestOutcomeDetails({ row, compact = false, inTable = false, remarks }: {
   row: RequestOutcome; compact?: boolean; inTable?: boolean; remarks?: string | null
 }) {
+  const metGroupInTable = inTable && row.status === 'met' && !!row.alternatives
   const capacity = groupedCapacityRows(row.capacity ?? [])
   const periods = capacity.map(({ key, label, periods }) => <div className="request-capacity-posting" key={key}>
     <p>{label}</p>
@@ -67,11 +68,13 @@ export function RequestOutcomeDetails({ row, compact = false, inTable = false, r
         </> : <dl>{(!inTable || row.alternatives) && <><dt>{row.alternatives ? 'Requested alternatives' : 'Requested'}</dt><dd>{(row.alternatives || [row]).map((option, i) => <div key={i}>
           {i > 0 && <small>OR</small>}
           {option.request.posting_request}
-          <small>{requestedTiming(option)}</small>
-          {row.alternatives && option.status === 'met' && <small className="request-status met">Selected</small>}
+          {metGroupInTable ? <span className="text-muted"> ({option.status === 'met' && option.matched_months?.length
+            ? monthRanges(option.matched_months, formatRequestRange) : requestedTiming(option)})</span> : <small>{requestedTiming(option)}</small>}
+          {metGroupInTable && option.status === 'met' && <span className="request-status met"> · Assigned</span>}
+          {!inTable && row.alternatives && option.status === 'met' && <small className="request-status met">Selected</small>}
           {row.alternatives && row.status === 'not_met' && option.reason !== row.reason && <small>{option.reason}</small>}
         </div>)}</dd></>}
-          {!!row.assigned?.length && <><dt>Assigned</dt><dd>{row.assigned.map((item, i) => {
+          {!metGroupInTable && !!row.assigned?.length && <><dt>Assigned</dt><dd>{row.assigned.map((item, i) => {
             const range = monthRanges(item.months, formatRequestRange)
             return <div key={i}>{item.label}{inTable ? range && <span className="text-muted"> ({range})</span> : <small>{range}</small>}</div>
           })}</dd></>}
