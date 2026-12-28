@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from ortools.sat.python import cp_model
 
-from history_review import ReviewStore
 from programme_requirements import PROGRAMME_REQUIREMENTS
 from tests.catalogue_fixtures import INSTITUTIONS
 from scheduler import DraftSearch, draft_schedule, _allocation_targets, _solve_priorities, _capacity_overflow_lower_bound
@@ -17,7 +16,6 @@ from tests.test_requirement_ledger import resident
 from tests import test_workbook_import
 
 
-STORE = ReviewStore(version=1, decisions=[])
 
 
 def destination_stage(draft):
@@ -74,7 +72,7 @@ def leave_after(workbook, active_months):
 
 class R1SolverTests(unittest.TestCase):
     def test_fresh_resident_can_split_medicine_around_neurology_at_both_pairings(self):
-        prepared = prepare_scheduler_inputs(r1_book(), STORE)
+        prepared = prepare_scheduler_inputs(r1_book())
         blockers = []
         _, candidates, _ = prepare_candidates(prepared["residents"], prepared["catalogue_options"],
                                               prepared["planning_start"], blockers)
@@ -93,7 +91,7 @@ class R1SolverTests(unittest.TestCase):
             if row["posting"].endswith("General Medicine"):
                 row.update(allowed_block_lengths=[2, 4], fulfils_requirements=["General Medicine"],
                            additional_requirement=None, additional_credit_months=None)
-        prepared = prepare_scheduler_inputs(workbook, STORE)
+        prepared = prepare_scheduler_inputs(workbook)
         person = prepared["residents"][0]
 
         def paired_sequences():
@@ -137,7 +135,7 @@ class R1SolverTests(unittest.TestCase):
     def test_full_routes_have_exact_duration_training_windows_pairing_and_labels(self):
         workbook = r1_book(24)
         original = deepcopy(workbook)
-        result = draft_schedule(workbook, STORE)
+        result = draft_schedule(workbook)
         self.assertIn(result["status"], {"optimal", "feasible"})
         self.assertEqual({p["route"] for p in result["residents"]}, {"TTSH/NNI", "SGH", "NUH"})
         labels = {r["posting"] for r in workbook["postings"]["core"]}
@@ -158,7 +156,7 @@ class R1SolverTests(unittest.TestCase):
         inpatient = next(row for row in core if row["posting"] == "IMH Inpatient Psychiatry")
         workbook["postings"]["core"] = [row for row in core if "Inpatient Psychiatry" not in row["posting"]]
         workbook["postings"]["core"].append({**inpatient, "posting": "AH Inpatient Psychiatry"})
-        result = draft_schedule(workbook, STORE)
+        result = draft_schedule(workbook)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         self.check_resident(result["residents"][0])
         self.assertEqual([m["label"] for m in result["residents"][0]["months"][6:]],
@@ -172,7 +170,7 @@ class R1SolverTests(unittest.TestCase):
         r2 = r2_book()["postings"]
         workbook["postings"]["core"].extend(o for o in r2["core"] if o["residency_year"] == "R2")
         workbook["postings"]["electives"] = r2["electives"]
-        result = draft_schedule(workbook, STORE)
+        result = draft_schedule(workbook)
         self.assertEqual(result["status"], "optimal")
         person = result["residents"][0]
         self.assertEqual(person["route"], "TTSH/NNI")
@@ -197,7 +195,7 @@ class R1SolverTests(unittest.TestCase):
                     exceptional["residents"][0]["intake"] = None
                 leave_after(exceptional, 5)
                 original = deepcopy(exceptional)
-                draft = draft_schedule(exceptional, STORE)
+                draft = draft_schedule(exceptional)
                 self.assertEqual(draft["status"], "optimal")
                 person = draft["residents"][0]
                 self.assertEqual(person["route"], "SGH")
@@ -210,7 +208,7 @@ class R1SolverTests(unittest.TestCase):
         exceptional = r1_book()
         set_history(exceptional, ["TTSH General Medicine", "SGH Neurology"] + ["IMH Inpatient Psychiatry"] * 6 + [None] * 4)
         leave_after(exceptional, 4)
-        person = draft_schedule(exceptional, STORE)["residents"][0]
+        person = draft_schedule(exceptional)["residents"][0]
         future = [m for m in person["months"] if m["status"] == "posting"]
         self.assertEqual(Counter(m["target"]["requirement_id"] for m in future),
                          {"r1.general_medicine": 3, "r1.neurology": 1})
@@ -220,7 +218,7 @@ class R1SolverTests(unittest.TestCase):
         set_history(exceptional, ["TTSH General Medicine"] * 5 + ["SGH Neurology"] * 3
                     + ["IMH Inpatient Psychiatry"] * 2 + ["SGH Inpatient Psychiatry"] * 2)
         leave_after(exceptional, 2)
-        person = draft_schedule(exceptional, STORE)["residents"][0]
+        person = draft_schedule(exceptional)["residents"][0]
         self.assertEqual(person["credited_r1_months"], 10)
         self.assertEqual(Counter(m["target"]["requirement_id"] for m in person["months"] if m["status"] == "posting"),
                          {"r1.inpatient_psychiatry": 2})
@@ -229,7 +227,7 @@ class R1SolverTests(unittest.TestCase):
         exceptional = r1_book()
         set_history(exceptional, ["NUH Medicine & Neurology"] * 6 + ["TTSH General Medicine"] + [None] * 5)
         leave_after(exceptional, 6)
-        person = draft_schedule(exceptional, STORE)["residents"][0]
+        person = draft_schedule(exceptional)["residents"][0]
         self.assertEqual(person["route"], "NUH")
         self.assertEqual(Counter(m["target"]["requirement_id"] for m in person["months"] if m["status"] == "posting"),
                          {"r1.inpatient_psychiatry": 6})
@@ -239,7 +237,7 @@ class R1SolverTests(unittest.TestCase):
         for month in workbook["residents"][0]["postings"][:3]:
             month.update(status="loa", value="LOA")
         original = deepcopy(workbook)
-        result = draft_schedule(workbook, STORE)
+        result = draft_schedule(workbook)
         self.assertEqual(result["status"], "optimal")
         person = result["residents"][0]
         self.assertTrue(all(m["status"] == "loa" and m["label"] is None for m in person["months"][:3]))
@@ -252,7 +250,7 @@ class R1SolverTests(unittest.TestCase):
         self.assertEqual(workbook, original)
         for month in workbook["residents"][0]["postings"]:
             month.update(status="loa", value="LOA")
-        paused = draft_schedule(workbook, STORE)
+        paused = draft_schedule(workbook)
         self.assertEqual(paused["status"], "optimal")
         self.assertEqual(paused["soft_targets"]["active_incoming_cohort_size"], 0)
         self.assertEqual(sum(item["months"] for item in paused["residents"][0]["carryforward"]), 12)
@@ -271,13 +269,13 @@ class R1SolverTests(unittest.TestCase):
                 inpatient = "IMH Inpatient Psychiatry"
                 set_history(book, first_phase + [inpatient] * 4 + ["LOA"] * 2)
                 leave_after(book, 2)
-                result = draft_schedule(book, STORE, max_seconds=5)
+                result = draft_schedule(book, max_seconds=5)
                 self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
                 person, = result["residents"]
                 self.assertEqual(person["route"], route)
                 self.assertEqual([m["label"] for m in person["months"] if m["target"]], [inpatient] * 2)
                 following = following_year(book, person["months"], "R1")
-                ledger, = build_requirement_ledger(following, STORE)["residents"]
+                ledger, = build_requirement_ledger(following)["residents"]
                 self.assertEqual(ledger["r1_routes"][route_index]["evidence_status"], "supported")
 
     def test_capacity_lower_bound_never_exceeds_enumerated_overflow(self):
@@ -320,10 +318,10 @@ class R1SolverTests(unittest.TestCase):
 
     def test_capacity_blank_zero_and_monthly_overflow_are_soft_targets(self):
         workbook = r1_book(3)
-        self.assertEqual(draft_schedule(workbook, STORE)["status"], "optimal")
+        self.assertEqual(draft_schedule(workbook)["status"], "optimal")
         for row in workbook["postings"]["core"]:
             row["max"] = "2" if row["posting"] == "TTSH General Medicine" else "1" if row["posting"] == "NNI Neurology" else "0" if "Inpatient" not in row["posting"] else None
-        result = draft_schedule(workbook, STORE)
+        result = draft_schedule(workbook)
         self.assertEqual(result["status"], "optimal")
         for month in range(6):
             counts = Counter(p["months"][month]["label"] for p in result["residents"])
@@ -331,7 +329,7 @@ class R1SolverTests(unittest.TestCase):
         for row in workbook["postings"]["core"]:
             if "Inpatient" not in row["posting"]:
                 row["max"] = "0"
-        impossible = draft_schedule(workbook, STORE)
+        impossible = draft_schedule(workbook)
         self.assertEqual(impossible["status"], "optimal")
         self.assertEqual(impossible["soft_results"]["capacity_overflow"], 18)
         self.assertEqual(sum(row["assigned"] - row["max"] for row in impossible["capacity_overflows"]), 18)
@@ -340,13 +338,13 @@ class R1SolverTests(unittest.TestCase):
         next(row for row in shared["postings"]["core"] if row["posting"] == "IMH Inpatient Psychiatry")["max"] = "1"
         outside = resident([(m["month"], "IMH Inpatient Psychiatry") for m in shared["months"]], "R5", "Planning", 100)
         shared["residents"].append(outside)
-        blocked = draft_schedule(shared, STORE)
+        blocked = draft_schedule(shared)
         self.assertIn(blocked["status"], {"optimal", "feasible"})
         self.assertEqual(len(blocked["skipped_residents"]), 1)
         self.assertEqual(blocked["blockers"], [])
         self.assertEqual(blocked["capacity_coverage_notes"], [])
         next(row for row in shared["postings"]["core"] if row["posting"] == "IMH Inpatient Psychiatry")["max"] = "0"
-        occupied = draft_schedule(shared, STORE)
+        occupied = draft_schedule(shared)
         self.assertEqual(occupied["soft_results"]["capacity_overflow"], 12)
         self.assertEqual(len(occupied["capacity_overflows"]), 12)
         self.assertTrue(all(row["assigned"] == 1 and row["residents"][0]["source"] == outside["source"]
@@ -367,7 +365,7 @@ class R1SolverTests(unittest.TestCase):
         for posting in book["residents"][0]["postings"]:
             posting.update(status="posting", value="IMH Forensic Psychiatry (Elective)")
         next(row for row in book["postings"]["electives"] if row["residency_year"] == "R5")["max"] = "0"
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "optimal")
         self.assertTrue(all(month["status"] == "outside_draft_scope" for month in result["residents"][0]["months"]))
         self.assertEqual(result["soft_results"]["capacity_overflow"], 12)
@@ -378,14 +376,14 @@ class R1SolverTests(unittest.TestCase):
     def test_incoming_targets_24_23_are_soft_and_relax_under_capacity(self):
         for size, targets in ((24, {"TTSH/NNI": 12, "SGH": 9, "NUH": 3}), (23, {"TTSH/NNI": 12, "SGH": 9, "NUH": 2})):
             with self.subTest(size=size):
-                result = draft_schedule(r1_book(size), STORE)
+                result = draft_schedule(r1_book(size))
                 self.assertIn(result["status"], {"optimal", "feasible"})
                 self.assertEqual(result["soft_targets"]["routes"], targets)
                 self.assertEqual(result["soft_results"]["route_counts"], targets)
                 self.assertEqual(result["soft_results"]["distribution_deviation"], 0)
         workbook = r1_book(23)
         next(row for row in workbook["postings"]["core"] if row["posting"] == "NUH Medicine & Neurology")["max"] = "0"
-        relaxed = draft_schedule(workbook, STORE)
+        relaxed = draft_schedule(workbook)
         self.assertIn(relaxed["status"], {"optimal", "feasible"})
         self.assertEqual(relaxed["soft_results"]["route_counts"]["NUH"], 0)
         self.assertGreater(relaxed["soft_results"]["distribution_deviation"], 0)
@@ -420,7 +418,7 @@ class R1SolverTests(unittest.TestCase):
 
     def test_allocation_overrides_destination_but_capacity_overrides_allocation(self):
         book = r1_book()
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         self.assertEqual(draft["residents"][0]["route"], "TTSH/NNI")
         self.assertEqual(draft["soft_results"]["inpatient_counts"]["IMH"], 1)
         self.assertEqual(draft["soft_results"]["destination_deviation"], 1)
@@ -430,7 +428,7 @@ class R1SolverTests(unittest.TestCase):
         self.assertTrue(destination["destination_relaxation"]["verified"])
         book = r1_book(6)
         next(row for row in book["postings"]["core"] if row["posting"] == "IMH Inpatient Psychiatry")["max"] = "1"
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         self.assertEqual(draft["status"], "optimal")
         self.assertLessEqual(draft["soft_results"]["inpatient_counts"]["IMH"], 1)
         self.assertGreater(draft["soft_results"]["inpatient_deviation"], 0)
@@ -461,7 +459,7 @@ class R1SolverTests(unittest.TestCase):
                 return _solve_priorities(model, objectives, *args, **kwargs)
 
         with patch("scheduler._solve_priorities", new=start_with_mismatches):
-            draft = draft_schedule(book, STORE, max_seconds=20, search=search)
+            draft = draft_schedule(book, max_seconds=20, search=search)
 
         self.assertEqual(draft["status"], "optimal", draft["blockers"])
         self.assertEqual(draft["preference_scores"]["r3_missing_clusters"], 1)
@@ -474,7 +472,7 @@ class R1SolverTests(unittest.TestCase):
         limit_inpatient_sites(book)
         next(row for row in book["postings"]["core"] if row["posting"] == "CGH Inpatient Psychiatry")["max"] = "0"
 
-        draft = draft_schedule(book, STORE, max_seconds=20)
+        draft = draft_schedule(book, max_seconds=20)
 
         self.assertEqual(draft["status"], "optimal", draft["blockers"])
         self.assertEqual(draft["preference_scores"]["capacity_overflow"], 0)
@@ -487,7 +485,7 @@ class R1SolverTests(unittest.TestCase):
     def test_inpatient_balances_remaining_sites_when_imh_is_unavailable(self):
         book = r1_book(4)
         book["postings"]["core"] = [row for row in book["postings"]["core"] if row["posting"] != "IMH Inpatient Psychiatry"]
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "optimal")
         counts = result["soft_results"]["inpatient_counts"]
         self.assertEqual([counts[site] for site in ("TTSH", "CGH", "SGH", "NUH")], [1, 1, 1, 1])
@@ -505,7 +503,7 @@ class R1SolverTests(unittest.TestCase):
         book["residents"].append(resident([(book["months"][6]["month"], "NUH Inpatient Psychiatry")],
                                           "R5", "Planning", 100))
 
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
 
         self.assertEqual(draft["status"], "optimal", draft["blockers"])
         self.assertEqual(draft["preference_scores"]["capacity_overflow"], 0)
@@ -514,7 +512,7 @@ class R1SolverTests(unittest.TestCase):
 
         # Leave moves the start past the occupied month. The same place is now available.
         book["residents"][0]["postings"][0].update(status="loa", value="LOA")
-        delayed = draft_schedule(book, STORE)
+        delayed = draft_schedule(book)
         self.assertEqual(delayed["preference_scores"]["capacity_overflow"], 0)
         self.assertEqual(delayed["preference_scores"]["missing_clusters"], 0)
 
@@ -525,7 +523,7 @@ class R1SolverTests(unittest.TestCase):
             if "Inpatient" in row["posting"]:
                 row["max"] = "0"
 
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
 
         # The even allocation sends one resident to NUH and one back to SHS.
         self.assertEqual(draft["status"], "optimal", draft["blockers"])
@@ -543,7 +541,7 @@ class R1SolverTests(unittest.TestCase):
         del book["annual_sheets"][0]["residents"][1]["postings"][6:]
         book["residents"][1]["residency_year"] = "R1,R2"
 
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
 
         # R2 offers NUH, but zero allocation deviation requires IMH here.
         self.assertEqual(draft["status"], "optimal", draft["blockers"])
@@ -562,13 +560,13 @@ class R1SolverTests(unittest.TestCase):
         set_history(book, ["TTSH General Medicine"] * 4 + ["NNI Neurology"] * 2 + [None] * 6)
         next(row for row in book["postings"]["core"] if row["posting"] == "IMH Inpatient Psychiatry")["max"] = "0"
         leave_after(book, 6)
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         person = draft["residents"][0]
         self.assertEqual(person["months"][0]["label"], "NUH Inpatient Psychiatry")
         self.assertEqual(draft["soft_results"]["missing_clusters"], 0)
         for month in book["residents"][0]["postings"]:
             month.update(status="loa", value="LOA")
-        paused = draft_schedule(book, STORE)
+        paused = draft_schedule(book)
         self.assertEqual(paused["soft_targets"]["inpatient_residents"], 0)
         self.assertEqual(paused["soft_results"]["missing_clusters"], 1)
         self.assert_one_proven_cluster_gap(paused)
@@ -813,7 +811,7 @@ class R1SolverTests(unittest.TestCase):
 
     def test_blocked_unknown_and_model_invalid_never_return_fake_solution(self):
         workbook = r1_book()
-        unknown = draft_schedule(workbook, STORE, max_seconds=0)
+        unknown = draft_schedule(workbook, max_seconds=0)
         self.assertEqual(unknown["status"], "unknown")
         self.assertEqual(unknown["residents"], [])
         solve = cp_model.CpSolver.solve
@@ -823,7 +821,7 @@ class R1SolverTests(unittest.TestCase):
             return solve(solver, model, callback)
 
         with patch("scheduler.cp_model.CpSolver.solve", new=invalid_model):
-            invalid = draft_schedule(workbook, STORE)
+            invalid = draft_schedule(workbook)
         self.assertEqual(invalid["status"], "model_invalid")
         self.assertEqual(invalid["residents"], [])
         self.assertNotIn("best_objective_bound", invalid["optimisation_stages"][0])
@@ -841,7 +839,7 @@ class R1SolverTests(unittest.TestCase):
                     changed["issues"] = [{"code": "duplicate_mcr", "records": [{"source": history["source"]}]}]
                 else:
                     changed["issues"] = [{"code": "duplicate_mcr", "records": [{"source": changed["residents"][0]["source"]}]}]
-                blocked = draft_schedule(changed, STORE)
+                blocked = draft_schedule(changed)
                 self.assertEqual(blocked["status"], "blocked")
                 self.assertEqual(blocked["residents"], [])
                 self.assertIn(expected, {b["code"] for b in blocked["blockers"]})
@@ -849,7 +847,7 @@ class R1SolverTests(unittest.TestCase):
         unrelated = deepcopy(workbook)
         unrelated["postings"]["electives"] = [{"residency_year": "R2", "institution": "IMH", "elective": "ANDS",
             "source": {"sheet": "Postings", "row": 100}, "remarks": [{"text": "Unimplemented elective restriction", "source": {"sheet": "Postings", "row": 101}}]}]
-        self.assertEqual(draft_schedule(unrelated, STORE)["status"], "optimal")
+        self.assertEqual(draft_schedule(unrelated)["status"], "optimal")
 
 
 if __name__ == "__main__":

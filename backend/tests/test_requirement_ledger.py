@@ -2,7 +2,7 @@ import unittest
 from copy import deepcopy
 
 from tests.auth_client import authenticated_client
-from history_review import ReviewStore, evaluate_review
+from history_review import evaluate_review
 from requirement_ledger import build_requirement_ledger
 
 
@@ -28,8 +28,8 @@ def book(history, planning="2027-07"):
                          "electives": []}}
 
 
-def ledger(workbook, decisions=()):
-    return build_requirement_ledger(workbook, ReviewStore.model_validate({"version": 1, "decisions": list(decisions)}))
+def ledger(workbook):
+    return build_requirement_ledger(workbook)
 
 
 def requirement(result, key):
@@ -91,7 +91,7 @@ class RequirementLedgerTests(unittest.TestCase):
             self.assertEqual({r["remaining_months"] for r in r1}, {2, 4, 6})
             self.assertTrue(all(r["expected_months"] == 0 for r in r1))
         self.assertEqual(len(result["residents"]), 1)
-        entries = evaluate_review(workbook, ReviewStore(version=1, decisions=[]), "schedule")["entries"]
+        entries = evaluate_review(workbook, "schedule")["entries"]
         self.assertTrue(all("kind" not in source for entry in entries for source in entry["sources"]))
         self.assertEqual(workbook, original)
         duplicate = IncomingIntakeTests().parse([("Resident 1", None, "R1", 2027)] * 2)
@@ -123,7 +123,7 @@ class RequirementLedgerTests(unittest.TestCase):
         self.assertEqual(person["warnings"], [])
         self.assertEqual(requirement(result, "r1.general_medicine")["remaining_months"], 3)
         self.assertEqual(requirement(result, "r1.inpatient_psychiatry")["remaining_months"], 0)
-        self.assertEqual(draft_schedule(workbook, ReviewStore(version=1, decisions=[]))["status"], "optimal")
+        self.assertEqual(draft_schedule(workbook)["status"], "optimal")
         self.assertEqual(workbook, original)
         for uncertainty in ("missing_intake", "missing_month", "blank_month", "unresolved_month", "pre_intake_credit", "unsafe_history"):
             with self.subTest(uncertainty=uncertainty):
@@ -149,17 +149,13 @@ class RequirementLedgerTests(unittest.TestCase):
         workbook = book([resident([("2026-06", "TTSH General Medicine")])], "2026-07")
         original = deepcopy(workbook)
         with authenticated_client(self) as client:
-            response = client.post("/api/requirement-ledger", json={"workbook": workbook, "store": {"version": 1, "decisions": []}})
+            response = client.post("/api/requirement-ledger", json={"workbook": workbook})
             self.assertEqual(response.status_code, 200)
             result = response.json()
             self.assertEqual(result["cutoff"], "2026-06")
             self.assertEqual(result["basis"], "projected_expected_not_certified")
             self.assertEqual(result["residents"][0]["months"][0]["evidence"][0]["source"], workbook["annual_sheets"][0]["residents"][0]["postings"][0]["source"])
-            for payload in ({"workbook": {}, "store": {"version": 1, "decisions": []}},
-                            {"workbook": workbook, "store": {"version": 2, "decisions": []}}):
-                invalid = client.post("/api/requirement-ledger", json=payload)
-                self.assertEqual(invalid.status_code, 422)
-            self.assertIn("Import the workbook again", client.post("/api/requirement-ledger", json={"workbook": {}, "store": {"version": 1, "decisions": []}}).json()["detail"])
+            self.assertIn("Import the workbook again", client.post("/api/requirement-ledger", json={"workbook": {}}).json()["detail"])
         self.assertEqual(workbook, original)
 
     def test_dynamic_cutoff_sources_duplicates_and_no_mutation(self):
@@ -235,23 +231,12 @@ class RequirementLedgerTests(unittest.TestCase):
         gap = months[:6] + tail
         self.assertEqual(requirement(ledger(book([resident(gap, "R3")])), "r3.continuity_clinic")["expected_months"], 12)
 
-    def test_year_confirmation_remediation_stale_and_programme_validation(self):
+    def test_automatic_remediation_and_programme_validation(self):
         history = resident([("2026-01", "TTSH General Medicine")], "R3")
         workbook = book([history])
         self.assertEqual(requirement(ledger(workbook), "r1.general_medicine")["expected_months"], 1)
-        reviewed = evaluate_review(workbook, ReviewStore(version=1, decisions=[]))
-        candidate = next(item for item in reviewed["catalogue"] if item["label"] == "TTSH General Medicine")
-        decision = {"kind": "resident", "context": reviewed["entries"][0]["context"],
-                    "target": {key: candidate[key] for key in ("key", "signature")}, "requirement_year": "R1"}
-        self.assertEqual(requirement(ledger(workbook, [decision]), "r1.general_medicine")["expected_months"], 1)
-        stale = deepcopy(decision)
-        stale["target"]["signature"] = "changed"
-        self.assertEqual(ledger(workbook, [stale])["residents"][0]["months"][0]["status"], "pending")
         history["postings"][0]["value"] += " (Remediation)"
-        reviewed = evaluate_review(workbook, ReviewStore(version=1, decisions=[]))
-        decision["context"] = reviewed["entries"][0]["context"]
         self.assertEqual(requirement(ledger(workbook), "r1.general_medicine")["expected_months"], 1)
-        self.assertEqual(requirement(ledger(workbook, [decision]), "r1.general_medicine")["expected_months"], 1)
         added_site = book([resident([("2026-01", "TTSH Geriatric Psychiatry")], "R2")])
         self.assertEqual(requirement(ledger(added_site), "r2.geriatric_psychiatry")["expected_months"], 1)
 

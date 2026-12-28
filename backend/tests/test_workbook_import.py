@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from tests.auth_client import authenticated_client
 from openpyxl import Workbook
 from openpyxl.styles import Font
-from history_review import ReviewStore, catalogue_entries, evaluate_review
+from history_review import catalogue_entries, evaluate_review
 from request_preferences import resolve_requests
 from rules.r5_rules import elective_durations, supported_option
 from scheduler_inputs import prepare_scheduler_inputs
@@ -209,7 +209,7 @@ class StructuredPostingImportTests(unittest.TestCase):
 
     def test_r5_elective_lengths_and_additional_credit_reach_scheduler(self):
         workbook = parse_workbook(structured_workbook_bytes())
-        prepared = prepare_scheduler_inputs(workbook, ReviewStore(version=1, decisions=[]))
+        prepared = prepare_scheduler_inputs(workbook)
         self.assertFalse(prepared["blockers"])
         options = {o["label"]: o for o in prepared["catalogue_options"] if o["residency_year"] == "R5"}
         credit = options["IMH Child and EPIP"]
@@ -273,7 +273,7 @@ class WorkbookImportTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 200, response.text)
                     self.assertEqual(response.json()["target_year"], expected)
 
-    def test_prepare_year_rebuilds_selected_workbook_and_applies_schedule_reviews(self):
+    def test_prepare_year_rebuilds_selected_workbook_and_matches_schedule_labels(self):
         def edit(w):
             for year, col, header_row in ((2026, 2, 3), (2027, 4, 2)):
                 sheet = w[f"Jul {year} - Jun {year + 1}"]
@@ -285,17 +285,7 @@ class WorkbookImportTests(unittest.TestCase):
         content = workbook_bytes(edit)
         latest = parse_workbook(content)
         earlier = parse_workbook(content, 2026)
-        store = ReviewStore(version=1, decisions=[])
-        initial_review = evaluate_review(earlier, store, "schedule")
-        entry = initial_review["entries"][0]
-        candidate = initial_review["catalogue"][0]
-        store = ReviewStore.model_validate({"version": 1, "decisions": [{
-            "kind": "resident", "context": entry["context"],
-            "target": {"key": candidate["key"], "signature": candidate["signature"]},
-            "requirement_year": "R2",
-        }]})
-        expected_labels = evaluate_review(earlier, store, "schedule")
-        self.assertEqual(expected_labels["entries"][0]["review"]["status"], "reviewed")
+        expected_labels = evaluate_review(earlier, "schedule")
         self.assertEqual(earlier["residents"][1]["slot_id"], "intake-2026-slot-04")
         self.assertNotEqual(latest["requests"][0]["matched_resident_source"], earlier["requests"][0]["matched_resident_source"])
 
@@ -309,7 +299,7 @@ class WorkbookImportTests(unittest.TestCase):
         self.assertEqual(raw_context, original)
 
         with authenticated_client(self) as client:
-            body = {**raw_context, "target_year": 2026, "store": store.model_dump()}
+            body = {**raw_context, "target_year": 2026}
             result = client.post("/api/prepare-year", json=body)
             self.assertEqual(result.status_code, 200, result.text)
             self.assertEqual(result.json(), {"workbook": earlier, "labels": expected_labels})

@@ -9,7 +9,6 @@ from unittest.mock import patch
 from ortools.sat.python import cp_model
 from scheduler import (_posting_balance_relaxation, _posting_block_relaxation, _solve_priorities,
                        draft_schedule, DraftCancelled)
-from tests.test_r1_solver import STORE
 from tests.test_r5_rules import r5_book
 from tests.test_requirement_ledger import resident
 
@@ -59,7 +58,7 @@ class PostingBoundTests(unittest.TestCase):
                         assignments.update((v.name, result[0].value(v)) for v in variables)
                     return result
                 with patch("scheduler._solve_priorities", side_effect=capture):
-                    explicit = draft_schedule(book, STORE, max_seconds=20)
+                    explicit = draft_schedule(book, max_seconds=20)
                 self.assertEqual(explicit["residents"][0]["requests"][0]["status"], "met")
                 if variant == "combined":
                     self.assertEqual(sum(m["target"]["requirement_id"] == COMBINED for m in explicit["residents"][0]["months"]), 6)
@@ -70,7 +69,7 @@ class PostingBoundTests(unittest.TestCase):
                     return _solve_priorities(model, objectives, variables, *args, **kwargs)
                 with patch("scheduler._posting_count", side_effect=lambda model, expression, maximum, name: expression), patch(
                         "scheduler._solve_priorities", side_effect=fixed):
-                    raw = draft_schedule(book, STORE, max_seconds=20)
+                    raw = draft_schedule(book, max_seconds=20)
                 self.assertEqual(raw["status"], "optimal")
                 self.assertEqual(raw["soft_results"], explicit["soft_results"])
                 for draft in (explicit, raw):
@@ -165,7 +164,7 @@ class PostingBoundTests(unittest.TestCase):
                 book["residents"][0]["postings"][1].update(status="loa", value="LOA")
                 original = deepcopy(book)
                 with patch('scheduler._posting_balance_relaxation', wraps=_posting_balance_relaxation) as relaxation:
-                    result = draft_schedule(book, STORE, max_seconds=30)
+                    result = draft_schedule(book, max_seconds=30)
                 self.assertEqual(result['status'], 'optimal', result['blockers'])
                 year_totals, totals, weights = relaxation.call_args.args
                 self.assertEqual(totals, expected_totals)
@@ -188,7 +187,7 @@ class PostingBoundTests(unittest.TestCase):
                 # Replacing the explicit counts with the previous raw sums must
                 # preserve the optimum with partial history, LOA and progression.
                 with patch("scheduler._posting_count", side_effect=lambda model, expression, maximum, name: expression):
-                    raw = draft_schedule(book, STORE, max_seconds=30)
+                    raw = draft_schedule(book, max_seconds=30)
                 self.assertEqual(raw['status'], 'optimal', raw['blockers'])
                 self.assertEqual(raw['soft_results']['posting_balance'], expected)
                 for draft in (result, raw):

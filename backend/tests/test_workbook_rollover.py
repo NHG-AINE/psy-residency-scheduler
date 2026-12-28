@@ -10,7 +10,7 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.workbook.defined_name import DefinedName
 
-from history_review import ReviewStore, evaluate_review
+from history_review import evaluate_review
 from requirement_ledger import build_requirement_ledger
 from workbook_export import export_workbook
 from workbook_import import WorkbookError, parse_workbook, posting_catalogue
@@ -22,7 +22,6 @@ LATEST = 'Jul 2027 - Jun 2028'
 NEXT = 'Jul 2028 - Jun 2029'
 MEDICINE = 'NUH Medicine & Neurology'
 INPATIENT = 'IMH Inpatient Psychiatry'
-STORE = ReviewStore(version=1, decisions=[])
 
 
 def fixture(*, next_sheet=False, request_notes=False):
@@ -117,7 +116,7 @@ class WorkbookRolloverTests(unittest.TestCase):
         earlier = 'Jul 2023 - Jun 2024'
         remarks = {earlier: {'3:2023-07': 'Past'}, LATEST: {'3:2027-07': 'Recent'}}
         for draft in (None, edited_draft(content)):
-            output, _, _ = prepare_next_workbook(content, STORE, draft, remarks=remarks)
+            output, _, _ = prepare_next_workbook(content, draft, remarks=remarks)
             self.assertEqual(parse_workbook(output)['remarks'], remarks)
             sheet = load_workbook(BytesIO(output))[earlier]
             self.assertIn('Remarks', sheet['G3'].comment.text)
@@ -139,7 +138,7 @@ class WorkbookRolloverTests(unittest.TestCase):
         content = with_control.getvalue()
         draft = edited_draft(content)
         normal_export, _ = export_workbook(content, 2027, draft)
-        output, year, warnings = prepare_next_workbook(content, STORE, draft, target_year=2028)
+        output, year, warnings = prepare_next_workbook(content, draft, target_year=2028)
         self.assertEqual(year, 2028)
         self.assertEqual(warnings['anonymous_slots'], [5])
         self.assertEqual(warnings['unresolved_progress'], [7])
@@ -209,7 +208,7 @@ class WorkbookRolloverTests(unittest.TestCase):
     def test_endpoint_uses_latest_worksheet_without_draft_and_checks_target_year(self):
         client = authenticated_client(self)
         content = fixture()
-        fields = {'target_year': 2028, 'store': STORE.model_dump_json()}
+        fields = {'target_year': 2028}
         response = client.post('/api/export/prepare-next-year', data=fields, files={'originalFile': ('Roster.xlsx', content)})
         self.assertEqual(response.status_code, 200, response.text[:300] if response.status_code != 200 else '')
         self.assertIn('Prepared%202028-2029.xlsx', response.headers['Content-Disposition'])
@@ -218,9 +217,9 @@ class WorkbookRolloverTests(unittest.TestCase):
         self.assertIsNone(load_workbook(BytesIO(response.content))[LATEST]['R3'].value)
         for existing in (fixture(next_sheet=True), response.content):
             with self.subTest(size=len(existing)), self.assertRaisesRegex(WorkbookError, 'already exists'):
-                prepare_next_workbook(existing, STORE, target_year=2028)
+                prepare_next_workbook(existing, target_year=2028)
 
-    def test_saved_review_credits_the_exact_historical_period_after_reimport(self):
+    def test_unresolved_history_preserves_recorded_year_after_reimport(self):
         workbook = load_workbook(BytesIO(fixture()))
         for cell in workbook[LATEST]['G3:L3'][0]:
             cell.value = 'Combined medicine shorthand'
@@ -228,20 +227,6 @@ class WorkbookRolloverTests(unittest.TestCase):
         stream = BytesIO()
         workbook.save(stream)
         content = stream.getvalue()
-        history = evaluate_review(parse_workbook(content), STORE)
-        entry = next(entry for entry in history['entries'] if entry['months'][0]['value'] == 'Combined medicine shorthand')
-        candidate = next(candidate for candidate in history['catalogue'] if candidate['label'] == MEDICINE)
-        store = ReviewStore.model_validate({'version': 1, 'decisions': [{
-            'kind': 'resident', 'context': entry['context'], 'requirement_year': 'R1',
-            'target': {key: candidate[key] for key in ('key', 'signature')},
-        }]})
-        unresolved, _, warnings = prepare_next_workbook(content, STORE, target_year=2028)
+        unresolved, _, warnings = prepare_next_workbook(content, target_year=2028)
         self.assertIn(3, warnings['unresolved_progress'])
         self.assertEqual(parse_workbook(unresolved)['residents'][0]['residency_year'], 'R1')
-        resolved, _, warnings = prepare_next_workbook(content, store, target_year=2028)
-        self.assertNotIn(3, warnings['unresolved_progress'])
-        imported = parse_workbook(resolved)
-        self.assertEqual(imported['residents'][0]['residency_year'], 'R2')
-        ledger = build_requirement_ledger(imported, store)
-        self.assertEqual(ledger['cutoff'], '2028-06')
-        self.assertEqual(ledger['residents'][0]['r1_routes'][1]['evidence_status'], 'supported')

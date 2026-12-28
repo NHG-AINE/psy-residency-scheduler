@@ -1206,7 +1206,7 @@ def _fix_carryforward(model, planned, future):
         model.add(sum(linked[key]) == count)
 
 
-def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, fixed=None, prepared=None, search=None):
+def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, fixed=None, prepared=None, search=None):
     """Schedule remaining R1 through R5 work in progression order.
 
     All years share capacity,
@@ -1218,7 +1218,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
     if cancel and cancel.is_set():
         raise DraftCancelled()
     if prepared is None:
-        prepared = prepare_scheduler_inputs(workbook, reviewstore)
+        prepared = prepare_scheduler_inputs(workbook)
     if cancel and cancel.is_set():
         raise DraftCancelled()
     years = {"r1", "r2", "r3", "r4", "r5"}
@@ -1327,7 +1327,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
     result["capacity_coverage_notes"] = []
     retained_entries = []
     retained_potential = {}
-    for entry in evaluate_review(workbook, reviewstore, scope="schedule")["entries"]:
+    for entry in evaluate_review(workbook, scope="schedule")["entries"]:
         source = entry["sources"][0]
         person = next((p for p in workbook["residents"] if all(p["source"].get(k) == source.get(k) for k in ("sheet", "row"))), None)
         if person is None:
@@ -1336,7 +1336,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         if selected_index is not None:
             retained_entries.append((selected_index, person, entry))
             continue
-        target = entry["review"].get("target") if entry["review"]["status"] in {"automatic_match", "reviewed", "label_confirmed", "credit_review_required"} else None
+        target = entry["review"].get("target") if entry["review"]["status"] in {"automatic_match", "credit_review_required"} else None
         option = next((o for o in prepared["catalogue_options"] if target and o["source"] == target["source"]), None)
         if option is None or len({(src.get("sheet"), src.get("row")) for src in entry["sources"]}) != 1:
             result["capacity_coverage_notes"].append({"code": "unresolved_occupied_posting", "source": source})
@@ -1424,7 +1424,7 @@ def draft_schedule(workbook, reviewstore, max_seconds=DEFAULT_SOLVE_SECONDS, can
         potential = {month for choice in candidates[i] for month, option in enumerate(choice["schedule"]) if option}
         potential.update(month for placement in placements[i] for month in placement["months"])
         retained_potential[i] = potential
-        target = entry["review"].get("target") if entry["review"]["status"] in {"automatic_match", "reviewed", "label_confirmed", "credit_review_required"} else None
+        target = entry["review"].get("target") if entry["review"]["status"] in {"automatic_match", "credit_review_required"} else None
         option = next((o for o in prepared["catalogue_options"] if target and o["source"] == target["source"]), None)
         for posting in entry["months"]:
             month = next((m for m, value in enumerate(prepared["planning_months"]) if value["month"] == posting["month"]), None)

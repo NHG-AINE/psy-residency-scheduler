@@ -13,7 +13,7 @@ else:
     from workbook_import import normalized_label, optional_integer, posting_catalogue, recorded_years
 
 
-def prepare_scheduler_inputs(workbook, reviewstore):
+def prepare_scheduler_inputs(workbook):
     """Compose importer and ledger data for a new schedule from the latest upload.
 
     workbook is the parsed importer result with validated July-June headings.
@@ -22,7 +22,7 @@ def prepare_scheduler_inputs(workbook, reviewstore):
     policy_reviews retain unsupported remarks which must be addressed before a
     solver uses those options. Recorded R-year never grants completion.
     """
-    ledger = build_requirement_ledger(workbook, reviewstore)
+    ledger = build_requirement_ledger(workbook)
     options, catalogue_blockers, policy_reviews, catalogue_summaries = [], [], [], []
     postings = workbook.get("postings", {})
     for category, rows in (("core", postings.get("core", [])), ("elective", postings.get("electives", []))):

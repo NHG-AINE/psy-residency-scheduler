@@ -1,7 +1,6 @@
 import unittest
 from copy import deepcopy
 
-from history_review import ReviewStore
 from programme_requirements import validate_posting
 from requirement_ledger import build_requirement_ledger
 from scheduler_inputs import prepare_scheduler_inputs
@@ -9,7 +8,6 @@ from tests.test_requirement_ledger import book, resident
 from tests import test_workbook_import
 
 
-STORE = ReviewStore(version=1, decisions=[])
 
 
 def planning_book(history=(), planning="2027-07"):
@@ -35,8 +33,8 @@ class SchedulerInputsTests(unittest.TestCase):
         workbook["residents"].extend(imported["residents"])
         workbook["requests"] = [{"posting_request": "Prefer October", "period": "Oct"}]
         original = deepcopy(workbook)
-        result = prepare_scheduler_inputs(workbook, STORE)
-        expected = build_requirement_ledger(workbook, STORE)
+        result = prepare_scheduler_inputs(workbook)
+        expected = build_requirement_ledger(workbook)
         self.assertEqual(result["cutoff"], "2027-06")
         self.assertEqual(result["planning_months"], workbook["months"])
         self.assertEqual(result["requests"], workbook["requests"])
@@ -47,7 +45,7 @@ class SchedulerInputsTests(unittest.TestCase):
         self.assertTrue(result["residents"][1]["input_ready"])
         self.assertTrue(result["residents"][-1]["input_ready"])
         earlier = planning_book([resident([("2026-06", "TTSH General Medicine")])], "2026-07")
-        self.assertEqual(prepare_scheduler_inputs(earlier, STORE)["cutoff"], "2026-06")
+        self.assertEqual(prepare_scheduler_inputs(earlier)["cutoff"], "2026-06")
         self.assertEqual(workbook, original)
 
     def test_planning_loa_unavailable_but_blank_and_existing_posting_schedulable(self):
@@ -56,13 +54,13 @@ class SchedulerInputsTests(unittest.TestCase):
         workbook["months"] = [{"month": p["month"]} for p in raw["postings"]]
         workbook["residents"][0]["postings"] = raw["postings"]
         workbook["residents"][0]["residency_year"] = "R2,R3"
-        result = prepare_scheduler_inputs(workbook, STORE)["residents"][0]
+        result = prepare_scheduler_inputs(workbook)["residents"][0]
         self.assertEqual([m["available"] for m in result["availability"]], [False, True, True])
         self.assertEqual(result["availability"][2]["evidence"][0]["value"], "TTSH General Medicine")
         self.assertTrue(result["input_ready"])
         self.assertEqual(result["recorded_years"], ["r2", "r3"])
         workbook["residents"][0]["postings"].pop()
-        missing = prepare_scheduler_inputs(workbook, STORE)["residents"][0]
+        missing = prepare_scheduler_inputs(workbook)["residents"][0]
         self.assertFalse(missing["availability"][-1]["available"])
         self.assertFalse(missing["input_ready"])
 
@@ -78,7 +76,7 @@ class SchedulerInputsTests(unittest.TestCase):
                       "source": {"sheet": "Reference", "row": 111}}])
         core[0]["max"], core[1]["max"] = None, "0"
         core[0]["remarks"] = "To be completed in the first 6 months of R1"
-        result = prepare_scheduler_inputs(workbook, STORE)
+        result = prepare_scheduler_inputs(workbook)
         options = result["catalogue_options"]
         self.assertEqual([o["capacity"] for o in options[:2]], [None, 0])
         self.assertEqual(options[0]["label"], core[0]["posting"])
@@ -105,7 +103,7 @@ class SchedulerInputsTests(unittest.TestCase):
             with self.subTest(field=field, value=value):
                 changed = deepcopy(workbook)
                 changed["postings"]["core"][0][field] = value
-                prepared = prepare_scheduler_inputs(changed, STORE)
+                prepared = prepare_scheduler_inputs(changed)
                 self.assertFalse(prepared["input_ready"])
                 self.assertIn(reason, prepared["catalogue_options"][0]["reasons"])
                 self.assertEqual(prepared["blockers"][0]["source"], core[0]["source"])
@@ -115,18 +113,18 @@ class SchedulerInputsTests(unittest.TestCase):
         workbook["issues"] = [{"code": "missing_mcr", "records": [{"source": {"sheet": "Unrelated", "row": 99}}]},
                               {"code": "unmatched_request", "source": {"sheet": "Request", "row": 9}},
                               {"code": "unmapped_posting", "sources": [{"sheet": "Unrelated", "row": 8}]}]
-        result = prepare_scheduler_inputs(workbook, STORE)
+        result = prepare_scheduler_inputs(workbook)
         self.assertFalse(result["input_ready"])
         self.assertEqual(result["residents"][0]["blockers"][0]["sources"], [workbook["annual_sheets"][0]["residents"][0]["postings"][0]["source"]])
         safe = planning_book([resident([("2026-06", "TTSH General Medicine")])])
         safe["issues"] = workbook["issues"]
-        self.assertTrue(prepare_scheduler_inputs(safe, STORE)["input_ready"])
+        self.assertTrue(prepare_scheduler_inputs(safe)["input_ready"])
         safe["issues"].append({"code": "duplicate_mcr", "records": [{"source": safe["residents"][0]["source"]}]})
-        unsafe = prepare_scheduler_inputs(safe, STORE)
+        unsafe = prepare_scheduler_inputs(safe)
         self.assertEqual(len(unsafe["residents"]), 1)
         self.assertFalse(unsafe["input_ready"])
         self.assertEqual(unsafe["residents"][0]["blockers"][0], {"code": "unsafe_identity", "source": safe["residents"][0]["source"]})
-        unknown = prepare_scheduler_inputs(planning_book(), STORE)
+        unknown = prepare_scheduler_inputs(planning_book())
         self.assertEqual(unknown["residents"][0]["blockers"][0]["code"], "historical_progress_unknown")
 
 

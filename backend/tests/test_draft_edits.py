@@ -5,7 +5,7 @@ import unittest
 from tests.auth_client import authenticated_client
 from draft_edits import validate_draft_change
 from scheduler import draft_schedule
-from tests.test_r1_solver import STORE, r1_book
+from tests.test_r1_solver import r1_book
 from tests.test_r2_rules import r2_book
 from tests.test_r3_rules import r3_book
 from tests.test_r4_rules import r4_book
@@ -23,9 +23,9 @@ class DraftEditTests(unittest.TestCase):
         source = book["residents"][0]["source"]
         book["requests"] = [{"matched_resident_source": source, "posting_request": "CGH Geriatric Psychiatry",
                              "period": "Jul - Sep 2027"}]
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         change = {"kind": "loa", "resident": source, "start": "2027-07", "from_month": "2027-07", "through": "2027-09"}
-        edited = validate_draft_change(book, STORE, draft, change)["draft"]
+        edited = validate_draft_change(book, draft, change)["draft"]
         request = edited["residents"][0]["requests"][0]
         self.assertEqual(request["status"], "not_met")
         self.assertEqual(request["replacement_months"], ["2027-07", "2027-08", "2027-09"])
@@ -40,11 +40,11 @@ class DraftEditTests(unittest.TestCase):
         source = book["residents"][0]["source"]
         book["requests"] = [{"matched_resident_source": source, "posting_request": "CGH Geriatric Psychiatry",
                              "period": "Jul - Sep 2027"}]
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         original = draft["residents"][0]
         self.assertEqual(original["requests"][0]["status"], "met")
         change = {"kind": "loa", "resident": source, "start": "2027-07", "from_month": "2027-08", "through": "2027-08"}
-        result = validate_draft_change(book, STORE, draft, change)
+        result = validate_draft_change(book, draft, change)
         edited = result["draft"]
         person = edited["residents"][0]
         self.assertEqual(person["months"][1]["status"], "loa")
@@ -57,13 +57,13 @@ class DraftEditTests(unittest.TestCase):
         self.assertIn("1 month outstanding", warning["message"])
         self.assertIn("CGH Geriatric Psychiatry", warning["message"])
         self.assertIn(warning, edited["edit_warnings"])
-        self.assertIsNone(validate_draft_change(book, STORE, draft, {**change, "through": "2027-10"})["draft"])
-        restored = validate_draft_change(book, STORE, edited, {**change, "kind": "restore"})["draft"]
+        self.assertIsNone(validate_draft_change(book, draft, {**change, "through": "2027-10"})["draft"])
+        restored = validate_draft_change(book, edited, {**change, "kind": "restore"})["draft"]
         self.assertEqual(restored["residents"], draft["residents"])
         self.assertEqual(restored["edit_warnings"], [])
 
     def edit(self, book, draft, start, option):
-        return validate_draft_change(book, STORE, draft, {
+        return validate_draft_change(book, draft, {
             "kind": "edit", "resident": draft["residents"][0]["source"], "start": start,
             "posting": option["posting"], "institution": option["institution"], "offering": option["source"]})
 
@@ -81,7 +81,7 @@ class DraftEditTests(unittest.TestCase):
                     for label, period in [("CGH Geriatric Psychiatry", "Jul - Sep 2027"),
                                           ("NUH Child & Adolescent Psychiatry", "Oct - Dec 2027")]
                 ]
-                original = draft_schedule(book, STORE)
+                original = draft_schedule(book)
                 person, = original["residents"]
                 self.assertEqual([m["label"] for m in person["months"][::3]], ["CGH Geriatric Psychiatry",
                     "NUH Child & Adolescent Psychiatry", "IMH Forensic Psychiatry", "IMH Forensic Psychiatry"])
@@ -94,9 +94,9 @@ class DraftEditTests(unittest.TestCase):
                 self.assertEqual((assignments.count(longer), assignments.count(shorter)), (9, 3))
                 self.assertEqual(saved["residents"][0]["carryforward"], [])
                 swap = {"resident": person["source"], "start": "2027-07", "destination": "2027-10", "kind": "swap"}
-                swapped = validate_draft_change(book, STORE, saved, swap)
+                swapped = validate_draft_change(book, saved, swap)
                 self.assertIsNotNone(swapped["draft"], swapped["issues"])
-                inserted = validate_draft_change(book, STORE, swapped["draft"], {
+                inserted = validate_draft_change(book, swapped["draft"], {
                     **swap, "start": "2028-01", "kind": "insert", "side": "before"})
                 self.assertIsNotNone(inserted["draft"], inserted["issues"])
                 last = inserted["draft"]["residents"][0]["months"][-1]
@@ -118,7 +118,7 @@ class DraftEditTests(unittest.TestCase):
         incoming = deepcopy(r1_book()["residents"][0])
         incoming.update(name="Incoming", mcr="SYN002", source={"sheet": book["target_sheet"], "row": 99})
         book["residents"].append(incoming)
-        original = draft_schedule(book, STORE, max_seconds=5)
+        original = draft_schedule(book, max_seconds=5)
         geri = next(o for o in original["edit_options"] if o["requirement_id"] == GERI and o["institution"] == "CGH")
         result = self.edit(book, original, "2027-07", geri)
         self.assertIsNotNone(result["draft"], result["issues"])
@@ -135,7 +135,7 @@ class DraftEditTests(unittest.TestCase):
         inpatient = other["months"][6]
         alternate = next(o for o in saved["edit_options"] if o["requirement_id"] == inpatient["target"]["requirement_id"]
                          and o["institution"] != inpatient["target"]["institution"])
-        changed = validate_draft_change(book, STORE, saved, {
+        changed = validate_draft_change(book, saved, {
             "kind": "edit", "resident": other["source"], "start": inpatient["block_start"],
             "posting": alternate["posting"], "institution": alternate["institution"], "offering": alternate["source"]})
         self.assertIsNotNone(changed["draft"], changed["issues"])
@@ -148,7 +148,7 @@ class DraftEditTests(unittest.TestCase):
             month.update(status="loa", value="LOA")
         book["requests"] = [{"matched_resident_source": roster["source"],
                              "posting_request": "CGH Geriatric Psychiatry", "period": "Jul - Sep 2027"}]
-        original = draft_schedule(book, STORE, max_seconds=5)
+        original = draft_schedule(book, max_seconds=5)
         person, = original["residents"]
         self.assertEqual([m["label"] for m in person["months"][:3]], ["CGH Geriatric Psychiatry"] * 3)
         future = {row["requirement_id"]: row for row in person["carryforward"]}
@@ -176,13 +176,13 @@ class DraftEditTests(unittest.TestCase):
             {"text": "(All required 6 months duration)"}]
         book["requests"] = [{"matched_resident_source": roster["source"], "posting_request": label, "period": period}
             for label, period in ((child, "Mar - May 2028"), (elective, None))]
-        original = draft_schedule(book, STORE, max_seconds=5)
+        original = draft_schedule(book, max_seconds=5)
         person, = original["residents"]
         self.assertEqual([m["label"] for m in person["months"][-4:]], [child] * 3 + [elective])
         unrelated = next(row for row in person["carryforward"] if row["requirement_id"] == GERI)
         self.assertIsNone(unrelated["block_start"])
         self.assertEqual(unrelated["training_start"], 9)
-        edited = validate_draft_change(book, STORE, original, {"kind": "insert", "resident": person["source"],
+        edited = validate_draft_change(book, original, {"kind": "insert", "resident": person["source"],
             "start": "2028-06", "destination": "2028-03", "side": "before"})
         self.assertIsNotNone(edited["draft"], edited["issues"])
         updated, = edited["draft"]["residents"]
@@ -196,7 +196,7 @@ class DraftEditTests(unittest.TestCase):
         for row in legacy["residents"][0]["carryforward"]:
             row.pop("block_start")
             row.pop("training_start", None)
-        edited = validate_draft_change(book, STORE, legacy, {"kind": "insert", "resident": person["source"],
+        edited = validate_draft_change(book, legacy, {"kind": "insert", "resident": person["source"],
             "start": "2028-06", "destination": "2028-03", "side": "before"})
         self.assertIsNotNone(edited["draft"], edited["issues"])
         legacy_updated, = edited["draft"]["residents"]
@@ -210,7 +210,7 @@ class DraftEditTests(unittest.TestCase):
         book = r5_book()
         labels = ["IMH Geriatric Psychiatry"] * 6 + ["CGH Geriatric Psychiatry"] * 3 + ["NUH Child & Adolescent Psychiatry"] * 3
         add_history(book, [(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", label) for i, label in enumerate(labels)])
-        edited = draft_schedule(book, STORE, max_seconds=5)
+        edited = draft_schedule(book, max_seconds=5)
         person, = edited["residents"]
         self.assertEqual({m["status"] for m in person["months"]}, {"requirements_completed"})
         self.assertEqual(person["carryforward"], [])
@@ -220,7 +220,7 @@ class DraftEditTests(unittest.TestCase):
         for row in book["postings"]["core"]:
             if row["posting"].startswith("NUH Child"):
                 row["max"] = "0"
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         person, other = draft["residents"]
         original = deepcopy(draft)
         month = next(m for m in person["months"] if m["target"]["requirement_id"] == "r2.child_adolescent_psychiatry")
@@ -234,7 +234,7 @@ class DraftEditTests(unittest.TestCase):
         self.assertIn("1 resident in Child", warnings[0]["message"])
         self.assertIn("The max is 0.", warnings[0]["message"])
         other_starts = list(dict.fromkeys(m["block_start"] for m in person["months"] if m["block_start"] != month["block_start"]))
-        swapped = validate_draft_change(book, STORE, edited, {"kind": "swap", "resident": person["source"],
+        swapped = validate_draft_change(book, edited, {"kind": "swap", "resident": person["source"],
             "start": other_starts[0], "destination": other_starts[1]})["draft"]
         self.assertTrue(any(i["code"] == "capacity_overflow" for i in swapped["edit_warnings"]))
         restore = next(o for o in draft["edit_options"] if o["source"] == month["target"]["source"])
@@ -244,13 +244,13 @@ class DraftEditTests(unittest.TestCase):
 
     def test_reverse_swap_restoring_generated_draft_has_no_preview_warning(self):
         book = r2_book(2)
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         person = draft["residents"][0]
         swap = {"kind": "swap", "resident": person["source"], "start": "2027-07", "destination": "2027-10"}
-        changed = validate_draft_change(book, STORE, draft, swap)
+        changed = validate_draft_change(book, draft, swap)
 
         reverse = {**swap, "start": swap["destination"], "destination": swap["start"]}
-        reversed_swap = validate_draft_change(book, STORE, json.loads(json.dumps(changed["draft"])), reverse)
+        reversed_swap = validate_draft_change(book, json.loads(json.dumps(changed["draft"])), reverse)
         self.assertEqual(reversed_swap["issues"], [])
         self.assertEqual(reversed_swap["draft"]["edit_warnings"], [])
         self.assertEqual([p["months"] for p in reversed_swap["draft"]["residents"]],
@@ -259,7 +259,7 @@ class DraftEditTests(unittest.TestCase):
     def test_leave_pauses_a_whole_block_and_cannot_be_a_swap_destination(self):
         book = r3_book()
         book["residents"][0]["postings"][3].update(status="loa", value="LOA")
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         person, = draft["residents"]
         first, leave = person["months"][0], person["months"][3]
         self.assertEqual({m["block_start"] for m in person["months"] if m["target"]}, {first["month"]})
@@ -272,11 +272,11 @@ class DraftEditTests(unittest.TestCase):
         self.assertEqual(updated["carryforward"], [{
             "requirement_id": target["requirement_id"], "institution": target["institution"],
             "label": target["label"], "months": 1, "block_start": first["month"]}])
-        response = validate_draft_change(book, STORE, draft, {"kind": "swap", "resident": person["source"],
+        response = validate_draft_change(book, draft, {"kind": "swap", "resident": person["source"],
             "start": first["month"], "destination": leave["month"]})
         self.assertIsNone(response["draft"])
         self.assertIn("recorded as leave", response["issues"][0]["message"])
-        june = validate_draft_change(book, STORE, draft, {"kind": "loa", "resident": person["source"],
+        june = validate_draft_change(book, draft, {"kind": "loa", "resident": person["source"],
             "start": first["month"], "from_month": "2028-06", "through": "2028-06"})
         warning = next(i for i in june["issues"] if i["code"] == "incomplete_training")
         self.assertIn("2 months outstanding", warning["message"])
@@ -297,7 +297,7 @@ class DraftEditTests(unittest.TestCase):
             for label, period in (("IMH Addiction Medicine", "Sep - Nov 2027"),
                                   ("IMH Child & Adolescent Psychiatry", "Dec 2027 - Feb 2028"),
                                   (geriatric, "Mar - May 2028"), (women, None))]
-        original = draft_schedule(book, STORE, max_seconds=5)
+        original = draft_schedule(book, max_seconds=5)
         person, other = original["residents"]
         self.assertEqual([month["label"] for month in person["months"][-4:]], [geriatric] * 3 + [women])
         self.assertEqual([(row["block_start"], row["months"]) for row in person["carryforward"]], [("2028-06", 2)])
@@ -307,7 +307,7 @@ class DraftEditTests(unittest.TestCase):
                 del saved["residents"][0]["carryforward"][0]["block_start"]
             for action in ({"kind": "swap"}, {"kind": "insert", "side": "before"}):
                 with self.subTest(action=action, legacy=saved is not original):
-                    result = validate_draft_change(book, STORE, saved, {
+                    result = validate_draft_change(book, saved, {
                         **action, "resident": source, "start": "2028-06", "destination": "2028-03"})
                     self.assertIsNotNone(result["draft"], result["issues"])
                     updated, unchanged = result["draft"]["residents"]
@@ -328,7 +328,7 @@ class DraftEditTests(unittest.TestCase):
 
     def test_r4_history_excludes_imh_for_inpatient_and_rejects_stale_offering(self):
         book = r4_book()
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         person, = draft["residents"]
         first = next(m for m in person["months"] if m["target"]["requirement_id"] == "r4.inpatient_psychiatry")
         imh = next(o for o in draft["edit_options"] if o["residency_year"] == "R4" and o["label"] == "IMH Inpatient Psychiatry")
@@ -341,7 +341,7 @@ class DraftEditTests(unittest.TestCase):
     def test_mixed_year_options_still_require_r2_before_r3(self):
         book = r3_book(complete_r2=False)
         book["residents"][0]["residency_year"] = "R2;R3"
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         person, = draft["residents"]
         clinic = next(o for o in draft["edit_options"] if o["residency_year"] == "R3")
         rejected = self.edit(book, draft, person["months"][0]["block_start"], clinic)
@@ -350,7 +350,7 @@ class DraftEditTests(unittest.TestCase):
 
     def test_r1_cannot_mix_a_paired_medicine_and_neurology_route(self):
         book = r1_book()
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         person, = draft["residents"]
         neurology = next(m for m in person["months"] if m["target"]["requirement_id"] == "r1.neurology")
         wrong_site = next(o for o in draft["edit_options"] if o["requirement_id"] == "r1.neurology" and o["label"] != neurology["label"])
@@ -372,7 +372,7 @@ class DraftEditTests(unittest.TestCase):
         for resident in book["residents"][1:]:
             resident["postings"][3].update(status="loa", value="LOA")
 
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         self.assertEqual(draft["capacity_overflows"], [])
         # Capacity forces the three schedules to cover each valid Neurology window.
         index = next(i for i, resident in enumerate(draft["residents"])
@@ -388,7 +388,7 @@ class DraftEditTests(unittest.TestCase):
         self.assertEqual(len({month["block_start"] for month in other["months"] if month["label"] == medicine}), 1)
 
         def apply(current, change):
-            result = validate_draft_change(book, STORE, json.loads(json.dumps(current)), change)
+            result = validate_draft_change(book, json.loads(json.dumps(current)), change)
             self.assertIsNotNone(result["draft"], result["issues"])
             return result["draft"]
 
@@ -425,7 +425,7 @@ class DraftEditTests(unittest.TestCase):
             saved = json.loads(json.dumps(draft))
             if legacy:
                 del saved["residents"][index]["carryforward"][0]["block_start"]
-            edited = validate_draft_change(book, STORE, saved, {"kind": "edit", "resident": original["source"],
+            edited = validate_draft_change(book, saved, {"kind": "edit", "resident": original["source"],
                 "start": inpatient["block_start"], "posting": option["posting"],
                 "institution": option["institution"], "offering": option["source"]})
             self.assertIsNotNone(edited["draft"], edited["issues"])
@@ -447,7 +447,7 @@ class DraftEditTests(unittest.TestCase):
                 row["max"] = "1"
         book["postings"]["core"] = [row for row in book["postings"]["core"] if row["posting"]
             not in {"TTSH General Medicine", "NNI Neurology", "NUH Medicine & Neurology"}]
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         index = next(i for i, person in enumerate(draft["residents"]) if person["months"][2]["label"] == "SGH Neurology")
         person = draft["residents"][index]
         change = {"kind": "swap", "resident": person["source"], "start": "2027-07", "destination": "2027-09"}
@@ -455,7 +455,7 @@ class DraftEditTests(unittest.TestCase):
         for institution in ("NUH", "IMH"):
             with self.subTest(institution=institution):
                 person["carryforward"] = [{"requirement_id": "r1.inpatient_psychiatry", "institution": institution, "months": 6}]
-                result = validate_draft_change(book, STORE, draft, change)
+                result = validate_draft_change(book, draft, change)
                 self.assertIsNotNone(result["draft"], result["issues"])
                 updated = result["draft"]["residents"][index]
                 self.assertEqual([month["label"] for month in updated["months"][:6]],
@@ -467,9 +467,9 @@ class DraftEditTests(unittest.TestCase):
         book = r1_book()
         book["postings"]["core"] = [row for row in book["postings"]["core"]
             if row["posting"] in {"NUH Medicine & Neurology", "SGH Inpatient Psychiatry"}]
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         person, = draft["residents"]
-        blocked = validate_draft_change(book, STORE, draft, {"kind": "swap", "resident": person["source"],
+        blocked = validate_draft_change(book, draft, {"kind": "swap", "resident": person["source"],
             "start": "2027-07", "destination": "2028-01"})
         self.assertIsNone(blocked["draft"])
         self.assertEqual(blocked["issues"][0]["code"], "hard_constraint")
@@ -479,13 +479,13 @@ class DraftEditTests(unittest.TestCase):
         source = book["residents"][0]["source"]
         book["requests"] = [{"matched_resident_source": source, "posting_request": LABEL,
                              "period": "Jul - Dec 2027", "source": {"sheet": "Request", "row": 2}}]
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         person, = draft["residents"]
         self.assertEqual(person["requests"][0]["status"], "met")
         starts = list(dict.fromkeys(m["block_start"] for m in person["months"]))
         self.assertEqual(len(starts), 2)
         response = authenticated_client(self).post("/api/draft/validate-change", json={
-            "workbook": book, "store": STORE.model_dump(), "draft": draft,
+            "workbook": book, "draft": draft,
             "change": {"kind": "swap", "resident": source, "start": starts[0], "destination": starts[1]}})
         self.assertEqual(response.status_code, 200, response.text)
         changed = response.json()
@@ -505,17 +505,17 @@ class DraftEditTests(unittest.TestCase):
         book["requests"] = [{"posting_request": label, "period": period, "matched_resident_source": source}
                             for label, period in ((epip, "Jul - Dec 2027"),
                                                   (child, "Jan - Mar 2028"), (geriatric, "Apr - Jun 2028"))]
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         original = deepcopy(draft)
         person, = draft["residents"]
         self.assertEqual([m["label"] for m in person["months"]], [epip] * 6 + [child] * 3 + [geriatric] * 3)
         change = {"kind": "insert", "resident": source, "start": "2028-04", "destination": "2027-07", "side": "before"}
         response = authenticated_client(self).post("/api/draft/validate-change", json={
-            "workbook": book, "store": STORE.model_dump(), "draft": draft, "change": change})
+            "workbook": book, "draft": draft, "change": change})
         self.assertEqual(response.status_code, 200, response.text)
         for result, expected in (
             (response.json(), [geriatric] * 3 + [epip] * 6 + [child] * 3),
-            (validate_draft_change(book, STORE, draft, {**change, "start": "2027-07", "destination": "2028-04", "side": "after"}),
+            (validate_draft_change(book, draft, {**change, "start": "2027-07", "destination": "2028-04", "side": "after"}),
              [child] * 3 + [geriatric] * 3 + [epip] * 6),
         ):
             self.assertIsNotNone(result["draft"], result["issues"])
@@ -529,12 +529,12 @@ class DraftEditTests(unittest.TestCase):
     def test_insert_across_leave_preserves_calendar_and_other_residents(self):
         book = r2_book(2)
         book["residents"][0]["postings"][1].update(status="loa", value="LOA")
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         person, other = draft["residents"]
         first, second = (person["months"][i] for i in (0, 4))
         change = {"kind": "insert", "resident": person["source"], "start": second["block_start"],
                   "destination": first["block_start"], "side": "before"}
-        result = validate_draft_change(book, STORE, draft, change)
+        result = validate_draft_change(book, draft, change)
         self.assertIsNotNone(result["draft"], result["issues"])
         updated, unchanged = result["draft"]["residents"]
         self.assertEqual(unchanged, other)
@@ -545,9 +545,9 @@ class DraftEditTests(unittest.TestCase):
 
     def test_insert_rejects_invalid_r1_training_order(self):
         book = r1_book()
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         person, = draft["residents"]
-        result = validate_draft_change(book, STORE, draft, {
+        result = validate_draft_change(book, draft, {
             "kind": "insert", "resident": person["source"], "start": person["months"][6]["block_start"],
             "destination": person["months"][0]["block_start"], "side": "before"})
         self.assertIsNone(result["draft"])

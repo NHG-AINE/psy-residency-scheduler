@@ -4,7 +4,6 @@ import unittest
 
 from scheduler import draft_schedule
 from scheduler_inputs import prepare_scheduler_inputs
-from tests.test_r1_solver import STORE
 from tests.test_workbook_import import structured_workbook_bytes
 from workbook_import import parse_workbook
 from tests.test_r4_rules import r4_book
@@ -56,7 +55,7 @@ class R5Tests(unittest.TestCase):
                     book["requests"] = [{"posting_request": "IMH Forensic Psychiatry (Elective)",
                                          "period": None, "matched_resident_source": roster["source"]}]
                 before = deepcopy(book)
-                result = draft_schedule(book, STORE)
+                result = draft_schedule(book)
                 self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
                 person, = result["residents"]
                 expected = [year for year, count in year_counts.items() for _ in range(count)]
@@ -80,7 +79,7 @@ class R5Tests(unittest.TestCase):
             month.update(status="loa", value="LOA")
         catalogue = book["postings"]["core"]
         book["postings"]["core"] = [row for row in catalogue if row["residency_year"] != "R3"]
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person, = result["residents"]
         self.assertEqual([m["target"]["residency_year"] for m in person["months"][:3]], ["R2"] * 3)
@@ -92,7 +91,7 @@ class R5Tests(unittest.TestCase):
         roster["postings"][3].update(status="blank", value=None)
         book["requests"] = [{"posting_request": "NUH Continuity Clinic", "period": None,
                              "matched_resident_source": roster["source"]}]
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person, = result["residents"]
         self.assertEqual(person["months"][3]["label"], "NUH Continuity Clinic")
@@ -109,7 +108,7 @@ class R5Tests(unittest.TestCase):
         book["annual_sheets"][0]["residents"][0]["postings"].pop()
         book["requests"] = [{"posting_request": "IMH Inpatient Psychiatry", "period": None,
                              "matched_resident_source": roster["source"]}]
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person, = result["residents"]
         self.assertEqual(person["months"][0]["label"], "IMH Inpatient Psychiatry")
@@ -122,7 +121,7 @@ class R5Tests(unittest.TestCase):
     def test_full_r5_with_workbook_catalogue(self):
         book = r5_book()
         before = deepcopy(book)
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person = result["residents"][0]
         self.assertEqual(Counter(m["target"]["requirement_id"] for m in person["months"]),
@@ -148,11 +147,11 @@ class R5Tests(unittest.TestCase):
                     "duration_months": "3", "max": "1", "source": {"sheet": "Postings", "row": 700}})
                 book["annual_sheets"].append({"residents": [resident(
                     [("2027-06", label)], "R5", "R5 history")]})
-                result = draft_schedule(book, STORE)
+                result = draft_schedule(book)
                 self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
                 self.assertEqual([m["label"] for m in result["residents"][0]["months"][:2]], [label] * 2)
                 book["postings"]["core"].pop()
-                prepared = prepare_scheduler_inputs(book, STORE)
+                prepared = prepare_scheduler_inputs(book)
                 requirement = next(r for r in prepared["residents"][0]["requirements"]
                                    if r["requirement_id"] == "r5.geriatric_psychiatry")
                 self.assertEqual(requirement["expected_months"], 0)
@@ -163,7 +162,7 @@ class R5Tests(unittest.TestCase):
         book["postings"]["core"] = [o for o in book["postings"]["core"] if o["residency_year"] != "R5"
                                     or "Geriatric Psychiatry" not in o["posting"] or o["posting"] == "NUH Geriatric Psychiatry"]
         next(o for o in book["postings"]["core"] if o["residency_year"] == "R5" and o["posting"] == "NUH Geriatric Psychiatry")["max"] = "1"
-        options = prepare_scheduler_inputs(book, STORE)["catalogue_options"]
+        options = prepare_scheduler_inputs(book)["catalogue_options"]
         geri = [o for o in options if o["requirement_id"] == "r5.geriatric_psychiatry"]
         self.assertEqual([(o["institution"], o["capacity"]) for o in geri], [("NUH", 1)])
         # Recognised R5 core history uses the explicit workbook catalogue.
@@ -174,11 +173,11 @@ class R5Tests(unittest.TestCase):
                 for month in past["postings"]:
                     month["month"] = str(int(month["month"][:4]) - 1) + month["month"][4:]
         book["annual_sheets"].append({"residents": [resident([("2027-06", "NUH Geriatric Psychiatry")], "R5", "R5 history")]})
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         self.assertEqual([m["label"] for m in result["residents"][0]["months"][:2]], ["NUH Geriatric Psychiatry"] * 2)
         next(o for o in book["postings"]["core"] if o["residency_year"] == "R5" and o["posting"] == "NUH Geriatric Psychiatry")["max"] = "0"
-        overflow = draft_schedule(book, STORE)
+        overflow = draft_schedule(book)
         self.assertEqual(overflow["status"], "optimal")
         self.assertEqual(overflow["soft_results"]["capacity_overflow"], 2)
         self.assertEqual([m["label"] for m in overflow["residents"][0]["months"][:2]], ["NUH Geriatric Psychiatry"] * 2)
@@ -190,7 +189,7 @@ class R5Tests(unittest.TestCase):
             month.update(status="loa", value="LOA")
         book["residents"][0]["residency_year"] = "R4,R5"
         book["residents"][0]["postings"][1].update(status="loa", value="LOA")
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person = result["residents"][0]
         self.assertEqual([person["months"][i]["target"]["requirement_id"] for i in (0, 2, 3)], ["r4.forensic_psychiatry"] * 3)
@@ -202,7 +201,7 @@ class R5Tests(unittest.TestCase):
                   if p.get("residency_year") == "R2")
         for month in r2["postings"][:3]:
             month.update(status="loa", value="LOA")
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         months = result["residents"][0]["months"]
         self.assertTrue(all(m["target"]["requirement_id"] == "r2.elective" for m in months[:3]))
@@ -219,7 +218,7 @@ class R5Tests(unittest.TestCase):
                     for month in duplicate["postings"]:
                         month["source"]["row"] = i + 3
                     sheet["residents"].append(duplicate)
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "optimal", result["blockers"])
         people = result["residents"]
         for month in range(12):
@@ -242,7 +241,7 @@ class R5Tests(unittest.TestCase):
             past.update(name=person["name"], mcr=person["mcr"])
             histories.append(past)
         book["annual_sheets"].append({"residents": histories})
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "optimal", result["blockers"])
         for month in range(6):
             counts = Counter(p["months"][month]["target"]["requirement_id"] for p in result["residents"])
@@ -260,7 +259,7 @@ class R5Tests(unittest.TestCase):
         book["postings"]["core"] = [o for o in book["postings"]["core"] if o["residency_year"] != "R5"
                                     or "Geriatric Psychiatry" not in o["posting"] or o["posting"] == "CGH Geriatric Psychiatry"]
 
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         self.assertEqual(result["skipped_residents"], [])
         person = result["residents"][0]
@@ -278,7 +277,7 @@ class R5Tests(unittest.TestCase):
                                                 if row.get("additional_requirement"))
         early["postings"]["core"] = [o for o in early["postings"]["core"] if o["residency_year"] != "R5"
                                      or not o["posting"].endswith("Child & Adolescent Psychiatry")]
-        shortened = draft_schedule(early, STORE)
+        shortened = draft_schedule(early)
         self.assertIn(shortened["status"], {"optimal", "feasible"}, shortened["blockers"])
         self.assertTrue(all(m["status"] == "posting" for m in shortened["residents"][0]["months"]))
         self.assertEqual(shortened["historical_cluster_warnings"], result["historical_cluster_warnings"])
@@ -286,7 +285,7 @@ class R5Tests(unittest.TestCase):
         # The same R5 record label and completed R4 blocks don't exempt someone
         # who still has R3 training and can visit SHS during those postings.
         del book["annual_sheets"][-2]
-        unfinished = draft_schedule(book, STORE)
+        unfinished = draft_schedule(book)
         self.assertIn(unfinished["status"], {"optimal", "feasible"}, unfinished["blockers"])
         self.assertFalse(unfinished.get("historical_cluster_warnings"))
         person = unfinished["residents"][0]
@@ -302,14 +301,14 @@ class R5Tests(unittest.TestCase):
         for month in history[-3:]:
             month.update(status="loa", value="LOA")
         book["residents"][0]["residency_year"] = "R4,R5"
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "infeasible")
 
     def test_unsupported_electives_are_excluded_without_blocking_standard_choices(self):
         book = r5_book()
         book["postings"]["electives"].append({"residency_year": "R5", "institution": "SGH", "elective": "Psychogeriatrics Psychiatry",
             "remarks": [{"text": "(which will meet the core 3months R5 Psychogeriatrics requirements)"}], "source": {"sheet": "Postings", "row": 501}})
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         self.assertFalse(any(m["label"] == "SGH Psychogeriatrics Psychiatry" for m in result["residents"][0]["months"]))
         self.assertTrue(any("unsupported remarks" in item for item in result["limitations"]))
@@ -321,7 +320,7 @@ class R5Tests(unittest.TestCase):
                 for month in past["postings"]:
                     month["month"] = str(int(month["month"][:4]) - 1) + month["month"][4:]
         book["annual_sheets"].append({"residents": [resident([("2027-06", "SGH Psychogeriatrics Psychiatry (Elective)")], "R5", "Partial")]})
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "blocked")
         self.assertIn("missing_r5_catalogue_option", [r["code"] for r in result["skipped_residents"][0]["reasons"]])
 
@@ -336,7 +335,7 @@ class R5Tests(unittest.TestCase):
             {"posting_request": posting, "period": period, "matched_resident_source": roster["source"]}
             for posting, period in (("KKH Child & Adolescent Psychiatry (Core)", "Jul - Sep 2027"),
                                     (f"{label} (Elective)", "Jan - Jun 2028"))]
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         self.assertIn(draft["status"], {"optimal", "feasible"}, draft["blockers"])
         person, = draft["residents"]
         self.assertEqual([row["status"] for row in person["requests"]], ["met", "met"])
@@ -348,7 +347,7 @@ class R5Tests(unittest.TestCase):
                     "duration_months": "6", "source": {"sheet": "Postings", "row": 900}}
         book["postings"]["core"].append(combined)
         book["requests"][0].update(posting_request=combined["posting"], period="Jul - Dec 2027")
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         self.assertIn(draft["status"], {"optimal", "feasible"}, draft["blockers"])
         person, = draft["residents"]
         self.assertEqual([row["status"] for row in person["requests"]], ["met", "met"])
@@ -364,7 +363,7 @@ class R5Tests(unittest.TestCase):
         book["requests"][0]["period"] = "Jul - Dec 2027"
         book["requests"].append({"posting_request": "IMH Forensic Psychiatry (Elective)", "period": "Jan - Mar 2028",
                                  "matched_resident_source": roster["source"]})
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         self.assertIn(draft["status"], {"optimal", "feasible"}, draft["blockers"])
         person, = draft["residents"]
         self.assertEqual([row["status"] for row in person["requests"]], ["met", "met"])
@@ -383,7 +382,7 @@ class R5Tests(unittest.TestCase):
             for label, period in (("IMH Geriatric Psychiatry", "Jul - Sep 2027"),
                                   ("IMH Forensic Psychiatry (Elective)", None),
                                   ("IMH Child and EPIP", "Jan - Jun 2028"))]
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         self.assertIn(draft["status"], {"optimal", "feasible"}, draft["blockers"])
         person, = draft["residents"]
         self.assertEqual([row["status"] for row in person["requests"]], ["met"] * 3)
@@ -404,7 +403,7 @@ class R5Tests(unittest.TestCase):
                     periods.append(("IMH Geriatric Psychiatry", "Jan - Jun 2028"))
                 book["requests"] = [{"posting_request": label, "period": period, "matched_resident_source": source}
                                     for label, period in periods]
-                draft = draft_schedule(book, STORE)
+                draft = draft_schedule(book)
                 self.assertIn(draft["status"], {"optimal", "feasible"}, draft["blockers"])
                 person, = draft["residents"]
                 self.assertTrue(all(row["status"] == "met" for row in person["requests"]))
@@ -428,7 +427,7 @@ class R5Tests(unittest.TestCase):
                         month["month"] = str(int(month["month"][:4]) - 1) + month["month"][4:]
         partial = resident([("2027-06", "IMH Child & Adolescent Psychiatry")], "R5", "R5 history")
         book["annual_sheets"].append({"residents": [partial]})
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         self.assertIn(draft["status"], {"optimal", "feasible"}, draft["blockers"])
         person, = draft["residents"]
         self.assertEqual([m["label"] for m in person["months"][:2]],
@@ -437,7 +436,7 @@ class R5Tests(unittest.TestCase):
         self.assertEqual(person["months"][-1]["status"], "requirements_completed")
 
         partial["postings"][0]["value"] = "IMH Child and EPIP (Elective)"
-        draft = draft_schedule(book, STORE)
+        draft = draft_schedule(book)
         self.assertIn(draft["status"], {"optimal", "feasible"}, draft["blockers"])
         person, = draft["residents"]
         self.assertEqual([m["label"] for m in person["months"][:5]], ["IMH Child and EPIP"] * 5)
@@ -458,7 +457,7 @@ class R5Tests(unittest.TestCase):
                 history = [(f"2027-{month:02d}", f"{'KKH' if credited == 6 and month < 4 else 'IMH'} {role}")
                            for month in range(7 - credited, 7)]
                 book["annual_sheets"].append({"residents": [resident(history, "R5", "Core history")]})
-                result = draft_schedule(book, STORE)
+                result = draft_schedule(book)
                 self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
                 person, = result["residents"]
                 self.assertEqual([m["label"] for m in person["months"][:6-credited]], [f"IMH {role}"] * (6 - credited))
@@ -468,7 +467,7 @@ class R5Tests(unittest.TestCase):
     def test_absent_core_catalogue_is_reported_not_synthesised(self):
         book = r5_book()
         book["postings"]["core"] = [o for o in book["postings"]["core"] if o["residency_year"] != "R5"]
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "blocked")
         self.assertIn("missing_r5_catalogue_option", [r["code"] for r in result["skipped_residents"][0]["reasons"]])
 
