@@ -24,8 +24,9 @@ docker compose down
 | Area | Technology |
 | --- | --- |
 | Frontend | React + TypeScript + Vite |
-| UI and styling | Radix Primitives + Tailwind CSS |
+| UI and styling | Tailwind CSS + custom CSS |
 | Backend | Python + FastAPI |
 | Scheduling engine | Google OR-Tools (CP-SAT) |
-| Database, authentication and storage | Supabase |
+| Authentication | Password-based authentication with signed session cookies |
+| Browser storage | IndexedDB |
 | Frontend hosting | Vercel |
