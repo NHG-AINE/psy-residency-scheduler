@@ -11,7 +11,7 @@ class WorkbookTransportTests(unittest.TestCase):
         client = authenticated_client(self)
         book = workbook()
         book["notes"] = "x" * 4_500_000
-        payload = {"workbook": book, "store": {"version": 1, "decisions": []}}
+        payload = {"workbook": book}
         expected = client.post("/api/history-review", json=payload, headers={"Accept-Encoding": "identity"})
         self.assertEqual(expected.status_code, 200)
         body = json.dumps(payload).encode()

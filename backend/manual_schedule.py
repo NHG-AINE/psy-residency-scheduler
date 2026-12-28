@@ -349,8 +349,8 @@ def _correction(month):
             "custom": bool(month["status"] == "posting" and not target)}
 
 
-def review_manual_change(workbook, store, draft, change):
-    prepared = prepare_scheduler_inputs(workbook, store)
+def review_manual_change(workbook, draft, change):
+    prepared = prepare_scheduler_inputs(workbook)
     options = _options(prepared)
     dates = [entry["month"] for entry in workbook["months"]]
     if change is None:
@@ -380,7 +380,7 @@ def review_manual_change(workbook, store, draft, change):
     row = next((r for r in result["residents"] if _resident_key(r["source"]) == identity), None)
     if row is None:
         resolved = {}
-        for entry in evaluate_review(workbook, store, scope="schedule")["entries"]:
+        for entry in evaluate_review(workbook, scope="schedule")["entries"]:
             allocation = _allocation(entry, workbook)
             if allocation["status"] == "expected":
                 target = _offering(allocation["target"]["source"], options)

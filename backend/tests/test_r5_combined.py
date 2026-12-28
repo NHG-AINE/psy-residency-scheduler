@@ -3,14 +3,12 @@ from collections import Counter
 from copy import deepcopy
 import unittest
 
-from history_review import ReviewStore
 from main import evaluate_schedule
 from requirement_ledger import build_requirement_ledger
 from scheduler import draft_schedule
 from tests.test_r5_rules import r5_book
 from tests.test_requirement_ledger import resident
 
-STORE = ReviewStore(version=1, decisions=[])
 COMBINED = "r5.child_geriatric_psychiatry"
 CHILD = "r5.child_adolescent_psychiatry"
 GERI = "r5.geriatric_psychiatry"
@@ -34,33 +32,29 @@ def add_history(book, months):
 
 
 class R5CombinedTests(unittest.TestCase):
-    def test_schedule_infers_completion_from_reviewed_postings_without_changing_ledger(self):
+    def test_schedule_infers_completion_from_matched_postings_without_changing_ledger(self):
         book = combined_book()
         roster, = book["residents"]
         add_history(book, [(f"2027-{month:02d}", "IMH Forensic Psychiatry (Elective)") for month in range(1, 7)])
         for posting in roster["postings"][1:7]:
             posting.update(status="posting", value="Recorded combined rotation")
         roster["postings"][8].update(status="loa", value="LOA")
-        before = deepcopy(book)
-        unresolved = evaluate_schedule(book, STORE)
+        unresolved = evaluate_schedule(book)
         self.assertNotIn("completed_months", unresolved)
-        target = next(item for item in unresolved["catalogue"] if item["label"] == LABEL)
-        entry, = unresolved["entries"]
-        store = ReviewStore.model_validate({"version": 1, "decisions": [
-            {"kind": "resident", "context": entry["context"], "requirement_year": "R5",
-             "target": {"key": target["key"], "signature": target["signature"]}},
-        ]})
-        reviewed = evaluate_schedule(book, store)
+        for posting in roster["postings"][1:7]:
+            posting["value"] = LABEL
+        before = deepcopy(book)
+        reviewed = evaluate_schedule(book)
         self.assertEqual(reviewed["completed_months"], [
             {"source": roster["source"], "months": [roster["postings"][index]["month"] for index in (7, 9, 10, 11)]}
         ])
-        ledger = build_requirement_ledger(book, store)
+        ledger = build_requirement_ledger(book)
         self.assertTrue(all(month["month"] < book["months"][0]["month"] for month in ledger["residents"][0]["months"]))
         self.assertEqual(book, before)
 
         duplicate_month = roster["postings"][7]["month"]
         book["annual_sheets"].append({"residents": [resident([(duplicate_month, None)], "R5", "Other sheet")]})
-        self.assertEqual(evaluate_schedule(book, store)["completed_months"][0]["months"],
+        self.assertEqual(evaluate_schedule(book)["completed_months"][0]["months"],
                          [roster["postings"][index]["month"] for index in (9, 10, 11)])
 
     def test_nine_month_core_history_leaves_only_the_other_core(self):
@@ -74,12 +68,12 @@ class R5CombinedTests(unittest.TestCase):
                 labels = [first] * 6 + [following] * (6 if following == LABEL else 3)
                 add_history(book, [(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", label)
                                    for i, label in enumerate(labels, start=12 - len(labels))])
-                by_id = {r["requirement_id"]: r for r in build_requirement_ledger(book, STORE)["residents"][0]["requirements"]}
+                by_id = {r["requirement_id"]: r for r in build_requirement_ledger(book)["residents"][0]["requirements"]}
                 remaining = 0 if following == LABEL else 3
                 self.assertEqual(by_id[longer]["expected_months"], 9)
                 self.assertEqual(by_id[shorter]["remaining_months"], remaining)
                 self.assertEqual(by_id["r5.elective"]["remaining_months"], 0)
-                result = draft_schedule(book, STORE, max_seconds=5)
+                result = draft_schedule(book, max_seconds=5)
                 self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
                 person, = result["residents"]
                 self.assertEqual([m["target"]["requirement_id"] for m in person["months"] if m["target"]],
@@ -93,14 +87,14 @@ class R5CombinedTests(unittest.TestCase):
         add_history(book, [(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", label)
                            for i, label in enumerate(labels, start=1)])
         book["residents"][0]["postings"][0].update(status="loa", value="LOA")
-        result = draft_schedule(book, STORE, max_seconds=5)
+        result = draft_schedule(book, max_seconds=5)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person, = result["residents"]
         self.assertEqual([m["label"] for m in person["months"][:4]], [None, child, child, None])
 
         option = next(row for row in book["postings"]["core"] if row["residency_year"] == "R5" and row["posting"] == child)
         option["remarks"] = [{"text": "unsupported scheduling condition"}]
-        blocked = draft_schedule(book, STORE, max_seconds=5)
+        blocked = draft_schedule(book, max_seconds=5)
         self.assertEqual(blocked["status"], "blocked")
         self.assertIn("missing_r5_catalogue_option", [r["code"] for r in blocked["skipped_residents"][0]["reasons"]])
 
@@ -111,7 +105,7 @@ class R5CombinedTests(unittest.TestCase):
                 labels = ["IMH Geriatric Psychiatry"] * first + ["CGH Geriatric Psychiatry"] * second
                 add_history(book, [(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", label)
                                    for i, label in enumerate(labels, start=12 - len(labels))])
-                result = draft_schedule(book, STORE, max_seconds=5)
+                result = draft_schedule(book, max_seconds=5)
                 self.assertEqual(result["status"], "blocked")
                 self.assertIn("conflicting_partial_r5_history",
                               [r["code"] for r in result["skipped_residents"][0]["reasons"]])
@@ -121,7 +115,7 @@ class R5CombinedTests(unittest.TestCase):
         book["requests"] = [{"matched_resident_source": book["residents"][0]["source"],
             "posting_request": LABEL, "period": "Jul - Dec 2027", "source": {"sheet": "Request", "row": 2}}]
         before = deepcopy(book)
-        result = draft_schedule(book, STORE, max_seconds=20)
+        result = draft_schedule(book, max_seconds=20)
         self.assertIn(result["status"], {"optimal", "feasible"}, result)
         self.assertEqual(result["residents"][0]["requests"][0]["status"], "met")
         months = result["residents"][0]["months"]
@@ -136,7 +130,7 @@ class R5CombinedTests(unittest.TestCase):
         self.assertEqual(book, before)
         # A preferred combined posting cannot override its capacity.
         book["postings"]["core"][-1]["max"] = "0"
-        result = draft_schedule(book, STORE, max_seconds=20)
+        result = draft_schedule(book, max_seconds=20)
         self.assertIn(result["status"], {"optimal", "feasible"}, result)
         counts = Counter(m["target"]["requirement_id"] for m in result["residents"][0]["months"])
         self.assertEqual(counts, {CHILD: 3, GERI: 3, "r5.elective": 6})
@@ -156,7 +150,7 @@ class R5CombinedTests(unittest.TestCase):
             "duration_months": "3", "remarks": "not supported", "source": {"sheet": "Postings", "row": 975}})
         book["residents"][0]["postings"][-1].update(status="posting", value="IMH Other Work")
 
-        result = draft_schedule(book, STORE, max_seconds=20)
+        result = draft_schedule(book, max_seconds=20)
         self.assertEqual(result["status"], "optimal")
         self.assertEqual(result["residents"][0]["months"][-1]["status"], "outside_draft_scope")
         self.assertEqual(result["soft_results"]["posting_balance"], 120)
@@ -164,13 +158,13 @@ class R5CombinedTests(unittest.TestCase):
     def test_completed_combined_history_credits_both_without_repeating_cores(self):
         book = combined_book()
         add_history(book, [(f"2027-{m:02d}", LABEL) for m in range(1, 7)])
-        ledger = build_requirement_ledger(book, STORE)["residents"][0]
+        ledger = build_requirement_ledger(book)["residents"][0]
         by_id = {r["requirement_id"]: r for r in ledger["requirements"]}
         for key in (CHILD, GERI, COMBINED):
             self.assertEqual(by_id[key]["expected_months"], 6 if key == COMBINED else 3)
             self.assertEqual(by_id[key]["remaining_months"], 0)
         self.assertEqual(sum(m.get("requirement_id") == COMBINED for m in ledger["months"]), 6)
-        result = draft_schedule(book, STORE, max_seconds=10)
+        result = draft_schedule(book, max_seconds=10)
         self.assertIn(result["status"], {"optimal", "feasible"}, result)
         self.assertEqual(Counter(m["target"]["requirement_id"] for m in result["residents"][0]["months"] if m["target"]),
                          {"r5.elective": 6})
@@ -180,7 +174,7 @@ class R5CombinedTests(unittest.TestCase):
             "elective": "Child and Geriatric Psychiatry", "remarks": [], "source": {"sheet": "Postings", "row": 902}})
         for month in book["annual_sheets"][-1]["residents"][0]["postings"]:
             month["value"] += " (Elective)"
-        by_id = {r["requirement_id"]: r for r in build_requirement_ledger(book, STORE)["residents"][0]["requirements"]}
+        by_id = {r["requirement_id"]: r for r in build_requirement_ledger(book)["residents"][0]["requirements"]}
         self.assertEqual(by_id["r5.elective"]["expected_months"], 6)
         self.assertEqual(by_id[CHILD]["expected_months"], 0)
         self.assertEqual(by_id[GERI]["expected_months"], 0)
@@ -188,14 +182,14 @@ class R5CombinedTests(unittest.TestCase):
     def test_partial_combined_resumes_same_site_and_loa_pauses_it(self):
         book = combined_book()
         add_history(book, [("2027-06", LABEL)])
-        by_id = {r["requirement_id"]: r for r in build_requirement_ledger(book, STORE)["residents"][0]["requirements"]}
+        by_id = {r["requirement_id"]: r for r in build_requirement_ledger(book)["residents"][0]["requirements"]}
         self.assertEqual(by_id[COMBINED]["remaining_months"], 5)
         self.assertEqual(by_id[CHILD]["expected_months"], 0)
         self.assertEqual(by_id[GERI]["expected_months"], 0)
         book["postings"]["core"].append({**book["postings"]["core"][-1],
             "posting": "IMH Child and Geriatric Psychiatry", "source": {"sheet": "Postings", "row": 901}})
         book["residents"][0]["postings"][0].update(status="loa", value="LOA")
-        result = draft_schedule(book, STORE, max_seconds=10)
+        result = draft_schedule(book, max_seconds=10)
         self.assertIn(result["status"], {"optimal", "feasible"}, result)
         months = result["residents"][0]["months"]
         self.assertIsNone(months[0]["target"])
@@ -206,7 +200,7 @@ class R5CombinedTests(unittest.TestCase):
     def test_partial_separate_core_continues_separate_route(self):
         book = combined_book()
         add_history(book, [("2027-06", "IMH Geriatric Psychiatry")])
-        result = draft_schedule(book, STORE, max_seconds=10)
+        result = draft_schedule(book, max_seconds=10)
         self.assertIn(result["status"], {"optimal", "feasible"}, result)
         months = result["residents"][0]["months"]
         self.assertEqual([m["label"] for m in months[:2]], ["IMH Geriatric Psychiatry"] * 2)

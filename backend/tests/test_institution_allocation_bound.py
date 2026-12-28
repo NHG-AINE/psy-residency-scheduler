@@ -1,7 +1,6 @@
 import unittest
 
 from scheduler import draft_schedule
-from tests.test_r1_solver import STORE
 from tests.test_r5_combined import combined_book
 
 
@@ -24,7 +23,7 @@ class InstitutionAllocationTests(unittest.TestCase):
             for row, period in enumerate(("Jul - Sep 2027", "Apr - Jun 2028"), start=2)
         ]
 
-        result = draft_schedule(book, STORE, max_seconds=20)
+        result = draft_schedule(book, max_seconds=20)
 
         self.assertEqual(result["status"], "optimal", result["blockers"])
         person, = result["residents"]
@@ -52,7 +51,7 @@ class InstitutionAllocationTests(unittest.TestCase):
             or o["posting"] in {"IMH Inpatient Psychiatry", "NUH Inpatient Psychiatry"}
         ]
 
-        result = draft_schedule(book, STORE, max_seconds=20)
+        result = draft_schedule(book, max_seconds=20)
 
         self.assertEqual(result["status"], "optimal", result["blockers"])
         person, = result["residents"]

@@ -5,7 +5,6 @@ import unittest
 from programme_requirements import PROGRAMME_REQUIREMENTS
 from tests.catalogue_fixtures import INSTITUTIONS
 from scheduler import draft_schedule
-from tests.test_r1_solver import STORE
 from tests.test_r3_rules import r3_book
 from tests.test_r2_rules import r2_book
 from tests.test_requirement_ledger import resident
@@ -40,7 +39,7 @@ class R4Tests(unittest.TestCase):
         request = {'posting_request': 'IMH Inpatient Psychiatry', 'period': None,
                    'matched_resident_source': book['residents'][0]['source'], 'source': {'sheet': 'Request', 'row': 2}}
         book['requests'] = [request, dict(request, source={'sheet': 'Request', 'row': 3})]
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person = result["residents"][0]
         months = person["months"]
@@ -68,7 +67,7 @@ class R4Tests(unittest.TestCase):
         book["residents"][0]["postings"][1].update(status="loa", value="LOA")
         book['requests'] = [{'posting_request': 'KTPH Consultation Liaison Psychiatry', 'period': None,
             'matched_resident_source': book['residents'][0]['source'], 'source': {'sheet': 'Request', 'row': 2}}]
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         outcome = result['residents'][0]['requests'][0]
         self.assertEqual(outcome['reason_code'], 'partial_posting_continuation')
@@ -83,7 +82,7 @@ class R4Tests(unittest.TestCase):
         for month in book["annual_sheets"][-1]["residents"][0]["postings"][-2:]:
             month.update(status="loa", value="LOA")
         book["residents"][0]["postings"][1].update(status="loa", value="LOA")
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person = result["residents"][0]
         self.assertEqual([person["months"][i]["target"]["requirement_id"] for i in (0, 2)], ["r3.continuity_clinic"] * 2)
@@ -105,7 +104,7 @@ class R4Tests(unittest.TestCase):
             [(f"2026-{7+i:02d}", label) for i, label in enumerate(
                 ["IMH Emergency Psychiatry"] * 3 + ["IMH Forensic Psychiatry"] * 3)], "R4", "R4 history")]})
         before = deepcopy(book)
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person = result["residents"][0]
         self.assertEqual([m["label"] for m in person["months"][:2]], ["TTSH Continuity Clinic"] * 2)
@@ -126,7 +125,7 @@ class R4Tests(unittest.TestCase):
             if o["residency_year"] != "R4" or o["posting"].split()[0] in {"IMH", "TTSH", "KTPH"}]
         for month in book["residents"][0]["postings"]:
             month.update(status="loa", value="LOA")
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person = result["residents"][0]
         self.assertIn("NUHS", person["cluster_coverage"]["projected"]["missing"])
@@ -154,7 +153,7 @@ class R4Tests(unittest.TestCase):
         book["annual_sheets"].append({"residents": [resident(
             [("2027-04", "NUH Consultation Liaison Psychiatry"), ("2027-05", "TTSH Consultation Liaison Psychiatry"),
              ("2027-06", "NUH Consultation Liaison Psychiatry")], "R4", "Partial")]})
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         self.assertEqual([person["name"] for person in result["residents"]], ["Second Resident"])
         self.assertIn("conflicting_partial_r4_history", [reason["code"] for reason in result["skipped_residents"][0]["reasons"]])
@@ -172,14 +171,14 @@ class R4Tests(unittest.TestCase):
         history = resident([("2027-04", forensic), ("2027-05", emergency), ("2027-06", forensic)],
                            "R4", "Interrupted R4")
         book["annual_sheets"].append({"residents": [history]})
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         generated = result["residents"][0]["months"]
         self.assertEqual(Counter(m["label"] for m in generated[:3]), {forensic: 1, emergency: 2})
         assigned = [m for m in generated if m["target"] and m["target"]["residency_year"] == "R4"]
         self.assertEqual(len(assigned), 9)
         following = following_year(book, assigned, "R4")
-        ledger, = build_requirement_ledger(following, STORE)["residents"]
+        ledger, = build_requirement_ledger(following)["residents"]
         self.assertEqual({r["remaining_months"] for r in ledger["requirements"] if r["requirement_year"] == "R4"}, {0})
 
     def test_weighted_inpatient_and_even_cl_targets_with_cluster_priority(self):
@@ -206,7 +205,7 @@ class R4Tests(unittest.TestCase):
                     for month in duplicate["postings"]:
                         month["source"]["row"] = i + 3
                     sheet["residents"].append(duplicate)
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "optimal", result["blockers"])
         people = result["residents"]
         ip = Counter(next(m["label"] for m in p["months"] if m["target"]["requirement_id"] == "r4.inpatient_psychiatry") for p in people)
@@ -218,7 +217,7 @@ class R4Tests(unittest.TestCase):
         for past in book["annual_sheets"][-1]["residents"]:
             for month in past["postings"]:
                 month["value"] = "TTSH Continuity Clinic"
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         self.assertTrue(all(any(m["label"] == "NUH Consultation Liaison Psychiatry" for m in p["months"]) for p in result["residents"]))
         self.assertTrue(all(not p["cluster_coverage"]["projected"]["missing"] for p in result["residents"]))
@@ -252,7 +251,7 @@ class R4Tests(unittest.TestCase):
                     month["source"]["sheet"] = "R2 History"
             book["annual_sheets"].append(sheet)
         book["residents"].extend(r2["residents"])
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "optimal", result["blockers"])
         for month in range(12):
             for year, size in (("r2.", 2), ("r4.", 4)):
@@ -266,7 +265,7 @@ class R4Tests(unittest.TestCase):
         book = r4_book()
         book["postings"]["core"] = [option for option in book["postings"]["core"]
             if option["residency_year"] != "R4" or option["posting"].split()[0] not in {"NUH", "NTFGH"}]
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "infeasible")
         self.assertIn("r4_schedule_infeasible", [b["code"] for b in result["blockers"]])
 

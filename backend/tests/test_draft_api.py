@@ -19,7 +19,7 @@ class DraftApiTests(unittest.TestCase):
             for _ in range(3):
                 client.get(f"/api/draft/{token}/status")
             response = client.post(f"/api/draft?token={token}", json={
-                "workbook": book, "store": {"version": 1, "decisions": []}, "max_seconds": 5,
+                "workbook": book, "max_seconds": 5,
             })
         self.assertEqual(response.status_code, 200)
         logs = output.getvalue()
@@ -33,22 +33,20 @@ class DraftApiTests(unittest.TestCase):
                          [(s["priority"], round(s["wall_time_seconds"], 3)) for s in response.json()["optimisation_stages"]])
         self.assertEqual(events[-1]["outcome"], response.json()["status"])
 
-    def test_supplied_workbook_and_review_store_reach_solver_without_overrides(self):
+    def test_supplied_workbook_reaches_solver_without_overrides(self):
         workbook = r1_book()
-        store = {"version": 1, "decisions": []}
         with authenticated_client(self) as client, patch("main.draft_schedule") as solve:
             for status in ("blocked", "infeasible", "unknown", "model_invalid", "feasible", "optimal"):
                 solve.return_value = {"status": status, "residents": [], "blockers": []}
-                response = client.post("/api/draft", json={"workbook": workbook, "store": store})
+                response = client.post("/api/draft", json={"workbook": workbook})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["status"], status)
-                passed_workbook, passed_store = solve.call_args.args
+                passed_workbook, = solve.call_args.args
                 self.assertEqual(passed_workbook, workbook)
-                self.assertEqual(passed_store.model_dump(), store)
                 self.assertEqual(solve.call_args.kwargs, {"max_seconds": 600})
 
     def test_selected_search_budget_reaches_solver_and_invalid_budgets_are_rejected(self):
-        payload = {"workbook": r1_book(), "store": {"version": 1, "decisions": []}}
+        payload = {"workbook": r1_book()}
         with authenticated_client(self) as client, patch("main.draft_schedule", return_value={"status": "optimal"}) as solve:
             for seconds in (1, 60, 121, 600):
                 token = client.post('/api/draft/start').json()['token']
@@ -65,22 +63,20 @@ class DraftApiTests(unittest.TestCase):
         workbook = r1_book()
         workbook["available_years"] = [{"year": 2028}, {"year": 2026}, {"year": 2027}]
         with authenticated_client(self) as client, patch("main.draft_schedule") as solve:
-            response = client.post("/api/draft", json={"workbook": workbook, "store": {"version": 1, "decisions": []}})
+            response = client.post("/api/draft", json={"workbook": workbook})
             self.assertEqual(response.status_code, 422)
             self.assertIn("latest planning year", response.json()["detail"])
             solve.assert_not_called()
             workbook["target_year"] = 2028
             solve.return_value = {"status": "feasible", "residents": [], "blockers": []}
-            self.assertEqual(client.post("/api/draft", json={"workbook": workbook, "store": {"version": 1, "decisions": []}}).status_code, 200)
+            self.assertEqual(client.post("/api/draft", json={"workbook": workbook}).status_code, 200)
             solve.assert_called_once()
 
-    def test_invalid_inputs_and_invalid_review_data_are_actionable(self):
+    def test_invalid_inputs_are_actionable(self):
         with authenticated_client(self) as client:
-            response = client.post("/api/draft", json={"workbook": {}, "store": {"version": 1, "decisions": []}})
+            response = client.post("/api/draft", json={"workbook": {}})
             self.assertEqual(response.status_code, 422)
             self.assertIn("Re-import", response.json()["detail"])
-            response = client.post("/api/draft", json={"workbook": r1_book(), "store": {"version": 2, "decisions": []}})
-            self.assertEqual(response.status_code, 422)
 
 
 
@@ -92,11 +88,11 @@ class DraftCancellationTests(unittest.TestCase):
             self.assertEqual(client.delete(f'/api/draft/{token}').status_code, 200)
             book = r1_book()
             book['available_years'] = [{'year': book['target_year']}]
-            response = client.post(f'/api/draft?token={token}', json={'workbook': book, 'store': {'version': 1, 'decisions': []}})
+            response = client.post(f'/api/draft?token={token}', json={'workbook': book})
             self.assertEqual(response.status_code, 409)
             next_token = client.post('/api/draft/start').json()['token']
             with patch('main.draft_schedule', return_value={'status': 'blocked', 'residents': [], 'blockers': []}):
-                response = client.post(f'/api/draft?token={next_token}', json={'workbook': book, 'store': {'version': 1, 'decisions': []}})
+                response = client.post(f'/api/draft?token={next_token}', json={'workbook': book})
             self.assertEqual(response.status_code, 200)
             self.assertNotIn(next_token, __import__('main')._draft_operations)
 
@@ -153,7 +149,7 @@ class DraftCancellationTests(unittest.TestCase):
             return {'status': 'feasible', 'residents': [], 'blockers': []}
         with authenticated_client(self) as client, patch('main.draft_schedule', new=solve):
             token = client.post('/api/draft/start').json()['token']
-            worker = Thread(target=lambda: replies.append(client.post(f'/api/draft?token={token}', json={'workbook': book, 'store': {'version': 1, 'decisions': []}})))
+            worker = Thread(target=lambda: replies.append(client.post(f'/api/draft?token={token}', json={'workbook': book})))
             worker.start()
             self.assertTrue(entered.wait(5))
             self.assertEqual(client.delete(f'/api/draft/{token}').status_code, 200)
@@ -170,7 +166,7 @@ class DraftFinishTests(unittest.TestCase):
         book = r1_book()
         for posting in book["postings"]["core"]:
             posting["max"] = 0
-        payload = {"workbook": book, "store": {"version": 1, "decisions": []}}
+        payload = {"workbook": book}
         replies = []
 
         def solve(solver, model, callback):

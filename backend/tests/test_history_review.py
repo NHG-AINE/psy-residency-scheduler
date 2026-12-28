@@ -1,9 +1,7 @@
 import unittest
 from copy import deepcopy
-from itertools import permutations
 from tests.auth_client import authenticated_client
-from pydantic import ValidationError
-from history_review import ReviewStore, evaluate_review
+from history_review import evaluate_review
 from workbook_import import parse_workbook
 from tests.test_workbook_import import workbook_bytes
 
@@ -27,24 +25,7 @@ def workbook():
              "remarks": [], "source": {"sheet": "Reference", "row": 5, "column": "B"}}]}}
 
 
-def evaluate(book, decisions=None):
-    return evaluate_review(book, ReviewStore.model_validate({"version": 1, "decisions": decisions or []}))
-
-
-def target(candidate):
-    return {key: candidate[key] for key in ("key", "signature")}
-
-
-def personal(result, index=0, year="R2", candidate=1):
-    return {"kind": "resident", "context": deepcopy(result["entries"][index]["context"]),
-            "target": target(result["catalogue"][candidate]), "requirement_year": year}
-
-
-def alias(result, candidate=1):
-    entry = result["entries"][0]
-    return {"kind": "alias", "context": {"label": entry["months"][0]["value"],
-            "recorded_year": entry["context"]["recorded_year"], "category": "elective"},
-            "target": target(result["catalogue"][candidate])}
+evaluate = evaluate_review
 
 
 class HistoryReviewTests(unittest.TestCase):
@@ -86,11 +67,7 @@ class HistoryReviewTests(unittest.TestCase):
         self.assertEqual(entry["months"][0]["value"], " SITE Ward ( eLeCtIvE ) ")
         self.assertNotIn("mixed_recorded_years", entry["match"]["reasons"])
         self.assertIsNone(entry["review"]["requirement_year"])
-        self.assertEqual(result["decisions"], [])
         self.assertEqual(book, original)
-        reviewed = evaluate(book, [personal(result, year="R2", candidate=4)])["entries"][0]
-        self.assertEqual(reviewed["review"]["status"], "reviewed")
-        self.assertNotIn("mixed_recorded_years", reviewed["match"]["reasons"])
 
     def test_combined_recorded_context_keeps_multiple_or_absent_candidates_in_review(self):
         book = self.cross_year_workbook()
@@ -124,29 +101,20 @@ class HistoryReviewTests(unittest.TestCase):
         self.assertEqual(len(entry["match"]["candidates"]), 3)
         self.assertEqual(entry["match"]["reasons"], ["catalogue_alternatives"])
 
-    def test_combined_recorded_context_does_not_bypass_catalogue_identity_credit_or_saved_review(self):
+    def test_combined_recorded_context_does_not_bypass_catalogue_identity_credit(self):
         for scenario, reason in (("unknown_catalogue", "catalogue_year_unknown"), ("mixed_catalogue", "mixed_catalogue_years"),
-                                 ("remediation", "remediation_credit_review"),
-                                 ("stale", "catalogue_target_changed_or_missing"), ("conflict", "conflicting_saved_decisions")):
+                                 ("remediation", "remediation_credit_review")):
             with self.subTest(scenario=scenario):
                 book = self.clear_workbook()
                 resident = book["histories"][0]["residents"][0]
                 resident["residency_year"] = "R1,R3"
                 initial = evaluate(book)
                 self.assertEqual(initial["entries"][0]["review"]["status"], "automatic_match")
-                decisions = []
                 if scenario in {"unknown_catalogue", "mixed_catalogue"}:
                     book["postings"]["core"][0]["residency_year"] = None if scenario == "unknown_catalogue" else "R1,R3"
                 elif scenario == "remediation":
                     resident["postings"][0]["value"] += " (Remediation)"
-                else:
-                    decision = personal(initial, year="R1", candidate=0)
-                    if scenario == "stale":
-                        book["postings"]["core"][0]["duration_months"] = "4"
-                        decisions = [decision]
-                    else:
-                        decisions = [decision, decision]
-                entry = evaluate(book, decisions)["entries"][0]
+                entry = evaluate(book)["entries"][0]
                 self.assertNotEqual(entry["review"]["status"], "automatic_match")
                 self.assertIn(reason, entry["match"]["reasons"] + entry["review"]["reasons"])
                 self.assertEqual(entry["recorded_year"], "R1,R3")
@@ -166,7 +134,6 @@ class HistoryReviewTests(unittest.TestCase):
         self.assertEqual(entry["review"]["target"]["residency_year"], "R2")
         self.assertEqual(len(entry["match"]["candidates"]), 4)
         self.assertEqual(entry["match"]["reasons"], ["catalogue_alternatives"])
-        self.assertEqual(result["decisions"], [])
         self.assertIsNone(entry["review"]["requirement_year"])
         self.assertEqual(book, original)
         for marker in ("(Elective)", " ( eLeCtIvE ) "):
@@ -234,12 +201,10 @@ class HistoryReviewTests(unittest.TestCase):
         self.assertEqual(entry["review"]["target"]["residency_year"], "R1")
         self.assertEqual(len(entry["match"]["candidates"]), 2)
 
-    def test_cross_year_resolution_does_not_bypass_uncertainty_or_saved_decisions(self):
-        for scenario in ("mixed", "missing", "outside", "same_year_collision", "remediation", "stale", "conflict"):
+    def test_cross_year_resolution_does_not_bypass_uncertainty(self):
+        for scenario in ("mixed", "missing", "outside", "same_year_collision", "remediation"):
             with self.subTest(scenario=scenario):
                 book = self.cross_year_workbook()
-                initial = evaluate(book)
-                decisions = []
                 resident = book["histories"][0]["residents"][0]
                 if scenario in {"mixed", "missing", "outside"}:
                     resident["residency_year"] = {"mixed": "R1,R4", "missing": None, "outside": "R1"}[scenario]
@@ -251,14 +216,7 @@ class HistoryReviewTests(unittest.TestCase):
                     book["postings"]["core"].append(duplicate)
                 elif scenario == "remediation":
                     resident["postings"][0]["value"] += " (Remediation)"
-                else:
-                    decision = personal(initial, year="R1", candidate=0)
-                    if scenario == "stale":
-                        book["postings"]["core"][0]["duration_months"] = "4"
-                        decisions = [decision]
-                    else:
-                        decisions = [decision, decision]
-                entry = evaluate(book, decisions)["entries"][0]
+                entry = evaluate(book)["entries"][0]
                 self.assertNotEqual(entry["review"]["status"], "automatic_match")
                 self.assertEqual(len(entry["match"]["candidates"]), 4 if scenario == "same_year_collision" else 3)
                 self.assertTrue(entry["match"]["reasons"] or entry["review"]["reasons"])
@@ -283,23 +241,12 @@ class HistoryReviewTests(unittest.TestCase):
             self.assertNotIn("identity_review_required", entry["review"]["reasons"])
             self.assertEqual(len(entry["months"]), 1)
             self.assertIsNone(entry["review"]["requirement_year"])
-        self.assertEqual(result["decisions"], [])
         self.assertEqual(book, original)
 
-    def test_unsafe_identity_does_not_hide_unknown_labels_or_apply_saved_personal_decisions(self):
+    def test_unsafe_identity_does_not_hide_unknown_labels(self):
         book = self.clear_workbook()
-        initial = evaluate(book)
-        decision = personal(initial, year="R1", candidate=0)
         resident = book["histories"][0]["residents"][0]
         resident["match_status"] = "ambiguous"
-        result = evaluate(book, [decision])
-        entry = result["entries"][0]
-        self.assertEqual(entry["match"]["status"], "matched")
-        self.assertEqual(entry["review"]["status"], "needs_review")
-        self.assertIsNone(entry["review"]["target"])
-        self.assertIsNone(entry["review"]["requirement_year"])
-        self.assertIn("identity_review_required", result["decisions"][0]["reasons"])
-        self.assertEqual(result["decisions"][0]["status"], "needs_review")
         resident["postings"][0]["value"] = "Unrecognized historical wording"
         unknown = evaluate(book)["entries"][0]
         self.assertFalse(unknown["identity_safe"])
@@ -318,7 +265,6 @@ class HistoryReviewTests(unittest.TestCase):
             self.assertIsNone(entry["review"]["requirement_year"])
             self.assertEqual(entry["recorded_year"], "R1")
             self.assertEqual(entry["review"]["reasons"], [])
-        self.assertEqual(result["decisions"], [])
         self.assertEqual(book, original)
 
     def test_exact_elective_marker_is_informational_for_automatic_matching(self):
@@ -363,38 +309,6 @@ class HistoryReviewTests(unittest.TestCase):
                 self.assertNotEqual(entry["review"]["status"], "automatic_match")
                 self.assertIn(reason, entry["match"]["reasons"] + entry["review"]["reasons"])
 
-    def test_stale_conflicting_and_valid_saved_decisions_take_precedence_over_auto_match(self):
-        book = self.clear_workbook()
-        initial = evaluate(book)
-        decision = personal(initial, year="R1", candidate=0)
-        manual = evaluate(book, [decision])["entries"][0]
-        self.assertEqual(manual["review"]["status"], "reviewed")
-        self.assertEqual(manual["review"]["requirement_year"], "R1")
-        decision["requirement_year"] = None
-        self.assertEqual(evaluate(book, [decision])["entries"][0]["review"]["status"], "label_confirmed")
-        conflict = evaluate(book, [decision, decision])["entries"][0]
-        self.assertEqual(conflict["match"]["status"], "matched")
-        self.assertEqual(conflict["review"]["status"], "needs_review")
-        self.assertIn("conflicting_saved_decisions", conflict["review"]["reasons"])
-        book["postings"]["core"][0]["duration_months"] = "4"
-        stale = evaluate(book, [decision])["entries"][0]
-        self.assertEqual(stale["match"]["status"], "matched")
-        self.assertEqual(stale["review"]["status"], "needs_review")
-        self.assertIn("catalogue_target_changed_or_missing", stale["review"]["reasons"])
-
-    def test_unsafe_identity_keeps_wording_alias_applied_without_label_identity_warning(self):
-        book = self.clear_workbook()
-        initial = evaluate(book)
-        entry = initial["entries"][0]
-        decision = {"kind": "alias", "context": {"label": entry["months"][0]["value"], "recorded_year": "r1", "category": "core"},
-                    "target": target(initial["catalogue"][0])}
-        book["histories"][0]["residents"][0]["match_status"] = "ambiguous"
-        result = evaluate(book, [decision])
-        self.assertEqual(result["entries"][0]["review"]["status"], "label_confirmed")
-        self.assertNotIn("identity_review_required", result["entries"][0]["review"]["reasons"])
-        self.assertFalse(result["entries"][0]["identity_safe"])
-        self.assertEqual(result["decisions"][0]["status"], "applied")
-
     def test_groups_consecutive_cross_tab_runs_without_merging_separated_periods(self):
         book = workbook()
         result = evaluate(book)
@@ -402,61 +316,6 @@ class HistoryReviewTests(unittest.TestCase):
         self.assertEqual(result["entries"][0]["months"][-1]["month"], "2025-07")
         book["histories"][1]["residents"][0]["residency_year"] = "R3,R4"
         self.assertEqual([len(e["months"]) for e in evaluate(book)["entries"]], [2, 1, 1])
-
-    def test_reupload_row_reorder_and_catalogue_source_moves_preserve_decisions(self):
-        book = workbook()
-        result = evaluate(book)
-        decision = personal(result)
-        book["histories"].reverse()
-        for history in book["histories"]:
-            for resident in history["residents"]:
-                resident["source"] = {"sheet": "Renamed", "row": 99}
-                for posting in resident["postings"]:
-                    posting["source"] = {"sheet": "Renamed", "row": 99, "column": "Z"}
-        book["postings"]["electives"].reverse()
-        for row in book["postings"]["electives"]:
-            row["source"]["row"] += 100
-        original = deepcopy(book)
-        restored = evaluate(book, [decision])
-        self.assertEqual(restored["entries"][0]["review"]["status"], "reviewed")
-        self.assertEqual(restored["entries"][0]["review"]["requirement_year"], "R2")
-        self.assertEqual(restored["entries"][0]["recorded_year"], "R3")
-        self.assertEqual(book, original)
-
-    def test_shared_alias_requires_explicit_data_and_never_assigns_resident_year(self):
-        book = workbook()
-        result = evaluate(book)
-        self.assertTrue(all(e["match"]["status"] == "unmatched" for e in result["entries"]))
-        result = evaluate(book, [alias(result)])
-        self.assertTrue(all(e["review"]["status"] == "label_confirmed" for e in result["entries"]))
-        self.assertTrue(all(e["review"]["requirement_year"] is None for e in result["entries"]))
-        self.assertTrue(all(e["recorded_year"] == "R3" for e in result["entries"]))
-        book["histories"][0]["residents"][0]["residency_year"] = "R2"
-        changed = evaluate(book, [alias(result)])
-        self.assertEqual(changed["entries"][0]["review"]["status"], "unreviewed")
-
-    def test_changed_year_identity_period_label_or_target_are_unapplied_and_visible(self):
-        for change, expected in (("year", "recorded_context_changed"), ("name", "recorded_context_changed"),
-                                 ("period", "recorded_period_changed"), ("label", "recorded_period_changed"),
-                                 ("target", "catalogue_target_changed_or_missing"),
-                                 ("remarks", "catalogue_target_changed_or_missing")):
-            with self.subTest(change=change):
-                book = workbook()
-                decision = personal(evaluate(book))
-                if change in {"year", "name"}:
-                    for history in book["histories"]:
-                        history["residents"][0]["residency_year" if change == "year" else "name"] = "R4" if change == "year" else "Changed Example"
-                elif change == "period":
-                    book["histories"][1]["residents"][0]["postings"][0]["month"] = "2025-10"
-                elif change == "label":
-                    book["histories"][0]["residents"][0]["postings"][0]["value"] = "Changed label"
-                elif change == "target":
-                    book["postings"]["electives"].pop(0)
-                else:
-                    book["postings"]["electives"][0]["remarks"] = [{"text": "New relevant note"}]
-                result = evaluate(book, [decision])
-                self.assertFalse(any(e["review"]["status"] == "reviewed" for e in result["entries"]))
-                self.assertIn(expected, result["decisions"][0]["reasons"])
 
     def test_ordinary_fallback_resolves_earlier_elective_but_retains_later_alternative(self):
         for recorded in ("R3", "R3,R4"):
@@ -510,7 +369,7 @@ class HistoryReviewTests(unittest.TestCase):
                     self.assertNotEqual(entry["review"]["status"], "automatic_match")
                     self.assertNotIn("earlier_year_fallback", entry["match"]["reasons"])
 
-    def test_ordinary_fallback_applies_core_precedence_markers_and_saved_safety(self):
+    def test_ordinary_fallback_applies_core_precedence_markers(self):
         book = self.cross_year_workbook()
         resident = book["histories"][0]["residents"][0]
         resident["residency_year"] = "R3"
@@ -522,15 +381,6 @@ class HistoryReviewTests(unittest.TestCase):
         initial = evaluate(book)
         self.assertEqual(initial["entries"][0]["review"]["target"]["residency_year"], "R2")
         self.assertEqual(initial["entries"][0]["review"]["target"]["category"], "elective")
-        decision = personal(initial, year="R2", candidate=4)
-        conflict = evaluate(book, [decision, decision])["entries"][0]
-        self.assertEqual(conflict["review"]["status"], "needs_review")
-        self.assertIn("conflicting_saved_decisions", conflict["review"]["reasons"])
-        book["postings"]["electives"][0]["remarks"] = [{"text": "Changed condition"}]
-        stale = evaluate(book, [decision])["entries"][0]
-        self.assertEqual(stale["review"]["status"], "needs_review")
-        self.assertIn("catalogue_target_changed_or_missing", stale["review"]["reasons"])
-        self.assertIsNone(stale["review"]["target"])
 
     def test_remediation_uses_all_earlier_years_and_keeps_recognized_labels_in_credit_review(self):
         for recorded, marker, expected_year, expected_category in (
@@ -558,7 +408,6 @@ class HistoryReviewTests(unittest.TestCase):
                     self.assertEqual(len(entry["match"]["candidates"]), 3)
                     future = next(c for c in entry["match"]["candidates"] if c["residency_year"] == "R4")
                     self.assertEqual(future["year_context"], "different_year")
-                self.assertEqual(result["decisions"], [])
                 self.assertEqual(book, original)
 
     def test_remediation_does_not_choose_immediate_prior_year_over_other_eligible_matches(self):
@@ -603,122 +452,28 @@ class HistoryReviewTests(unittest.TestCase):
         resident["postings"][0]["value"] = "Unknown wording (Remediation)"
         self.assertIn("no_catalogue_match", evaluate(book)["entries"][0]["match"]["reasons"])
 
-    def test_remediation_recognition_does_not_override_saved_decisions_or_catalogue_safety(self):
-        for scenario in ("stale", "conflict", "valid", "unknown_catalogue", "mixed_catalogue"):
+    def test_remediation_recognition_does_not_override_catalogue_safety(self):
+        for scenario in ("unknown_catalogue", "mixed_catalogue"):
             with self.subTest(scenario=scenario):
                 book = self.cross_year_workbook()
                 resident = book["histories"][0]["residents"][0]
                 resident["residency_year"] = "R3"
                 resident["postings"][0]["value"] += " (Remediation)"
-                initial = evaluate(book)
-                decisions = []
-                if scenario in {"unknown_catalogue", "mixed_catalogue"}:
-                    book["postings"]["core"][0]["residency_year"] = None if scenario == "unknown_catalogue" else "R1,R2"
-                else:
-                    # A reviewed elective decision takes precedence over inferred core wording.
-                    decision = personal(initial, year="R2", candidate=4)
-                    decisions = [decision, decision] if scenario == "conflict" else [decision]
-                    if scenario == "stale":
-                        book["postings"]["electives"][0]["remarks"] = [{"text": "Changed condition"}]
-                entry = evaluate(book, decisions)["entries"][0]
+                book["postings"]["core"][0]["residency_year"] = None if scenario == "unknown_catalogue" else "R1,R2"
+                entry = evaluate(book)["entries"][0]
                 self.assertIn("remediation_credit_review", entry["review"]["reasons"])
-                if scenario == "valid":
-                    self.assertEqual(entry["review"]["status"], "credit_review_required")
-                    self.assertEqual(entry["review"]["target"]["category"], "elective")
-                    self.assertEqual(entry["review"]["requirement_year"], "R2")
-                else:
-                    self.assertIsNone(entry["review"]["target"])
-                    self.assertEqual(entry["review"]["status"], "needs_review" if decisions else "unreviewed")
-                if scenario == "conflict":
-                    self.assertIn("conflicting_saved_decisions", entry["review"]["reasons"])
-                if scenario == "stale":
-                    self.assertIn("catalogue_target_changed_or_missing", entry["review"]["reasons"])
-
-    def test_remediation_qualifier_and_credit_review_survive_confirmation(self):
-        book = workbook()
-        book["histories"][0]["residents"][0]["postings"][0]["value"] += " (Remediation)"
-        initial = evaluate(book)
-        result = evaluate(book, [personal(initial)])
-        entry = result["entries"][0]
-        self.assertIn("(Remediation)", entry["months"][0]["value"])
-        self.assertEqual(entry["review"]["status"], "credit_review_required")
-        self.assertIn("remediation_credit_review", entry["review"]["reasons"])
-
-    def test_unrecognized_remediation_qualifier_keeps_credit_warning_after_manual_review(self):
-        book = workbook()
-        book["histories"][0]["residents"][0]["postings"][0]["value"] += " (Remediation R2)"
-        initial = evaluate(book)
-        self.assertEqual(initial["entries"][0]["match"]["status"], "unmatched")
-        result = evaluate(book, [personal(initial)])
-        entry = result["entries"][0]
-        self.assertEqual(entry["review"]["status"], "credit_review_required")
-        self.assertIn("(Remediation R2)", entry["months"][0]["value"])
-        self.assertIn("remediation_credit_review", entry["review"]["reasons"])
-
-    def test_identity_conflicts_block_resident_decisions_but_not_wording_aliases(self):
-        book = workbook()
-        book["histories"] = book["histories"][:1]
-        initial = evaluate(book)
-        decision = personal(initial)
-        book["issues"] = [{"code": "conflicting_identity", "records": [{"source": book["histories"][0]["residents"][0]["source"]}]}]
-        result = evaluate(book, [decision])
-        self.assertFalse(result["entries"][0]["identity_safe"])
-        self.assertIn("identity_review_required", result["entries"][0]["review"]["reasons"])
-        duplicate = deepcopy(book["histories"][0]["residents"][0])
-        duplicate["source"]["row"] = 44
-        duplicate["match_status"] = "ambiguous"
-        book["histories"][0]["residents"].append(duplicate)
-        entries = evaluate(book)["entries"]
-        self.assertEqual(entries[0]["key"], entries[1]["key"])
-        self.assertNotEqual(entries[0]["id"], entries[1]["id"])
-
-    def test_conflicts_do_not_poison_unrelated_entries_or_depend_on_order(self):
-        book = workbook()
-        first = book["histories"][0]["residents"][0]
-        for i in (2, 3):
-            person = deepcopy(first)
-            person.update(mcr=f"M00{i}", name=f"Example {i}")
-            person["source"]["row"] = i + 10
-            book["histories"][0]["residents"].append(person)
-        initial = evaluate(book)
-        # Deliberately conflict only for M002; the shared alias still applies elsewhere.
-        conflicting = next(i for i, entry in enumerate(initial["entries"]) if entry["mcr"] == "M002")
-        decisions = [alias(initial), personal(initial, index=conflicting, year="R5", candidate=2)]
-        expected = None
-        for order in permutations(book["histories"][0]["residents"]):
-            book["histories"][0]["residents"] = list(order)
-            result = evaluate(book, decisions)
-            actual = sorted((e["context"]["mcr"], e["key"], e["review"]["status"]) for e in result["entries"])
-            if expected is None:
-                expected = actual
-            self.assertEqual(actual, expected)
-            self.assertTrue(all(e["review"]["status"] == "label_confirmed" for e in result["entries"] if e["context"]["mcr"] != "M002"))
-            self.assertEqual(next(e for e in result["entries"] if e["context"]["mcr"] == "M002")["review"]["status"], "needs_review")
-
-    def test_incompatible_year_core_target_and_duplicate_decisions_stay_unapplied(self):
-        book = workbook()
-        initial = evaluate(book)
-        for decision, reason in ((personal(initial, year="R5"), "incompatible_requirement_year"),
-                                 (personal(initial, candidate=0), "explicit_elective_target_required")):
-            result = evaluate(book, [decision])
-            self.assertEqual(result["entries"][0]["review"]["status"], "needs_review")
-            self.assertIn(reason, result["entries"][0]["review"]["reasons"])
-        result = evaluate(book, [personal(initial), personal(initial)])
-        self.assertIn("conflicting_saved_decisions", result["entries"][0]["review"]["reasons"])
+                self.assertIsNone(entry["review"]["target"])
+                self.assertEqual(entry["review"]["status"], "unreviewed")
 
     def test_api_validation_and_serialization_are_actionable(self):
         with authenticated_client(self) as client:
-            valid = {"workbook": workbook(), "store": {"version": 1, "decisions": []}}
+            valid = {"workbook": workbook()}
             response = client.post('/api/history-review', json=valid)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(len(response.json()["entries"][0]["months"]), 3)
-            for payload in ({}, {**valid, "store": {"version": 2, "decisions": []}},
+            for payload in ({},
                             {**valid, "workbook": {"postings": {"core": [None]}}}):
                 self.assertEqual(client.post('/api/history-review', json=payload).status_code, 422)
-        with self.assertRaises(ValidationError):
-            decision = alias(evaluate(workbook()))
-            decision["requirement_year"] = "R2"
-            ReviewStore.model_validate({"version": 1, "decisions": [decision]})
 
 
 def schedule_workbook(value=" site  department "):
@@ -733,8 +488,8 @@ def schedule_workbook(value=" site  department "):
 
 
 class ScheduleLabelReviewTests(unittest.TestCase):
-    def evaluate(self, book, decisions=None):
-        return evaluate_review(book, ReviewStore.model_validate({"version": 1, "decisions": decisions or []}), "schedule")
+    def evaluate(self, book):
+        return evaluate_review(book, "schedule")
 
     def test_schedule_scope_resolves_target_year_without_changing_history_default_or_records(self):
         book = schedule_workbook()
@@ -747,69 +502,9 @@ class ScheduleLabelReviewTests(unittest.TestCase):
         self.assertTrue(all(m["month"].startswith("2025-") for e in evaluate(book)["entries"] for m in e["months"]))
         self.assertEqual(book, original)
 
-    def test_valid_target_resident_decision_and_shared_mapping_precede_automatic_match(self):
-        book = schedule_workbook()
-        initial = self.evaluate(book)
-        self.assertEqual(initial["entries"][0]["review"]["target"]["category"], "core")
-        personal_decision = personal(initial, year="R2", candidate=1)
-        manual = self.evaluate(book, [personal_decision])["entries"][0]
-        self.assertEqual(manual["review"]["status"], "reviewed")
-        self.assertEqual(manual["review"]["target"]["category"], "elective")
-        shared = alias(initial)
-        shared["context"]["label"] = initial["entries"][0]["months"][0]["value"]
-        mapped = self.evaluate(book, [shared])["entries"][0]
-        self.assertEqual(mapped["review"]["status"], "label_confirmed")
-        self.assertEqual(mapped["review"]["target"]["category"], "elective")
-        # Changes in catalogue source positions alone preserve manual target identity.
-        book["postings"]["electives"][0]["source"]["row"] += 40
-        self.assertEqual(self.evaluate(book, [personal_decision])["entries"][0]["review"]["target"]["category"], "elective")
-
-    def test_schedule_stale_conflicting_and_unsafe_personal_decisions_remain_unapplied(self):
-        for scenario in ("stale", "conflict", "identity"):
-            with self.subTest(scenario=scenario):
-                book = schedule_workbook()
-                decision = personal(self.evaluate(book), year="R2", candidate=1)
-                decisions = [decision, decision] if scenario == "conflict" else [decision]
-                if scenario == "stale":
-                    book["postings"]["electives"][0]["remarks"] = [{"text": "Changed condition"}]
-                elif scenario == "identity":
-                    book["issues"] = [{"code": "conflicting_identity", "records": [{"source": book["residents"][0]["source"]}]}]
-                result = self.evaluate(book, decisions)
-                self.assertEqual(result["entries"][0]["review"]["status"], "needs_review")
-                self.assertIsNone(result["entries"][0]["review"]["target"])
-                self.assertEqual(result["decisions"][0]["status"], "needs_review")
-
-    def test_overlapping_changed_or_cross_year_personal_period_never_broadens_into_target(self):
-        for scenario in ("partial", "cross_year", "changed_label"):
-            with self.subTest(scenario=scenario):
-                book = schedule_workbook()
-                decision = personal(self.evaluate(book), year="R2", candidate=1)
-                if scenario == "partial":
-                    decision["context"]["months"] = decision["context"]["months"][:1]
-                elif scenario == "cross_year":
-                    decision["context"]["months"][0]["month"] = "2027-06"
-                else:
-                    decision["context"]["months"][0]["value"] = "Different prior label"
-                entry = self.evaluate(book, [decision])["entries"][0]
-                self.assertEqual(entry["review"]["status"], "needs_review")
-                self.assertIsNone(entry["review"]["target"])
-                self.assertIn("recorded_period_changed", entry["review"]["reasons"])
-
-    def test_nonoverlapping_or_other_resident_decisions_do_not_block_safe_target_matching(self):
-        book = schedule_workbook()
-        initial = self.evaluate(book)
-        prior = personal(initial, year="R2", candidate=1)
-        for month in prior["context"]["months"]:
-            month["month"] = month["month"].replace("2027", "2026")
-        other = personal(initial, year="R2", candidate=1)
-        other["context"]["mcr"] = "M999"
-        result = self.evaluate(book, [prior, other])
-        self.assertEqual(result["entries"][0]["review"]["status"], "automatic_match")
-        self.assertTrue(all(state["status"] == "not_present" for state in result["decisions"]))
-
     def test_schedule_scope_is_validated_and_omitted_scope_still_reviews_only_history(self):
         with authenticated_client(self) as client:
-            payload = {"workbook": schedule_workbook(), "store": {"version": 1, "decisions": []}}
+            payload = {"workbook": schedule_workbook()}
             history = client.post('/api/history-review', json=payload)
             current = client.post('/api/history-review', json={**payload, "scope": "schedule"})
             self.assertEqual(history.status_code, 200, history.text)
@@ -854,7 +549,7 @@ def all_year_workbook_bytes(duplicate_target=False):
 
 
 class AllYearReviewTests(unittest.TestCase):
-    def test_all_annual_data_review_keys_queue_and_issues_are_independent_of_planning_year(self):
+    def test_all_annual_data_matches_and_issues_are_independent_of_planning_year(self):
         content = all_year_workbook_bytes()
         imported = [parse_workbook(content, year) for year in (2026, 2027, 2028)]
         baseline = None
@@ -871,12 +566,12 @@ class AllYearReviewTests(unittest.TestCase):
             # Planning-intake warnings follow the selected year; shared identity
             # and history review remain independent of that selection.
             shared_issues = [issue for issue in book["issues"] if issue["code"] not in {"unclear_intake", "excess_intake", "intake_fill_blocked"}]
-            state = ([(entry["key"], entry["review"], entry["identity_safe"]) for entry in result["entries"]], shared_issues)
+            state = ([(entry["id"], entry["review"], entry["identity_safe"]) for entry in result["entries"]], shared_issues)
             if baseline is None:
                 baseline = state
             self.assertEqual(state, baseline)
             self.assertIn("missing_mcr", [issue["code"] for issue in book["issues"]])
-            target = evaluate_review(book, ReviewStore(version=1, decisions=[]), "schedule")
+            target = evaluate_review(book, "schedule")
             self.assertTrue(all(month["month"] >= f"{year}-07" and month["month"] <= f"{year + 1}-06"
                                 for entry in target["entries"] for month in entry["months"]))
 
@@ -908,7 +603,7 @@ class AllYearReviewTests(unittest.TestCase):
             past = book["annual_sheets"][0]["residents"][0]
             self.assertEqual(past["match_status"], "ambiguous" if year == 2027 else "matched")
             result = evaluate(book)
-            state = [(entry["key"], entry["identity_safe"]) for entry in result["entries"]]
+            state = [(entry["id"], entry["identity_safe"]) for entry in result["entries"]]
             if baseline is None:
                 baseline = state
             self.assertEqual(state, baseline)
@@ -917,24 +612,6 @@ class AllYearReviewTests(unittest.TestCase):
             duplicated = [entry for entry in result["entries"] if entry["mcr"] == "M001" and entry["months"][0]["month"] == "2027-07"]
             self.assertEqual(len(duplicated), 2)
             self.assertTrue(all(not entry["identity_safe"] for entry in duplicated))
-
-    def test_old_cutoff_period_decision_is_visible_unapplied_without_broadening_to_full_run(self):
-        book = parse_workbook(all_year_workbook_bytes(), 2027)
-        legacy = deepcopy(book)
-        legacy.pop("annual_sheets")
-        old = evaluate(legacy)
-        index = next(index for index, entry in enumerate(old["entries"]) if entry["mcr"] == "M001")
-        decision = personal(old, index=index, year="R2", candidate=0)
-        original_decision = deepcopy(decision)
-        result = evaluate(book, [decision])
-        main = next(entry for entry in result["entries"] if entry["mcr"] == "M001")
-        self.assertEqual(len(decision["context"]["months"]), 12)
-        self.assertEqual(len(main["months"]), 36)
-        self.assertEqual(main["review"]["status"], "needs_review")
-        self.assertIn("recorded_period_changed", main["review"]["reasons"])
-        self.assertIsNone(main["review"]["target"])
-        self.assertEqual(result["decisions"][0]["status"], "needs_review")
-        self.assertEqual(decision, original_decision)
 
 
 if __name__ == '__main__':

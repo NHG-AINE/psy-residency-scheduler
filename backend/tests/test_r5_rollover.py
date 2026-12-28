@@ -7,7 +7,6 @@ from draft_edits import validate_draft_change
 from requirement_ledger import build_requirement_ledger, programme_requirements_completed
 from scheduler import draft_schedule
 from tests.rollover_fixtures import following_year
-from tests.test_r1_solver import STORE
 from tests.test_r5_combined import CHILD, COMBINED, GERI, LABEL, add_history, combined_book
 from tests.test_r5_rules import r5_book
 from tests.test_workbook_import import structured_workbook_bytes
@@ -48,7 +47,7 @@ class R5RolloverTests(unittest.TestCase):
                 labels = [LABEL] * 4 + [FLEX + " (Elective)"] * 6 + tail
                 add_history(book, [(f"{2026 + i // 12}-{i % 12 + 1:02d}", label)
                                    for i, label in enumerate(labels, start=6)])
-                ledger, = build_requirement_ledger(book, STORE)["residents"]
+                ledger, = build_requirement_ledger(book)["residents"]
                 by_id = {r["requirement_id"]: r for r in ledger["requirements"]}
                 self.assertEqual(by_id[CHILD]["expected_months"], 3 if complete else 0)
                 self.assertEqual(by_id[GERI]["expected_months"], 3 if complete else 0)
@@ -58,7 +57,7 @@ class R5RolloverTests(unittest.TestCase):
                     book["requests"] = [{"matched_resident_source": book["residents"][0]["source"],
                                          "posting_request": LABEL, "period": period}
                                         for period in ("Jul - Jul 2027", "Jul - Nov 2027")]
-                result = draft_schedule(book, STORE, max_seconds=5)
+                result = draft_schedule(book, max_seconds=5)
                 if conflict:
                     self.assertEqual(result["status"], "blocked")
                 else:
@@ -70,7 +69,7 @@ class R5RolloverTests(unittest.TestCase):
                         self.assertEqual(result["residents"][0]["requests"][0]["status"], "met")
                         self.assertEqual(result["residents"][0]["requests"][1]["reason_code"], "duration_mismatch")
                         following = following_year(book, result["residents"][0]["months"], "R5")
-                        next_ledger, = build_requirement_ledger(following, STORE)["residents"]
+                        next_ledger, = build_requirement_ledger(following)["residents"]
                         self.assertTrue(programme_requirements_completed(next_ledger["months"]))
 
     def test_interrupted_core_can_return_after_a_completed_block_at_another_site(self):
@@ -78,9 +77,9 @@ class R5RolloverTests(unittest.TestCase):
         labels = [GERI_SITE] + [OTHER_GERI] * 3 + [GERI_SITE] * 2 + [CHILD_SITE] * 6
         add_history(book, [(f"{2026 + i // 12}-{i % 12 + 1:02d}", label)
                            for i, label in enumerate(labels, start=6)])
-        ledger, = build_requirement_ledger(book, STORE)["residents"]
+        ledger, = build_requirement_ledger(book)["residents"]
         self.assertTrue(programme_requirements_completed(ledger["months"]))
-        result = draft_schedule(book, STORE, max_seconds=5)
+        result = draft_schedule(book, max_seconds=5)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         self.assertTrue(all(month["status"] == "requirements_completed"
                             for month in result["residents"][0]["months"]))
@@ -91,9 +90,9 @@ class R5RolloverTests(unittest.TestCase):
         source = book["residents"][0]["source"]
         book["requests"] = [{"matched_resident_source": source, "posting_request": label, "period": period}
                             for label, period in [(second, "Jan - Mar 2028"), (child, "Apr - Jun 2028")]]
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         target = next(o for o in draft["edit_options"] if o["requirement_id"] == GERI and o["label"] == first)
-        edited = validate_draft_change(book, STORE, draft, {
+        edited = validate_draft_change(book, draft, {
             "kind": "edit", "resident": source, "start": "2027-07", "posting": target["posting"],
             "institution": target["institution"], "offering": target["source"]})
         self.assertIsNotNone(edited["draft"], edited["issues"])
@@ -102,10 +101,10 @@ class R5RolloverTests(unittest.TestCase):
         for cut in (7, 8):
             with self.subTest(cut=cut):
                 following = next_year(book, months[:cut])
-                ledger, = build_requirement_ledger(following, STORE)["residents"]
+                ledger, = build_requirement_ledger(following)["residents"]
                 self.assertEqual(ledger["warnings"], [])
                 left = {r["requirement_id"]: r["remaining_months"] for r in ledger["requirements"]}
-                result = draft_schedule(following, STORE, max_seconds=5)
+                result = draft_schedule(following, max_seconds=5)
                 self.assertIn(result["status"], {"optimal", "feasible"}, result["skipped_residents"])
                 assigned = [m for m in result["residents"][0]["months"] if m["target"]]
                 self.assertEqual([m["label"] for m in assigned[:9-cut]], [second] * (9-cut))
@@ -114,9 +113,9 @@ class R5RolloverTests(unittest.TestCase):
 
     def rollover(self, book, months, cut, leave=False):
         following = next_year(book, months[:cut], leave)
-        ledger, = build_requirement_ledger(following, STORE)["residents"]
+        ledger, = build_requirement_ledger(following)["residents"]
         by_id = {r["requirement_id"]: r for r in ledger["requirements"]}
-        result = draft_schedule(following, STORE, max_seconds=5)
+        result = draft_schedule(following, max_seconds=5)
         self.assertIn(result["status"], {"optimal", "feasible"}, result["skipped_residents"])
         person, = result["residents"]
         self.assertEqual(person["carryforward"], [])
@@ -172,14 +171,14 @@ class R5RolloverTests(unittest.TestCase):
             book["requests"].append({"matched_resident_source": book["residents"][0]["source"], "posting_request": label,
                                      "period": f"{period[0]:%b %Y} - {period[-1]:%b %Y}"})
             offset += length
-        draft = draft_schedule(book, STORE, max_seconds=5)
+        draft = draft_schedule(book, max_seconds=5)
         self.assertIn(draft["status"], {"optimal", "feasible"}, draft["blockers"])
         person, = draft["residents"]
         self.assertEqual([m["label"] for m in person["months"]], labels)
         if edit:
             start, label = edit
             target = next(o for o in draft["edit_options"] if o["residency_year"] == "R5" and o["label"] == label)
-            result = validate_draft_change(book, STORE, draft, {
+            result = validate_draft_change(book, draft, {
                 "kind": "edit", "resident": person["source"], "start": person["months"][start]["month"],
                 "posting": target["posting"], "institution": target["institution"], "offering": target["source"]})
             self.assertIsNotNone(result["draft"], result["issues"])
@@ -235,9 +234,9 @@ class R5RolloverTests(unittest.TestCase):
         following = next_year(book, months)
         history = following["annual_sheets"][-1]["residents"][0]["postings"]
         history[0]["value"] = OTHER_GERI
-        ledger, = build_requirement_ledger(following, STORE)["residents"]
+        ledger, = build_requirement_ledger(following)["residents"]
         self.assertFalse(programme_requirements_completed(ledger["months"]))
-        result = draft_schedule(following, STORE, max_seconds=5)
+        result = draft_schedule(following, max_seconds=5)
         self.assertEqual(result["status"], "blocked")
         self.assertIn("conflicting_partial_r5_history", [r["code"] for r in result["skipped_residents"][0]["reasons"]])
         recorded = [m["target"]["label"] for m in ledger["months"] if m.get("requirement_year") == "R5"]

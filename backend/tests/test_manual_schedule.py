@@ -6,7 +6,7 @@ from openpyxl import load_workbook
 from manual_schedule import review_manual_change
 from scheduler import draft_schedule
 from draft_edits import validate_draft_change
-from tests.test_r1_solver import STORE, r1_book
+from tests.test_r1_solver import r1_book
 from tests.test_requirement_ledger import resident
 from tests.test_r3_rules import r3_book
 from tests.test_r4_rules import r4_book
@@ -25,7 +25,7 @@ class ManualScheduleTests(unittest.TestCase):
         for month in row["postings"][:3]:
             month.update(status="posting", value="TTSH General Medicine")
 
-        replay = review_manual_change(workbook, STORE, None, {
+        replay = review_manual_change(workbook, None, {
             "resident": row["source"], "start": first, "through": last,
             "action": "clear", "clear_months": [first, last],
         })
@@ -41,13 +41,13 @@ class ManualScheduleTests(unittest.TestCase):
         previous = history.pop()
         clinic = next(o for o in workbook["postings"]["core"] if o["posting"] == "TTSH Continuity Clinic")
         history.pop()
-        draft = review_manual_change(workbook, STORE, None, {
+        draft = review_manual_change(workbook, None, {
             "resident": workbook["residents"][0]["source"], "start": "2027-07", "through": "2027-07",
             "action": "posting", "offering": clinic["source"],
         })["draft"]
         self.assertTrue(any("Continuity Clinic" in issue["message"] for issue in draft["edit_warnings"]))
         history.append(previous)
-        refreshed = review_manual_change(workbook, STORE, draft, None)
+        refreshed = review_manual_change(workbook, draft, None)
         self.assertFalse(any("Continuity Clinic" in issue["message"] for issue in refreshed["issues"]))
 
     def test_manual_pairing_and_site_changes_warn_even_when_month_counts_match(self):
@@ -62,7 +62,7 @@ class ManualScheduleTests(unittest.TestCase):
             with self.subTest(label=label):
                 site = next(o for o in book["postings"]["core"] if o["posting"] == label
                             and o["residency_year"] == book["residents"][0]["residency_year"])
-                review = review_manual_change(book, STORE, None, {
+                review = review_manual_change(book, None, {
                     "resident": book["residents"][0]["source"], "start": start, "through": end,
                     "action": "posting", "offering": site["source"],
                 })
@@ -75,7 +75,7 @@ class ManualScheduleTests(unittest.TestCase):
         row = book["residents"][0]
         for month in row["postings"][:4]:
             month.update(status="posting", value="IMH Forensic Psychiatry (Elective)")
-        review = review_manual_change(book, STORE, None, {
+        review = review_manual_change(book, None, {
             "resident": row["source"], "start": "2027-11", "through": "2027-12",
             "action": "posting", "offering": {"sheet": "Postings", "row": 501},
         })
@@ -96,18 +96,18 @@ class ManualScheduleTests(unittest.TestCase):
         def training(issues):
             return [issue["message"] for issue in issues if issue["code"] == "incomplete_training"]
 
-        partial = review_manual_change(workbook, STORE, None, change)
+        partial = review_manual_change(workbook, None, change)
         warning = f"{COMBINED_LABEL}: 2 months left."
         self.assertEqual(training(partial["issues"]), [warning])
         self.assertEqual(training(partial["draft"]["edit_warnings"]), [warning])
-        self.assertEqual(training(review_manual_change(workbook, STORE, partial["draft"], None)["issues"]), [warning])
-        split = review_manual_change(workbook, STORE, partial["draft"], {**change, "action": "posting", "offering": cgh["source"]})
+        self.assertEqual(training(review_manual_change(workbook, partial["draft"], None)["issues"]), [warning])
+        split = review_manual_change(workbook, partial["draft"], {**change, "action": "posting", "offering": cgh["source"]})
         self.assertEqual(training(split["issues"]), [warning + " All 6 months must be at one institution."])
 
-        next_edit = review_manual_change(workbook, STORE, partial["draft"], {**change, "start": "2028-06", "through": "2028-06"})
+        next_edit = review_manual_change(workbook, partial["draft"], {**change, "start": "2028-06", "through": "2028-06"})
         self.assertEqual(training(next_edit["issues"]), ["R5 Elective: 1 month left."])
         self.assertCountEqual(training(next_edit["draft"]["edit_warnings"]), [warning, "R5 Elective: 1 month left."])
-        completion = review_manual_change(workbook, STORE, next_edit["draft"], {**change, "action": "posting", "offering": nuh["source"]})
+        completion = review_manual_change(workbook, next_edit["draft"], {**change, "action": "posting", "offering": nuh["source"]})
         self.assertEqual(training(completion["issues"]), [])
         self.assertEqual(training(completion["draft"]["edit_warnings"]), ["R5 Elective: 1 month left."])
 
@@ -118,7 +118,7 @@ class ManualScheduleTests(unittest.TestCase):
             for month in row["postings"][index * 3:index * 3 + 3]:
                 month.update(status="posting", value=label)
         liaison = next(o for o in workbook["postings"]["core"] if o["posting"] == "TTSH Consultation Liaison Psychiatry")
-        result = review_manual_change(workbook, STORE, None, {
+        result = review_manual_change(workbook, None, {
             "resident": row["source"], "start": "2028-04", "through": "2028-06",
             "action": "posting", "offering": liaison["source"],
         })
@@ -126,12 +126,12 @@ class ManualScheduleTests(unittest.TestCase):
 
     def test_leave_on_another_row_does_not_disable_r1_progression(self):
         workbook = r1_book(2)
-        draft = draft_schedule(workbook, STORE)
+        draft = draft_schedule(workbook)
         first, second = draft["residents"]
-        edited = review_manual_change(workbook, STORE, draft, {
+        edited = review_manual_change(workbook, draft, {
             "resident": first["source"], "start": "2027-07", "through": "2027-07", "action": "loa",
         })["draft"]
-        review = validate_draft_change(workbook, STORE, edited, {
+        review = validate_draft_change(workbook, edited, {
             "resident": second["source"], "kind": "insert", "start": "2028-01",
             "destination": "2027-07", "side": "before",
         })
@@ -143,7 +143,7 @@ class ManualScheduleTests(unittest.TestCase):
         workbook = parse_workbook(content)
         source = workbook["residents"][0]["source"]
         draft = {"status": "feasible", "cutoff": "2027-06", "residents": []}
-        edited = review_manual_change(workbook, STORE, draft, {
+        edited = review_manual_change(workbook, draft, {
             "resident": source, "start": "2027-07", "through": "2027-07", "action": "loa",
         })["draft"]
         output, _ = export_workbook(content, 2027, edited)
@@ -157,10 +157,10 @@ class ManualScheduleTests(unittest.TestCase):
         source = workbook["residents"][0]["source"]
         workbook["requests"] = [{"matched_resident_source": source, "posting_request": "CGH Geriatric Psychiatry",
                                  "period": "Jul - Sep 2027"}]
-        draft = draft_schedule(workbook, STORE)
+        draft = draft_schedule(workbook)
         original = draft["residents"][0]
         self.assertEqual(original["requests"][0]["status"], "met")
-        result = review_manual_change(workbook, STORE, draft, {
+        result = review_manual_change(workbook, draft, {
             "resident": source, "start": "2027-09", "through": "2027-10", "action": "loa",
         })
         updated = result["draft"]["residents"][0]
@@ -169,7 +169,7 @@ class ManualScheduleTests(unittest.TestCase):
         self.assertEqual([m["label"] for m in updated["months"][4:]], [m["label"] for m in original["months"][4:]])
         self.assertEqual(updated["requests"][0]["status"], "not_met")
         self.assertTrue(any(issue["code"] == "incomplete_training" for issue in result["issues"]))
-        restored = review_manual_change(workbook, STORE, result["draft"], {
+        restored = review_manual_change(workbook, result["draft"], {
             "resident": source, "start": "2027-09", "through": "2027-10", "action": "restore",
         })["draft"]
         self.assertEqual(restored["residents"][0]["requests"][0]["status"], "met")
@@ -184,11 +184,11 @@ class ManualScheduleTests(unittest.TestCase):
         past.update(name=workbook["residents"][0]["name"], mcr=workbook["residents"][0]["mcr"])
         workbook["annual_sheets"].append({"residents": [past]})
         workbook["requests"] = [{"matched_resident_source": source, "posting_request": "TTSH Continuity Clinic", "period": ""}]
-        draft = draft_schedule(workbook, STORE)
+        draft = draft_schedule(workbook)
         original = draft["residents"][0]
         self.assertEqual(original["requests"][0]["status"], "met")
         self.assertEqual(original["carryforward"][0]["months"], 6)
-        review = review_manual_change(workbook, STORE, draft, {
+        review = review_manual_change(workbook, draft, {
             "resident": source, "start": "2027-07", "through": "2027-07", "action": "clear",
         })
         self.assertEqual(review["draft"]["residents"][0]["requests"][0]["status"], "met")
@@ -204,14 +204,14 @@ class ManualScheduleTests(unittest.TestCase):
             "resident": edited["source"], "action": "posting", "offering": clinic["source"],
             "start": "2027-11", "through": "2028-02",
         }
-        review = review_manual_change(workbook, STORE, None, change)
+        review = review_manual_change(workbook, None, change)
         capacity = [issue for issue in review["issues"] if issue["code"] == "capacity_overflow"]
         self.assertEqual(len(capacity), 1)
         self.assertIn("Jan–Feb 2028", capacity[0]["message"])
         self.assertEqual({cell["month"] for cell in capacity[0]["affected"]}, {"2028-01", "2028-02"})
         self.assertEqual({item["month"] for item in review["draft"]["capacity_overflows"]},
                          {"2027-11", "2027-12", "2028-01", "2028-02"})
-        repeated = review_manual_change(workbook, STORE, review["draft"], change)
+        repeated = review_manual_change(workbook, review["draft"], change)
         self.assertFalse([issue for issue in repeated["issues"] if issue["code"] == "capacity_overflow"])
 
     def test_uploaded_swap_preserves_leave_and_moves_the_middle_block(self):
@@ -223,7 +223,7 @@ class ManualScheduleTests(unittest.TestCase):
 
         workbook = parse_workbook(structured_workbook_bytes(decorate))
         source = workbook["residents"][0]["source"]
-        result = review_manual_change(workbook, STORE, None, {
+        result = review_manual_change(workbook, None, {
             "resident": source, "start": "2027-07", "through": "2027-07", "action": "swap",
             "other_start": "2027-11", "other_through": "2027-12",
         })
@@ -241,7 +241,7 @@ class ManualScheduleTests(unittest.TestCase):
             month.update(status="loa" if label == "LOA" else "posting", value=label)
         workbook["requests"] = [{"matched_resident_source": row["source"], "posting_request": "CGH Geriatric Psychiatry",
                                  "period": "Oct - Dec 2027"}]
-        result = review_manual_change(workbook, STORE, None, {
+        result = review_manual_change(workbook, None, {
             "resident": row["source"], "start": "2027-07", "through": "2027-08", "action": "swap",
             "other_start": "2028-01", "other_through": "2028-02", "side": "before",
         })
@@ -257,7 +257,7 @@ class ManualScheduleTests(unittest.TestCase):
         older = prepare_year(workbook["annual_sheets"], workbook["requests"], workbook["postings"], 2026)
         source = older["residents"][0]["source"]
         date = older["months"][0]["month"]
-        result = review_manual_change(older, STORE, None, {
+        result = review_manual_change(older, None, {
             "resident": source, "start": date, "through": date, "action": "custom", "custom": "=1+2",
         })
         selected = workbook["residents"][0]["source"]

@@ -9,7 +9,6 @@ from tests.test_r2_rules import r2_book
 from tests.test_r3_rules import r3_book
 from tests.test_r5_rules import r5_book
 from tests.test_requirement_ledger import resident
-from tests.test_r1_solver import STORE
 
 
 class RequestSchedulerTests(unittest.TestCase):
@@ -30,7 +29,7 @@ class RequestSchedulerTests(unittest.TestCase):
                                                        ('Addiction Medicine', 'Apr - Jun 2028')))]
                 book['requests'].append(deepcopy(book['requests'][0]))
                 book['requests'].append({**book['requests'][0], 'posting_request': 'Unknown service'})
-                draft = draft_schedule(book, STORE)
+                draft = draft_schedule(book)
                 self.assertEqual(draft['status'], 'optimal', draft['blockers'])
                 group, pending = draft['residents'][0]['requests']
                 met = selected != 'Other'
@@ -59,9 +58,9 @@ class RequestSchedulerTests(unittest.TestCase):
         ]
         with patch('scheduler.SOLVER_WORKERS', 1), patch(
                 'scheduler._capacity_overflow_lower_bound', wraps=_capacity_overflow_lower_bound) as bound:
-            self.assertEqual(draft_schedule(book, STORE, max_seconds=0)['status'], 'unknown')
+            self.assertEqual(draft_schedule(book, max_seconds=0)['status'], 'unknown')
             bound.assert_not_called()
-            result = draft_schedule(book, STORE, max_seconds=20)
+            result = draft_schedule(book, max_seconds=20)
             bound.assert_called_once()
         self.assertEqual(result['status'], 'optimal', result['blockers'])
         self.assertEqual(result['capacity_overflow_lower_bound'], 0)
@@ -106,7 +105,7 @@ class RequestSchedulerTests(unittest.TestCase):
             self.assertEqual(kwargs["score_values"](fallback), tuple(full_scores[name] for name, _ in objectives))
             return result
         with patch("scheduler._solve_priorities", side_effect=priorities):
-            result = draft_schedule(book, STORE, max_seconds=10)
+            result = draft_schedule(book, max_seconds=10)
         self.assertEqual(result["status"], "feasible")
         self.assertEqual([s["priority"] for s in result["optimisation_stages"]], ["initial_feasibility", "capacity_overflow"])
         planned = result["residents"][0]
@@ -161,7 +160,7 @@ class RequestSchedulerTests(unittest.TestCase):
                     book['residents'].append(outside)
                 if scenario == 'loa':
                     book['residents'][0]['postings'][0].update(status='loa', value='LOA')
-                result = draft_schedule(book, STORE, max_seconds=20)
+                result = draft_schedule(book, max_seconds=20)
                 self.assertIn(result['status'], {'optimal', 'feasible'}, result['blockers'])
                 expected = 'met' if scenario == 'met' else 'pending' if scenario == 'pending' else 'not_met'
                 outcome = result['residents'][0]['requests'][0]
@@ -215,7 +214,7 @@ class RequestSchedulerTests(unittest.TestCase):
                 if scenario == 'wrong_institution':
                     next(o for o in book['postings']['core'] if o['posting'] == 'NTFGH Continuity Clinic')['max'] = 0
                 original = deepcopy(book)
-                result = draft_schedule(book, STORE, max_seconds=20)
+                result = draft_schedule(book, max_seconds=20)
                 self.assertIn(result['status'], {'optimal', 'feasible'}, result['blockers'])
                 planned = result['residents'][0]
                 outcome = planned['requests'][0]
@@ -252,7 +251,7 @@ class RequestSchedulerTests(unittest.TestCase):
                 ('IMH Child & Adolescent Psychiatry', 'Oct - Dec 2027'),
                 ('IMH Forensic Psychiatry (Elective)', 'Jan - Mar 2028'),
             ])]
-        result = draft_schedule(book, STORE, max_seconds=20)
+        result = draft_schedule(book, max_seconds=20)
         outcomes = result['residents'][0]['requests']
         self.assertEqual([o['status'] for o in outcomes], ['met', 'met', 'not_met'])
         elective = outcomes[-1]
@@ -278,7 +277,7 @@ class RequestSchedulerTests(unittest.TestCase):
                                                   ("IMH General Psychiatry (East)", "Apr - Jun 2028"))]
         book["requests"].append(deepcopy(book["requests"][2]))
         before = deepcopy(book)
-        result = draft_schedule(book, STORE, max_seconds=20)
+        result = draft_schedule(book, max_seconds=20)
         self.assertIn(result["status"], {"optimal", "feasible"}, result)
         outcomes = result["residents"][0]["requests"]
         self.assertEqual([o["status"] for o in outcomes], ["met"] * 5)
@@ -299,7 +298,7 @@ class RequestSchedulerTests(unittest.TestCase):
         # One three-month request also permits a free choice of the remaining block.
         single = deepcopy(before)
         single["requests"] = single["requests"][:3]
-        single_result = draft_schedule(single, STORE, max_seconds=10)
+        single_result = draft_schedule(single, max_seconds=10)
         self.assertIn(single_result["status"], {"optimal", "feasible"}, single_result)
         person = single_result["residents"][0]
         self.assertEqual(person["requests"][2]["status"], "met")
@@ -307,7 +306,7 @@ class RequestSchedulerTests(unittest.TestCase):
         self.assertEqual(sum(m["target"]["requirement_id"] == "r5.elective" for m in person["months"]), 6)
         # Requested elective preferences still cannot bypass capacity.
         book["postings"]["electives"][-1]["max"] = "0"
-        result = draft_schedule(book, STORE, max_seconds=10)
+        result = draft_schedule(book, max_seconds=10)
         self.assertEqual(result["residents"][0]["requests"][3]["status"], "not_met")
         self.assertEqual(result["residents"][0]["requests"][3]["reason_code"], "not_selected")
 
@@ -362,7 +361,7 @@ class RequestSchedulerTests(unittest.TestCase):
                 return [route for route in original(*args, **kwargs)
                         if sum(r["requirement_id"] == "r5.elective" for r, _, _ in route) == (2 if split else 1)]
             with patch.object(r5_rules, "prepare_routes", side_effect=selected_routes):
-                result = draft_schedule(book, STORE, max_seconds=10)
+                result = draft_schedule(book, max_seconds=10)
             self.assertIn(result["status"], {"optimal", "feasible"}, result)
             self.assertTrue(all(o["status"] == "met" for o in result["residents"][0]["requests"]))
             self.assertEqual([m["label"] for m in result["residents"][0]["months"][6:]], ["TTSH Forensic Psychiatry"] * 6)

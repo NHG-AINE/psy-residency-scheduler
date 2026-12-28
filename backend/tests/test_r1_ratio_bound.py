@@ -7,7 +7,7 @@ from unittest.mock import patch
 from ortools.sat.python import cp_model
 from rules import r1_rules as r1
 from scheduler import _solve_priorities, draft_schedule
-from tests.test_r1_solver import STORE, r1_book
+from tests.test_r1_solver import r1_book
 from tests.test_r3_rules import r3_book
 from tests.test_requirement_ledger import resident
 
@@ -23,7 +23,7 @@ def choice(route, months, site='IMH'):
 
 
 def ratio_stages(book):
-    draft = draft_schedule(book, STORE, max_seconds=20)
+    draft = draft_schedule(book, max_seconds=20)
     stages = {stage['priority']: stage for stage in draft['optimisation_stages']}
     return stages, stages['monthly_medicine_neurology_ratio']
 

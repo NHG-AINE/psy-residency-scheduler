@@ -177,7 +177,7 @@ See `_solve_priorities` and `SOLVER_WORKERS` in [scheduler.py](../backend/schedu
 - Count the initial search, the time spent building each preference and any
   smaller-model searches within the selected limit. Workbook preparation,
   processing the result and solver shutdown can add to the elapsed time staff see.
-- Compare repeated runs with the same workbook, review decisions, time limit and
+- Compare repeated runs with the same workbook, time limit and
   worker settings. Run them one at a time so they do not compete for the same machine.
 - Record the returned score, the proven lower bound, time spent in the stage and
   the next stage reached. For example, if posting balance took 30 seconds instead

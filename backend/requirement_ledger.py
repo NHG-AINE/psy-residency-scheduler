@@ -23,12 +23,12 @@ def source_key(source):
     return tuple(source.get(key) for key in ("sheet", "row", "column"))
 
 
-def build_requirement_ledger(workbook, store, *, include_planning_year=False):
+def build_requirement_ledger(workbook, *, include_planning_year=False):
     """Build selected-roster expected progress before or through the planning period.
 
-    Resolution remains global so saved exact periods are not broadened/truncated.
+    Posting runs are matched across all annual sheets before applying the cutoff.
     Resolved current/earlier-year postings, including remediation, count duration.
-    This does not certify training completion or rewrite review decisions.
+    This does not certify training completion.
     """
     try:
         start = workbook["months"][0]["month"]
@@ -61,7 +61,7 @@ def build_requirement_ledger(workbook, store, *, include_planning_year=False):
     annual = workbook.get("annual_sheets", workbook.get("histories", []) + [selected])
     review_workbook = workbook if not include_planning_year or "annual_sheets" in workbook else {
         **workbook, "histories": annual}
-    for entry in evaluate_review(review_workbook, store)["entries"]:
+    for entry in evaluate_review(review_workbook)["entries"]:
         for month, source in zip(entry["months"], entry["sources"]):
             resolved[(mcr_key(entry["mcr"]), normalized_label(entry["name"]), month["month"], source_key(source))].append(entry)
     roster_identities = {source_key(r["source"])[:2]:
@@ -92,7 +92,6 @@ def build_requirement_ledger(workbook, store, *, include_planning_year=False):
                             "resident_source": resident["source"]}
                 outcome = {"status": posting["status"], "reasons": []}
                 if posting["status"] == "posting":
-                    # Review decisions remain keyed to original source identity.
                     entries = resolved.get((mcr_key(resident.get("mcr")), normalized_label(resident.get("name")),
                                             month, source_key(posting["source"])), [])
                     if posting.get("manual_custom"):
@@ -193,7 +192,7 @@ def _allocation(entry, workbook):
     reasons = []
     if not entry["identity_safe"]:
         reasons.append("unsafe_identity")
-    if review["status"] not in {"automatic_match", "label_confirmed", "reviewed", "credit_review_required"} or target is None:
+    if review["status"] not in {"automatic_match", "reviewed", "credit_review_required"} or target is None:
         reasons.extend(review.get("reasons", []) or ["unresolved_history"])
     reasons.extend(reason for reason in review.get("reasons", []) if reason != "remediation_credit_review")
     if reasons:
@@ -308,7 +307,7 @@ def programme_requirements_completed(months):
         if r["requirement_year"] != "R1" and not r.get("alternative"))
 
 
-def recorded_completion_months(workbook, store):
+def recorded_completion_months(workbook):
     """Find selected-year blanks to display after evidenced programme completion."""
     planning_months = {month["month"] for month in workbook.get("months", [])}
     candidates = {}
@@ -322,7 +321,7 @@ def recorded_completion_months(workbook, store):
         return []
 
     result = []
-    for person in build_requirement_ledger(workbook, store, include_planning_year=True)["residents"]:
+    for person in build_requirement_ledger(workbook, include_planning_year=True)["residents"]:
         trailing = candidates.get(source_key(person["source"]))
         if not trailing or person["warnings"] or not recorded_years(person["recorded_year"]):
             continue

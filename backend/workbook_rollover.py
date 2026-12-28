@@ -29,9 +29,9 @@ def _tag(name):
     return f'{{{MAIN}}}{name}'
 
 
-def _next_roster(workbook, year, store, retained):
+def _next_roster(workbook, year, retained):
     next_july = {**workbook, 'target_year': year, 'months': [{'month': f'{year}-07'}]}
-    ledger = build_requirement_ledger(next_july, store)
+    ledger = build_requirement_ledger(next_july)
     roster, vacancies, warnings = [], [], defaultdict(list)
     for resident, progress in zip(workbook['residents'], ledger['residents'], strict=True):
         row = resident['source']['row']
@@ -315,7 +315,7 @@ def _clear_requests(archive, sheet_path, sheet):
     return touched
 
 
-def prepare_next_workbook(content, store, draft=None, *, target_year=None, remarks=None, corrections=None):
+def prepare_next_workbook(content, draft=None, *, target_year=None, remarks=None, corrections=None):
     expected_title = f'Jul {target_year} - Jun {target_year + 1}' if target_year is not None else None
     workbook = parse_workbook(content, forbidden_sheet_title=expected_title)
     year = workbook['target_year'] + 1
@@ -335,7 +335,7 @@ def prepare_next_workbook(content, store, draft=None, *, target_year=None, remar
         if corrections or draft is not None or (remarks is not None and remarks != workbook["remarks"]):
             content, retained = export_workbook(content, year - 1, draft, remarks=remarks, corrections=corrections)
             workbook = parse_workbook(content)
-        roster, vacancies, warnings = _next_roster(workbook, year, store, retained)
+        roster, vacancies, warnings = _next_roster(workbook, year, retained)
         output = BytesIO()
         with ZipFile(BytesIO(content)) as archive, ZipFile(output, 'w', compression=ZIP_DEFLATED) as result:
             book_path, rels_path = 'xl/workbook.xml', 'xl/_rels/workbook.xml.rels'

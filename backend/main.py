@@ -25,7 +25,7 @@ if __package__:
     from .draft_edits import DraftWarningBaselineRequired, validate_draft_change
     from .manual_schedule import review_manual_change
     from .requirement_ledger import build_requirement_ledger, recorded_completion_months
-    from .history_review import ReviewStore, evaluate_review
+    from .history_review import evaluate_review
     from .workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, prepare_year
 else:
     import auth
@@ -35,7 +35,7 @@ else:
     from draft_edits import DraftWarningBaselineRequired, validate_draft_change
     from manual_schedule import review_manual_change
     from requirement_ledger import build_requirement_ledger, recorded_completion_months
-    from history_review import ReviewStore, evaluate_review
+    from history_review import evaluate_review
     from workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, prepare_year
 
 MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -99,7 +99,6 @@ async def import_workbook(file: UploadFile = File(...), target_year: int | None 
 
 class HistoryReviewRequest(BaseModel):
     workbook: dict
-    store: ReviewStore
     scope: Literal["history", "schedule", "timetable"] = "history"
 
 
@@ -108,12 +107,11 @@ class PrepareYearRequest(BaseModel):
     annual_sheets: list[dict]
     requests: list[dict]
     postings: dict
-    store: ReviewStore
 
 
-def evaluate_schedule(workbook, store):
-    labels = evaluate_review(workbook, store, "schedule")
-    completed = recorded_completion_months(workbook, store)
+def evaluate_schedule(workbook):
+    labels = evaluate_review(workbook, "schedule")
+    completed = recorded_completion_months(workbook)
     if completed:
         labels["completed_months"] = completed
     return labels
@@ -121,7 +119,7 @@ def evaluate_schedule(workbook, store):
 
 def prepare_year_with_labels(request: PrepareYearRequest):
     workbook = prepare_year(request.annual_sheets, request.requests, request.postings, request.target_year)
-    return JSONResponse({"workbook": workbook, "labels": evaluate_schedule(workbook, request.store)})
+    return JSONResponse({"workbook": workbook, "labels": evaluate_schedule(workbook)})
 
 
 @app.post("/api/prepare-year")
@@ -138,20 +136,19 @@ async def prepare_planning_year(request: PrepareYearRequest):
 async def history_review(request: HistoryReviewRequest):
     try:
         evaluate = evaluate_schedule if request.scope in ("schedule", "timetable") else evaluate_review
-        return await run_in_threadpool(evaluate, request.workbook, request.store)
+        return await run_in_threadpool(evaluate, request.workbook)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise HTTPException(422, "The workbook review data is incomplete. Import the workbook again.") from exc
 
 
 class RequirementLedgerRequest(BaseModel):
     workbook: dict
-    store: ReviewStore
 
 
 @app.post("/api/requirement-ledger")
 async def requirement_ledger(request: RequirementLedgerRequest):
     try:
-        return await run_in_threadpool(build_requirement_ledger, request.workbook, request.store)
+        return await run_in_threadpool(build_requirement_ledger, request.workbook)
     except (KeyError, TypeError, ValueError, AttributeError) as exc:
         raise HTTPException(422, "The workbook or planning period is incomplete. Import the workbook again for the selected planning year.") from exc
 
@@ -265,7 +262,7 @@ class ManualScheduleRequest(RequirementLedgerRequest):
 @app.post("/api/schedule/review-change")
 async def review_schedule_change(request: ManualScheduleRequest):
     try:
-        return await run_in_threadpool(review_manual_change, request.workbook, request.store, request.draft,
+        return await run_in_threadpool(review_manual_change, request.workbook, request.draft,
                                        request.change.model_dump() if request.change else None)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -308,7 +305,7 @@ async def validate_change(request: DraftChangeRequest):
     try:
         if request.workbook["target_year"] != max(item["year"] for item in request.workbook["available_years"]):
             raise ValueError("Edit postings in the latest planning year of this workbook.")
-        return await run_in_threadpool(validate_draft_change, request.workbook, request.store, request.draft,
+        return await run_in_threadpool(validate_draft_change, request.workbook, request.draft,
                                        request.change.model_dump(), request.baseline_residents)
     except DraftWarningBaselineRequired as exc:
         raise HTTPException(422, {"code": "draft_warning_baseline_required", "message": str(exc)}) from exc
@@ -349,12 +346,12 @@ async def generate_draft(request: DraftRequest, token: str | None = None):
         if request.workbook["target_year"] != latest_year:
             raise HTTPException(422, "Draft generation is available only for the latest planning year in this workbook.")
         if operation:
-            result = await run_in_threadpool(draft_schedule, request.workbook, request.store, max_seconds=request.max_seconds,
+            result = await run_in_threadpool(draft_schedule, request.workbook, max_seconds=request.max_seconds,
                                              cancel=operation["cancel"], search=operation["search"])
             if operation["cancel"].is_set():
                 raise DraftCancelled()
         else:
-            result = await run_in_threadpool(draft_schedule, request.workbook, request.store, max_seconds=request.max_seconds)
+            result = await run_in_threadpool(draft_schedule, request.workbook, max_seconds=request.max_seconds)
         outcome = result["status"]
         solve_s = result.get("wall_time_seconds")
         return result
@@ -362,7 +359,7 @@ async def generate_draft(request: DraftRequest, token: str | None = None):
         outcome = "cancelled"
         raise HTTPException(409, "Draft generation cancelled.") from exc
     except (KeyError, IndexError, TypeError, ValueError, AttributeError) as exc:
-        raise HTTPException(422, "The draft inputs are incomplete. Re-import the workbook and review saved decisions.") from exc
+        raise HTTPException(422, "The draft inputs are incomplete. Re-import the workbook and retry.") from exc
     finally:
         draft_progress.reset(context)
         if token:
@@ -423,7 +420,7 @@ async def export_current(originalFile: UploadFile = File(...), target_year: int 
 app.router.add_api_route("/api/export", export_current, methods=["POST"], route_class_override=ExportRoute)
 
 
-async def export_next_year(originalFile: UploadFile = File(...), target_year: int = Form(...), store: str = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None), corrections: str | None = Form(None)):
+async def export_next_year(originalFile: UploadFile = File(...), target_year: int = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None), corrections: str | None = Form(None)):
     try:
         if not originalFile.filename or not originalFile.filename.lower().endswith(".xlsx"):
             raise HTTPException(400, "Choose an .xlsx workbook")
@@ -431,12 +428,11 @@ async def export_next_year(originalFile: UploadFile = File(...), target_year: in
         if len(content) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "Workbook exceeds the 10 MB upload limit")
         try:
-            reviews = ReviewStore.model_validate_json(store)
             data = json.loads(draft) if draft is not None else None
-            output, target_year, warnings = await run_in_threadpool(prepare_next_workbook, content, reviews, data, target_year=target_year, remarks=json.loads(remarks) if remarks else None,
+            output, target_year, warnings = await run_in_threadpool(prepare_next_workbook, content, data, target_year=target_year, remarks=json.loads(remarks) if remarks else None,
                                                                 corrections=json.loads(corrections) if corrections else None)
         except (WorkbookError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
-            raise HTTPException(422, str(exc) if isinstance(exc, WorkbookError) else "The workbook could not be prepared. Check the workbook and saved review data, then retry.") from exc
+            raise HTTPException(422, str(exc) if isinstance(exc, WorkbookError) else "The workbook could not be prepared. Check the workbook and retry.") from exc
         basename = originalFile.filename.replace("\\", "/").split("/")[-1][:-5]
         filename = f"{basename} - Prepared {target_year}-{target_year + 1}.xlsx"
         return Response(output, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

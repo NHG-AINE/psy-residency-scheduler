@@ -6,7 +6,7 @@ from requirement_ledger import build_requirement_ledger
 from scheduler_inputs import prepare_scheduler_inputs
 from scheduler import draft_schedule
 from tests.test_requirement_ledger import book, resident
-from tests.test_r1_solver import STORE, r1_book, set_history, leave_after
+from tests.test_r1_solver import r1_book, set_history, leave_after
 
 
 class ClusterCoverageTests(unittest.TestCase):
@@ -36,8 +36,8 @@ class ClusterCoverageTests(unittest.TestCase):
                                              "source": {"sheet": "Reference", "row": 30}})
         original = deepcopy(workbook)
         expected = {"visited": ["NHG", "SHS"], "missing": ["NUHS"]}
-        self.assertEqual(build_requirement_ledger(workbook, STORE)["residents"][0]["cluster_coverage"], expected)
-        self.assertEqual(prepare_scheduler_inputs(workbook, STORE)["residents"][0]["cluster_coverage"], expected)
+        self.assertEqual(build_requirement_ledger(workbook)["residents"][0]["cluster_coverage"], expected)
+        self.assertEqual(prepare_scheduler_inputs(workbook)["residents"][0]["cluster_coverage"], expected)
         self.assertEqual(workbook, original)
 
     def test_draft_projected_coverage_is_separate_and_excludes_unscheduled_carryforward(self):
@@ -49,16 +49,16 @@ class ClusterCoverageTests(unittest.TestCase):
         leave_after(workbook, 6)
         original = deepcopy(workbook)
         historical = {"visited": ["NHG", "SHS"], "missing": ["NUHS"]}
-        result = draft_schedule(workbook, STORE)
+        result = draft_schedule(workbook)
         self.assertEqual(result["status"], "optimal")
         coverage = result["residents"][0]["cluster_coverage"]
         self.assertEqual(coverage["historical"], historical)
         self.assertEqual(coverage["projected"], {"visited": ["NHG", "SHS", "NUHS"], "missing": []})
-        self.assertEqual(build_requirement_ledger(workbook, STORE)["residents"][0]["cluster_coverage"], historical)
+        self.assertEqual(build_requirement_ledger(workbook)["residents"][0]["cluster_coverage"], historical)
         self.assertEqual(workbook, original)
         for month in workbook["residents"][0]["postings"]:
             month.update(status="loa", value="LOA")
-        result = draft_schedule(workbook, STORE)
+        result = draft_schedule(workbook)
         self.assertEqual(result["status"], "optimal")
         self.assertTrue(result["residents"][0]["carryforward"])
         self.assertEqual(result["residents"][0]["cluster_coverage"]["projected"], historical)

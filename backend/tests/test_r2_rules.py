@@ -20,7 +20,7 @@ from copy import deepcopy
 from programme_requirements import PROGRAMME_REQUIREMENTS
 from tests.catalogue_fixtures import INSTITUTIONS
 from scheduler import draft_schedule
-from tests.test_r1_solver import r1_book, set_history, STORE
+from tests.test_r1_solver import r1_book, set_history
 from tests.test_requirement_ledger import resident
 
 
@@ -57,7 +57,7 @@ def r2_book(size=1, mixed=False):
 
 class R2SolverTests(unittest.TestCase):
     def solve(self, book):
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"}, result.get("blockers"))
         return result
 
@@ -125,7 +125,7 @@ class R2SolverTests(unittest.TestCase):
         self.assertEqual(Counter(m["label"] for m in generated[:3]), {"IMH ANDS": 1, geriatric: 2})
         self.assertEqual(sum(m["target"] is not None for m in generated), 9)
         following = following_year(book, generated, "R2")
-        ledger, = build_requirement_ledger(following, STORE)["residents"]
+        ledger, = build_requirement_ledger(following)["residents"]
         self.assertEqual({r["remaining_months"] for r in ledger["requirements"] if r["requirement_year"] == "R2"}, {0})
 
     def test_elective_capacity_is_per_catalogue_entry_not_institution_or_core(self):
@@ -149,7 +149,7 @@ class R2SolverTests(unittest.TestCase):
         self.assertEqual({p["months"][0]["label"] for p in result["residents"]}, {"IMH ANDS", "IMH Addiction Medicine"})
         for elective in book["postings"]["electives"]:
             elective["max"] = 0
-        overflow = draft_schedule(book, STORE)
+        overflow = draft_schedule(book)
         self.assertEqual(overflow["status"], "optimal")
         self.assertEqual(overflow["soft_results"]["capacity_overflow"], 6)
         self.assertEqual(overflow["capacity_overflow_lower_bound"], 6)
@@ -172,7 +172,7 @@ class R2SolverTests(unittest.TestCase):
                 else:
                     book["postings"]["electives"]=[]
                     code="missing_r2_catalogue_option"
-                result=draft_schedule(book,STORE)
+                result=draft_schedule(book)
                 self.assertEqual(result["status"],"blocked")
                 self.assertIn(code,[b["code"] for b in result["blockers"]])
 
@@ -204,39 +204,29 @@ class R2SolverTests(unittest.TestCase):
         self.assertEqual(book, before)
         # All unsafe inputs produce an honest empty draft, not made-up credit.
         book["issues"][0]["records"].append({"source": book["residents"][0]["source"]})
-        result = draft_schedule(book, STORE)
+        result = draft_schedule(book)
         self.assertEqual(result["status"], "blocked")
         self.assertEqual(result["residents"], [])
         self.assertEqual(len(result["skipped_residents"]), 2)
 
 
-    def test_changed_mcr_retains_history_and_saved_review_credit_for_generation(self):
-        from history_review import ReviewStore, evaluate_review
-        from tests.test_history_review import personal
+    def test_changed_mcr_retains_history_for_generation(self):
         from workbook_import import review_import
         book = r2_book()
         history = book["annual_sheets"][0]["residents"][0]
         history["name"] = "  ALEX   EXAMPLE  "
-        for month in history["postings"][6:]:
-            month["value"] = "Earlier inpatient ward"
-        review = evaluate_review(book, STORE)
-        entry_index = next(i for i,e in enumerate(review["entries"]) if e["months"][0]["value"] == "Earlier inpatient ward")
-        target_index = next(i for i,c in enumerate(review["catalogue"]) if c["label"] == "IMH Inpatient Psychiatry" and c["residency_year"] == "R1")
-        store = ReviewStore.model_validate({"version":1,"decisions":[personal(review, entry_index, "R1", target_index)]})
-        saved = store.model_dump()
         book["residents"][0]["mcr"] = "NEW001"
         review_import(book)
         self.assertFalse(any(i["code"] == "conflicting_identity" for i in book["issues"]))
         self.assertEqual(history["match_status"], "matched")
         self.assertEqual(history["matched_resident_source"], book["residents"][0]["source"])
         original = deepcopy(book)
-        result = draft_schedule(book, store)
+        result = draft_schedule(book)
         self.assertIn(result["status"], {"optimal", "feasible"})
         self.assertEqual(result["residents"][0]["credited_r1_months"], 12)
         self.assertTrue(all(m["target"]["requirement_id"].startswith("r2.") for m in result["residents"][0]["months"]))
         self.assertEqual(result["blockers"], [])
         self.assertEqual(book, original)
-        self.assertEqual(store.model_dump(), saved)
         self.assertEqual(history["mcr"], "M001")
 
     def test_duplicate_names_in_one_year_do_not_merge_changed_mcr_history(self):
@@ -252,7 +242,7 @@ class R2SolverTests(unittest.TestCase):
         self.assertEqual(history["match_status"], "ambiguous")
         self.assertIsNone(history["matched_resident_source"])
         self.assertTrue(any(i["code"] == "conflicting_identity" for i in book["issues"]))
-        progress = build_requirement_ledger(book, STORE)
+        progress = build_requirement_ledger(book)
         self.assertTrue(all(not p["identity_safe"] and p["months"] == [] for p in progress["residents"]))
 
 

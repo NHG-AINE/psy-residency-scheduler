@@ -123,12 +123,12 @@ def _has_warning_diagnostics(draft, scores, months):
         return False
 
 
-def _recover_warning_diagnostics(workbook, store, prepared, residents, reason):
+def _recover_warning_diagnostics(workbook, prepared, residents, reason):
     try:
         fixed = {draft_source_key(person["source"]): person for person in residents}
         if len(fixed) != len(residents):
             raise ValueError(reason)
-        recovered = draft_schedule(workbook, store, max_seconds=10, fixed=fixed, prepared=prepared)
+        recovered = draft_schedule(workbook, max_seconds=10, fixed=fixed, prepared=prepared)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
         raise ValueError(reason) from exc
     if recovered["status"] != "feasible":
@@ -328,7 +328,7 @@ def _explain_conflict(prepared, person, original, moved):
     return "This placement cannot fit the resident’s remaining training with the other blocks in place. Check their posting history, block length and training order."
 
 
-def validate_draft_change(workbook, store, draft, change, baseline_residents=None):
+def validate_draft_change(workbook, draft, change, baseline_residents=None):
     if draft.get("status") not in {"feasible", "optimal", "edited"} or draft["cutoff"] != f"{workbook['target_year']}-06":
         raise ValueError("Generate a draft for this planning year before editing postings.")
     if not draft.get("edit_options"):
@@ -419,7 +419,7 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
             if position == index:
                 return blocked("no_change", "Choose an insertion point that changes the block order.")
             blocks.insert(position, picked)
-    prepared = prepare_scheduler_inputs(workbook, store)
+    prepared = prepare_scheduler_inputs(workbook)
     warning_scores = {"posting_balance", *r1_rules.SOFT_PRIORITIES, *draft.get("soft_priority", [])}
     warning_scores.discard("singleton_months")  # Older drafts include this retired priority.
     warning_months = [month["month"] for month in prepared["planning_months"]]
@@ -486,7 +486,7 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
                         month.update(status="posting", target=month["interrupted"])
                     if month["status"] == "posting" and not month.get("target"):
                         return False
-                check = draft_schedule(workbook, store, max_seconds=10, fixed={source: plan},
+                check = draft_schedule(workbook, max_seconds=10, fixed={source: plan},
                                        prepared={**prepared, "residents": roster})
                 if check["status"] not in {"feasible", "infeasible"}:
                     raise ValueError("The change could not be validated. Check the workbook and try again.")
@@ -496,7 +496,7 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
             if not feasible(person) and feasible(original):
                 return blocked("hard_constraint", _explain_conflict(prepared, person, original, moved))
         return review_manual_move(workbook, draft, original, person, prepared)
-    result = draft_schedule(workbook, store, max_seconds=10, fixed=fixed, prepared=prepared)
+    result = draft_schedule(workbook, max_seconds=10, fixed=fixed, prepared=prepared)
     if result["status"] == "infeasible":
         return blocked("hard_constraint", _explain_conflict(prepared, person, original, moved))
     if result["status"] != "feasible":
@@ -507,10 +507,10 @@ def validate_draft_change(workbook, store, draft, change, baseline_residents=Non
             updated["carryforward"] = prior
     if recover_current:
         reason = "Warnings could not be recovered from this draft’s saved placements. Generate a new draft to make changes."
-        draft = {**draft, **_recover_warning_diagnostics(workbook, store, prepared, draft["residents"], reason)}
+        draft = {**draft, **_recover_warning_diagnostics(workbook, prepared, draft["residents"], reason)}
     if recover_baseline:
         reason = "Warnings could not be recovered from this draft’s original placements. Generate a new draft to make changes."
-        baseline = {**baseline, **_recover_warning_diagnostics(workbook, store, prepared, baseline_residents, reason)}
+        baseline = {**baseline, **_recover_warning_diagnostics(workbook, prepared, baseline_residents, reason)}
     comparison = _comparison(draft)
     issues = _soft_issues(comparison, result)
     if baseline is None:
