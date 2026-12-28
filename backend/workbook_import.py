@@ -404,7 +404,7 @@ def intake_slot_id(record, year):
     if (number and not normalized_label(record.get("mcr"))
             and normalized_label(record.get("residency_year")) == "r1"
             and (record.get("intake") or "").strip() == str(year)):
-        return f"intake-{year}-slot-{int(number[1]):02d}"
+        return f"intake-{year}-slot-{number[1].zfill(2)}"
     return None
 
 
@@ -447,14 +447,13 @@ def review_import(result):
     placeholder_sources = set()
     for sheet in sheets or []:
         placeholders = defaultdict(list)
+        year = sheet.get("year")
         for record in sheet["residents"]:
-            record["is_intake_placeholder"] = bool(
-                not key(record) and normalized_label(record.get("residency_year")) == "r1"
-                and (record.get("intake") or "").strip() == str(sheet["year"])
-                and re.fullmatch(r"resident [1-9][0-9]*", name(record)))
-            if record["is_intake_placeholder"]:
+            slot = intake_slot_id(record, year) if year is not None else None
+            record["is_intake_placeholder"] = slot is not None
+            if slot is not None:
                 placeholder_sources.add((record["source"]["sheet"], record["source"]["row"]))
-                placeholders[name(record)].append(record)
+                placeholders[slot].append(record)
         for repeated in placeholders.values():
             if len(repeated) > 1:
                 issue("duplicate_intake_placeholder", "Duplicate intake placeholder",
