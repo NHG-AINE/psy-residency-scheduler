@@ -13,7 +13,7 @@ from openpyxl.workbook.defined_name import DefinedName
 from workbook_export import export_workbook
 from workbook_import import WorkbookError, parse_workbook, posting_catalogue
 from workbook_rollover import prepare_next_workbook
-from tests.test_workbook_import import structured_workbook_bytes
+from tests.workbook_fixtures import structured_workbook_bytes
 
 
 LATEST = 'Jul 2027 - Jun 2028'

@@ -7,10 +7,9 @@ from draft_edits import validate_draft_change
 from requirement_ledger import build_requirement_ledger, programme_requirements_completed
 from scheduler import draft_schedule
 from tests.rollover_fixtures import following_year
-from tests.test_r5_combined import CHILD, COMBINED, GERI, LABEL, add_history, combined_book
-from tests.test_r5_rules import r5_book
-from tests.test_workbook_import import structured_workbook_bytes
 from workbook_import import parse_workbook
+from tests.schedule_fixtures import CHILD, COMBINED, GERI, COMBINED_LABEL, add_r5_history, combined_book, r5_book
+from tests.workbook_fixtures import structured_workbook_bytes
 
 
 CHILD_SITE, OTHER_CHILD = "IMH Child & Adolescent Psychiatry", "NUH Child & Adolescent Psychiatry"
@@ -36,7 +35,7 @@ def next_year(book, prefix, leave=False):
 class R5RolloverTests(unittest.TestCase):
     def test_interrupted_combined_block_earns_credits_on_completion(self):
         other_site = "IMH Child and Geriatric Psychiatry"
-        for tail, complete, conflict in (([LABEL] * 2, True, False), ([LABEL], False, False),
+        for tail, complete, conflict in (([COMBINED_LABEL] * 2, True, False), ([COMBINED_LABEL], False, False),
                                           ([other_site], False, True)):
             with self.subTest(tail=tail):
                 book = combined_book()
@@ -44,8 +43,8 @@ class R5RolloverTests(unittest.TestCase):
                                                   "source": {"sheet": "Postings", "row": 901}})
                 book["postings"]["electives"].append({"residency_year": "R5", "institution": "IMH",
                     "elective": "General Psychiatry", "remarks": [], "source": {"sheet": "Postings", "row": 902}})
-                labels = [LABEL] * 4 + [FLEX + " (Elective)"] * 6 + tail
-                add_history(book, [(f"{2026 + i // 12}-{i % 12 + 1:02d}", label)
+                labels = [COMBINED_LABEL] * 4 + [FLEX + " (Elective)"] * 6 + tail
+                add_r5_history(book, [(f"{2026 + i // 12}-{i % 12 + 1:02d}", label)
                                    for i, label in enumerate(labels, start=6)])
                 ledger, = build_requirement_ledger(book)["residents"]
                 by_id = {r["requirement_id"]: r for r in ledger["requirements"]}
@@ -55,7 +54,7 @@ class R5RolloverTests(unittest.TestCase):
                 self.assertEqual("conflicting_partial_r5_history" in ledger["warnings"], conflict)
                 if not conflict and not complete:
                     book["requests"] = [{"matched_resident_source": book["residents"][0]["source"],
-                                         "posting_request": LABEL, "period": period}
+                                         "posting_request": COMBINED_LABEL, "period": period}
                                         for period in ("Jul - Jul 2027", "Jul - Nov 2027")]
                 result = draft_schedule(book, max_seconds=5)
                 if conflict:
@@ -64,7 +63,7 @@ class R5RolloverTests(unittest.TestCase):
                     self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
                     self.assertEqual(by_id[COMBINED]["expected_months"], 6 if complete else 5)
                     assigned = [m for m in result["residents"][0]["months"] if m["target"]]
-                    self.assertEqual([m["label"] for m in assigned], [] if complete else [LABEL])
+                    self.assertEqual([m["label"] for m in assigned], [] if complete else [COMBINED_LABEL])
                     if assigned:
                         self.assertEqual(result["residents"][0]["requests"][0]["status"], "met")
                         self.assertEqual(result["residents"][0]["requests"][1]["reason_code"], "duration_mismatch")
@@ -75,7 +74,7 @@ class R5RolloverTests(unittest.TestCase):
     def test_interrupted_core_can_return_after_a_completed_block_at_another_site(self):
         book = combined_book()
         labels = [GERI_SITE] + [OTHER_GERI] * 3 + [GERI_SITE] * 2 + [CHILD_SITE] * 6
-        add_history(book, [(f"{2026 + i // 12}-{i % 12 + 1:02d}", label)
+        add_r5_history(book, [(f"{2026 + i // 12}-{i % 12 + 1:02d}", label)
                            for i, label in enumerate(labels, start=6)])
         ledger, = build_requirement_ledger(book)["residents"]
         self.assertTrue(programme_requirements_completed(ledger["months"]))
@@ -129,7 +128,7 @@ class R5RolloverTests(unittest.TestCase):
         prefix = months[:cut]
         last = prefix[-1]["label"]
         trailing = next((i for i, m in enumerate(reversed(prefix)) if m["label"] != last), cut)
-        unit = 6 if last in {*MIXED, LABEL, SIX_ONLY} else 3
+        unit = 6 if last in {*MIXED, COMBINED_LABEL, SIX_ONLY} else 3
         remaining = -trailing % unit
         self.assertEqual([m["label"] for m in assigned[:remaining]], [last] * remaining)
         for evidence, check_complete in ((prefix, False), (prefix + assigned, True)):
@@ -137,11 +136,11 @@ class R5RolloverTests(unittest.TestCase):
             for label, block in groupby(evidence, key=lambda m: m["label"]):
                 cells = list(block)
                 length = len(cells)
-                if label == LABEL or label in MIXED:
+                if label == COMBINED_LABEL or label in MIXED:
                     if check_complete:
                         self.assertEqual(length, 6)
                     if length == 6:
-                        credits.update({CHILD: 3, GERI: 3} if label == LABEL else {MIXED[label]: 3, ELECTIVE: 3})
+                        credits.update({CHILD: 3, GERI: 3} if label == COMBINED_LABEL else {MIXED[label]: 3, ELECTIVE: 3})
                 else:
                     if check_complete:
                         self.assertIn(length, (3, 6, 9))
@@ -200,18 +199,18 @@ class R5RolloverTests(unittest.TestCase):
             (((CHILD_SITE, 6), (FLEX, 3), (GERI_SITE, 3)), None),
             (((GERI_SITE, 6), (FLEX, 3), (CHILD_SITE, 3)), None),
             (((CHILD_SITE, 6), (GERI_SITE, 6)), None),
-            (((LABEL, 6), (SIX_ONLY, 6)), None),
+            (((COMBINED_LABEL, 6), (SIX_ONLY, 6)), None),
             (((child_mix, 6), (GERI_SITE, 3), (FLEX, 3)), None),
             (((CHILD_SITE, 3), (child_mix, 6), (GERI_SITE, 3)), None),
-            (((LABEL, 6), (geri_mix, 6)), None),
+            (((COMBINED_LABEL, 6), (geri_mix, 6)), None),
             (((child_mix, 6), (geri_mix, 6)), None),
             (((GERI_SITE, 6), (child_mix, 6)), None),
             (((SIX_ONLY, 6), (CHILD_SITE, 3), (GERI_SITE, 3)), (0, OTHER_CHILD)),
             (((GERI_SITE, 3), (SIX_ONLY, 6), (CHILD_SITE, 3)), (3, OTHER_GERI)),
             (((GERI_SITE, 3), (CHILD_SITE, 3), (SIX_ONLY, 6)), (6, OTHER_GERI)),
             (((SIX_ONLY, 6), (GERI_SITE, 3), (CHILD_SITE, 3)), (0, GERI_SITE)),
-            (((SIX_ONLY, 6), (LABEL, 6)), (0, OTHER_GERI)),
-            (((LABEL, 6), (SIX_ONLY, 6)), (6, OTHER_CHILD)),
+            (((SIX_ONLY, 6), (COMBINED_LABEL, 6)), (0, OTHER_GERI)),
+            (((COMBINED_LABEL, 6), (SIX_ONLY, 6)), (6, OTHER_CHILD)),
         ]
         for blocks, edit in plans:
             with self.subTest(blocks=blocks, edit=edit):
@@ -219,7 +218,7 @@ class R5RolloverTests(unittest.TestCase):
                 for cut in range(1, 13):
                     with self.subTest(cut=cut):
                         by_id, credits = self.rollover(book, months, cut)
-                        if edit and blocks[0][1] == 6 and blocks[0][0] != LABEL and cut == 6:
+                        if edit and blocks[0][1] == 6 and blocks[0][0] != COMBINED_LABEL and cut == 6:
                             self.assertEqual(by_id[ELECTIVE]["remaining_months"], 3)
                             self.assertEqual(credits[ELECTIVE], 3)
                         if edit == (3, OTHER_GERI) and cut in (4, 5):

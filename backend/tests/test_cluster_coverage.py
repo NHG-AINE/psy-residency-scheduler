@@ -5,8 +5,7 @@ from cluster_coverage import cluster_coverage
 from requirement_ledger import build_requirement_ledger
 from scheduler_inputs import prepare_scheduler_inputs
 from scheduler import draft_schedule
-from tests.test_requirement_ledger import book, resident
-from tests.test_r1_solver import r1_book, set_history, leave_after
+from tests.schedule_fixtures import ledger_book, leave_after, r1_book, resident, set_history
 
 
 class ClusterCoverageTests(unittest.TestCase):
@@ -31,7 +30,7 @@ class ClusterCoverageTests(unittest.TestCase):
                             ("2026-05", "NUH unclear posting")])
         r5 = resident([("2026-06", "NUH Geriatric Psychiatry")], "R5", row=4)
         future = resident([("2027-07", "NUH Medicine & Neurology")], "R1", row=5)
-        workbook = book([history, r5, future])
+        workbook = ledger_book([history, r5, future])
         workbook["postings"]["core"].append({"posting": "NUH Geriatric Psychiatry", "residency_year": "R5",
                                              "source": {"sheet": "Reference", "row": 30}})
         original = deepcopy(workbook)

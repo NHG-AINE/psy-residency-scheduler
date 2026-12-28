@@ -2,8 +2,7 @@ import unittest
 
 from draft_edits import validate_draft_change
 from scheduler import draft_schedule
-from tests.test_r5_combined import CHILD, GERI
-from tests.test_r5_rules import r5_book
+from tests.schedule_fixtures import CHILD, GERI, r5_book
 
 
 class DraftR5FeedbackTests(unittest.TestCase):

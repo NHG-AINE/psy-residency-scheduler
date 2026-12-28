@@ -5,14 +5,20 @@ import unittest
 from tests.auth_client import authenticated_client
 from draft_edits import validate_draft_change
 from scheduler import draft_schedule
-from tests.test_r1_solver import r1_book
-from tests.test_r2_rules import r2_book
-from tests.test_r3_rules import r3_book
-from tests.test_r4_rules import r4_book
-from tests.test_r5_combined import add_history, combined_book, CHILD, GERI, LABEL
-from tests.test_r5_rules import r5_book
-from tests.test_workbook_import import structured_workbook_bytes
 from workbook_import import parse_workbook
+from tests.schedule_fixtures import (
+    CHILD,
+    GERI,
+    COMBINED_LABEL,
+    add_r5_history,
+    combined_book,
+    r1_book,
+    r2_book,
+    r3_book,
+    r4_book,
+    r5_book,
+)
+from tests.workbook_fixtures import structured_workbook_bytes
 
 
 class DraftEditTests(unittest.TestCase):
@@ -112,7 +118,7 @@ class DraftEditTests(unittest.TestCase):
 
     def test_r5_manual_core_split_can_replace_a_linked_elective_and_leave_other_residents_fixed(self):
         book = combined_book()
-        add_history(book, [(f"2027-{month:02d}", LABEL) for month in range(1, 7)])
+        add_r5_history(book, [(f"2027-{month:02d}", COMBINED_LABEL) for month in range(1, 7)])
         for month in book["residents"][0]["postings"][4:]:
             month.update(status="loa", value="LOA")
         incoming = deepcopy(r1_book()["residents"][0])
@@ -209,7 +215,7 @@ class DraftEditTests(unittest.TestCase):
     def test_completed_nine_plus_three_history_leaves_no_elective_requirement(self):
         book = r5_book()
         labels = ["IMH Geriatric Psychiatry"] * 6 + ["CGH Geriatric Psychiatry"] * 3 + ["NUH Child & Adolescent Psychiatry"] * 3
-        add_history(book, [(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", label) for i, label in enumerate(labels)])
+        add_r5_history(book, [(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", label) for i, label in enumerate(labels)])
         edited = draft_schedule(book, max_seconds=5)
         person, = edited["residents"]
         self.assertEqual({m["status"] for m in person["months"]}, {"requirements_completed"})
@@ -477,7 +483,7 @@ class DraftEditTests(unittest.TestCase):
     def test_swap_r5_shared_credit_and_recalculate_the_request_through_api(self):
         book = combined_book()
         source = book["residents"][0]["source"]
-        book["requests"] = [{"matched_resident_source": source, "posting_request": LABEL,
+        book["requests"] = [{"matched_resident_source": source, "posting_request": COMBINED_LABEL,
                              "period": "Jul - Dec 2027", "source": {"sheet": "Request", "row": 2}}]
         draft = draft_schedule(book)
         person, = draft["residents"]
@@ -490,7 +496,7 @@ class DraftEditTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         changed = response.json()
         updated = changed["draft"]["residents"][0]
-        self.assertEqual(updated["months"][6]["label"], LABEL)
+        self.assertEqual(updated["months"][6]["label"], COMBINED_LABEL)
         self.assertEqual(updated["carryforward"], [])
         self.assertEqual(updated["requests"][0]["status"], "not_met")
         self.assertTrue(any(i["code"] == "resident_requests" for i in changed["issues"]))

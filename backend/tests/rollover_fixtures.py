@@ -1,6 +1,6 @@
 from copy import deepcopy
 
-from tests.test_requirement_ledger import resident
+from tests.schedule_fixtures import resident
 
 
 def following_year(book, generated, recorded_year):

@@ -6,16 +6,11 @@ from unittest.mock import patch
 
 from ortools.sat.python import cp_model
 
-from programme_requirements import PROGRAMME_REQUIREMENTS
-from tests.catalogue_fixtures import INSTITUTIONS
 from scheduler import DraftSearch, draft_schedule, _allocation_targets, _solve_priorities, _capacity_overflow_lower_bound
 from rules.r1_rules import add_preferences, prepare_candidates
 from scheduler_inputs import prepare_scheduler_inputs
 from cluster_coverage import CLUSTERS
-from tests.test_requirement_ledger import resident
-from tests import test_workbook_import
-
-
+from tests.schedule_fixtures import leave_after, r1_book, r2_book, r3_book, r5_book, resident, set_history
 
 
 def destination_stage(draft):
@@ -28,46 +23,11 @@ def limit_inpatient_sites(book):
                                 or row["posting"] in {"IMH Inpatient Psychiatry", "CGH Inpatient Psychiatry"}]
 
 
-def r1_book(size=1):
-    workbook = test_workbook_import.IncomingIntakeTests().parse([("New Resident", "NEW", "R1", 2027)]
-        + [(f"Resident {n}", None, "R1", 2027) for n in range(2, size + 1)])
-    workbook["residents"] = workbook["residents"][:size]
-    for person in workbook["residents"]:
-        for month in person["postings"]:
-            month.update(status="blank", value=None)
-    workbook["issues"], workbook["requests"] = [], []
-    workbook["annual_sheets"] = [{"residents": workbook["residents"]}]
-    workbook["histories"] = []
-    core = []
-    for posting, rule in PROGRAMME_REQUIREMENTS["R1"].items():
-        for institution in INSTITUTIONS["R1"][posting]:
-            core.append({"residency_year": "R1", "posting": f"{institution} {posting}",
-                         "duration_months": str(rule["months"]), "max": None,
-                         "remarks": "To be completed in the " + ("second" if posting == "Inpatient Psychiatry" else "first") + " 6 months of R1",
-                         "source": {"sheet": "Postings", "row": len(core) + 2}})
-    workbook["postings"] = {"core": core, "electives": []}
-    return workbook
-
-
 def ttsh_cluster_book(size):
     book = r1_book(size)
     book["postings"]["core"] = [row for row in book["postings"]["core"] if row["posting"] in {
         "TTSH General Medicine", "NNI Neurology", "CGH Inpatient Psychiatry", "NUH Inpatient Psychiatry"}]
     return book
-
-
-def set_history(workbook, values):
-    person = workbook["residents"][0]
-    person.update(name="Alex Example", mcr="M001", intake="2026", residency_year="R1")
-    history = resident([(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", value) for i, value in enumerate(values)], "R1")
-    workbook["annual_sheets"].insert(0, {"residents": [history]})
-    return history
-
-
-
-def leave_after(workbook, active_months):
-    for month in workbook["residents"][0]["postings"][active_months:]:
-        month.update(status="loa", value="LOA")
 
 
 class R1SolverTests(unittest.TestCase):
@@ -166,7 +126,6 @@ class R1SolverTests(unittest.TestCase):
         workbook = r1_book()
         set_history(workbook, ["TTSH General Medicine"] * 2 + ["NNI Neurology"] * 2 + ["TTSH General Medicine"] * 2
                     + ["LOA"] * 3 + ["IMH Inpatient Psychiatry"] * 3)
-        from tests.test_r2_rules import r2_book
         r2 = r2_book()["postings"]
         workbook["postings"]["core"].extend(o for o in r2["core"] if o["residency_year"] == "R2")
         workbook["postings"]["electives"] = r2["electives"]
@@ -351,7 +310,6 @@ class R1SolverTests(unittest.TestCase):
                             for row in occupied["capacity_overflows"]))
 
     def test_completed_resident_retained_cells_still_consume_known_capacity(self):
-        from tests.test_r5_rules import r5_book
         book = r5_book()
         for sheet in book["annual_sheets"]:
             for past in sheet["residents"]:
@@ -434,8 +392,6 @@ class R1SolverTests(unittest.TestCase):
         self.assertGreater(draft["soft_results"]["inpatient_deviation"], 0)
 
     def test_destination_swaps_sites_while_preserving_r3_coverage(self):
-        from tests.test_r3_rules import r3_book
-
         book = r3_book()
         book["residents"].extend(r1_book(4)["residents"][1:])
         limit_inpatient_sites(book)
@@ -533,8 +489,6 @@ class R1SolverTests(unittest.TestCase):
         self.assert_one_proven_cluster_gap(draft)
 
     def test_cluster_bound_falls_back_when_r2_cannot_fill_a_gap(self):
-        from tests.test_r3_rules import r3_book
-
         book = r3_book(2)
         # The second resident has completed only TTSH/NNI and will reach R2.
         book["annual_sheets"].pop()

@@ -12,7 +12,7 @@ from openpyxl.styles import Alignment, Font
 
 from workbook_export import export_workbook
 from workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, posting_catalogue
-from tests.test_workbook_import import structured_workbook_bytes
+from tests.workbook_fixtures import structured_workbook_bytes
 
 
 EMPTY_BREAKDOWN = json.dumps({f'R{i}': [] for i in range(1, 6)})

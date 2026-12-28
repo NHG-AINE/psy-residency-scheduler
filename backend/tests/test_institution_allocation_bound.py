@@ -1,7 +1,7 @@
 import unittest
 
 from scheduler import draft_schedule
-from tests.test_r5_combined import combined_book
+from tests.schedule_fixtures import combined_book
 
 
 def allocation_stage(result):

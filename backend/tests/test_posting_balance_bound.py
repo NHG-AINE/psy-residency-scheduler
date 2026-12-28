@@ -9,8 +9,7 @@ from unittest.mock import patch
 from ortools.sat.python import cp_model
 from scheduler import (_posting_balance_relaxation, _posting_block_relaxation, _solve_priorities,
                        draft_schedule, DraftCancelled)
-from tests.test_r5_rules import r5_book
-from tests.test_requirement_ledger import resident
+from tests.schedule_fixtures import COMBINED, COMBINED_LABEL, combined_book, r5_book, resident
 
 
 class PostingBoundTests(unittest.TestCase):
@@ -36,12 +35,11 @@ class PostingBoundTests(unittest.TestCase):
                 self.assertEqual(len(variables), len(set(totals)) * len(weights))
 
     def test_explicit_counts_preserve_fixed_combined_and_split_assignment_scores(self):
-        from tests.test_r5_combined import combined_book, LABEL, COMBINED
         for variant in ("combined", "split"):
             with self.subTest(variant=variant):
                 book = combined_book() if variant == "combined" else r5_book()
                 if variant == "combined":
-                    label, period = LABEL, "Jul - Dec 2027"
+                    label, period = COMBINED_LABEL, "Jul - Dec 2027"
                 else:
                     label, period = "IMH Adult Neurodevelopmental Disorders Service (ANDS) (Elective)", "Jan - Mar 2028"
                     book["postings"]["electives"].append({"residency_year": "R5", "institution": "IMH",

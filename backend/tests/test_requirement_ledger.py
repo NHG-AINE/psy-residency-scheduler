@@ -4,28 +4,8 @@ from copy import deepcopy
 from tests.auth_client import authenticated_client
 from history_review import evaluate_review
 from requirement_ledger import build_requirement_ledger
-
-
-def resident(months, year="R1", sheet="History", row=3):
-    return {"name": "Alex Example", "mcr": "M001", "residency_year": year,
-            "source": {"sheet": sheet, "row": row}, "match_status": "matched",
-            "postings": [{"month": month, "value": value,
-                          "status": "blank" if value is None else "loa" if value == "LOA" else "posting",
-                          "source": {"sheet": sheet, "row": row, "column": str(i)}}
-                         for i, (month, value) in enumerate(months)]}
-
-
-def book(history, planning="2027-07"):
-    roster = resident([], "R4", "Planning")
-    labels = [("R1", "TTSH General Medicine"), ("R1", "NNI Neurology"),
-              ("R1", "NUH Medicine & Neurology"), ("R1", "IMH Inpatient Psychiatry"),
-              ("R3", "IMH Continuity Clinic"), ("R3", "TTSH Continuity Clinic"),
-              ("R4", "IMH Emergency Psychiatry"), ("R2", "TTSH Geriatric Psychiatry")]
-    return {"target_year": int(planning[:4]), "months": [{"month": planning}], "residents": [roster],
-            "annual_sheets": [{"residents": history}, {"residents": [roster]}], "histories": [], "issues": [],
-            "postings": {"core": [{"posting": label, "residency_year": year,
-                                    "source": {"sheet": "Reference", "row": i}} for i, (year, label) in enumerate(labels)],
-                         "electives": []}}
+from tests.schedule_fixtures import ledger_book, leave_after, r1_book, resident, set_history
+from tests.workbook_fixtures import parse_incoming_intake, structured_workbook_bytes
 
 
 def ledger(workbook):
@@ -38,7 +18,6 @@ def requirement(result, key):
 
 class RequirementLedgerTests(unittest.TestCase):
     def test_additional_core_credit_requires_a_full_same_option_elective_through_loa(self):
-        from tests.test_workbook_import import structured_workbook_bytes
         from workbook_import import parse_workbook
 
         label = "IMH Child and EPIP (Elective)"
@@ -57,7 +36,7 @@ class RequirementLedgerTests(unittest.TestCase):
             for history, elective_months, core_months in (
                     ([first], 0, 0), ([first, later], 3, 3), ([first, later, core], 3, 6)):
                 with self.subTest(requirement=key, elective_months=elective_months, separate_core=core in history):
-                    workbook = book(history, "2028-07")
+                    workbook = ledger_book(history, "2028-07")
                     workbook["postings"] = catalogue
                     progress = ledger(workbook)
                     self.assertEqual(requirement(progress, "r5.elective")["expected_months"], elective_months)
@@ -72,15 +51,14 @@ class RequirementLedgerTests(unittest.TestCase):
                         self.assertEqual(sum(m.get("requirement_id") == key for m in progress["residents"][0]["months"]), 3)
             # A differently resolved option interrupts the six-month run.
             later["postings"][-1]["value"] = "IMH General Psychiatry (Elective)"
-            workbook = book([first, later], "2028-07")
+            workbook = ledger_book([first, later], "2028-07")
             workbook["postings"] = catalogue
             progress = ledger(workbook)
             self.assertEqual(requirement(progress, "r5.elective")["expected_months"], 1)
             self.assertEqual(requirement(progress, key)["expected_months"], 0)
 
     def test_intake_slots_have_full_r1_requirements_without_historical_credit(self):
-        from tests.test_workbook_import import IncomingIntakeTests
-        workbook = IncomingIntakeTests().parse([("Resident 1", None, "R1", 2027)], history_placeholder=True)
+        workbook = parse_incoming_intake([("Resident 1", None, "R1", 2027)], history_placeholder=True)
         original = deepcopy(workbook)
         result = ledger(workbook)
         for person in result["residents"]:
@@ -94,19 +72,18 @@ class RequirementLedgerTests(unittest.TestCase):
         entries = evaluate_review(workbook, "schedule")["entries"]
         self.assertTrue(all("kind" not in source for entry in entries for source in entry["sources"]))
         self.assertEqual(workbook, original)
-        duplicate = IncomingIntakeTests().parse([("Resident 1", None, "R1", 2027)] * 2)
+        duplicate = parse_incoming_intake([("Resident 1", None, "R1", 2027)] * 2)
         self.assertTrue(all(not p["identity_safe"] for p in ledger(duplicate)["residents"]))
         forged = deepcopy(workbook)
         forged["residents"][0]["slot_id"] = "intake-2026-slot-01"
         self.assertFalse(ledger(forged)["residents"][0]["identity_safe"])
-        known = book([resident([("2026-06", "TTSH General Medicine")])])
+        known = ledger_book([resident([("2026-06", "TTSH General Medicine")])])
         for code in ("unclear_intake", "excess_intake"):
             known["issues"] = [{"code": code, "records": [{"source": known["residents"][0]["source"]}]}]
             self.assertTrue(ledger(known)["residents"][0]["identity_safe"])
             self.assertEqual(requirement(ledger(known), "r1.general_medicine")["expected_months"], 1)
 
     def test_historical_timing_notes_group_proven_exceptions_without_changing_credit_or_readiness(self):
-        from tests.test_r1_solver import r1_book, set_history, leave_after
         from scheduler import draft_schedule
         workbook = r1_book()
         history = set_history(workbook, ["SGH General Medicine"] + ["LOA"] * 5 + ["IMH Inpatient Psychiatry"] * 6)
@@ -146,7 +123,7 @@ class RequirementLedgerTests(unittest.TestCase):
         self.assertEqual(ledger(normal)["residents"][0]["historical_notes"], [])
 
     def test_endpoint_uses_workbook_context_serializes_evidence_and_validates_requests(self):
-        workbook = book([resident([("2026-06", "TTSH General Medicine")])], "2026-07")
+        workbook = ledger_book([resident([("2026-06", "TTSH General Medicine")])], "2026-07")
         original = deepcopy(workbook)
         with authenticated_client(self) as client:
             response = client.post("/api/requirement-ledger", json={"workbook": workbook})
@@ -164,7 +141,7 @@ class RequirementLedgerTests(unittest.TestCase):
         duplicate["source"] = {"sheet": "Duplicate", "row": 8}
         for posting in duplicate["postings"]:
             posting["source"] = {**posting["source"], "sheet": "Duplicate"}
-        workbook = book([history, duplicate], "2026-07")
+        workbook = ledger_book([history, duplicate], "2026-07")
         original = deepcopy(workbook)
         result = ledger(workbook)
         self.assertEqual(result["cutoff"], "2026-06")
@@ -183,10 +160,10 @@ class RequirementLedgerTests(unittest.TestCase):
     def test_raw_conflicts_blank_loa_and_unsafe_identity_never_credit(self):
         history = resident([("2026-01", "TTSH General Medicine"), ("2026-02", "TTSH General Medicine")])
         other = resident([("2026-01", "LOA"), ("2026-02", None)], sheet="Other")
-        result = ledger(book([history, other]))
+        result = ledger(ledger_book([history, other]))
         self.assertEqual([item["status"] for item in result["residents"][0]["months"]], ["pending", "pending"])
         self.assertEqual(requirement(result, "r1.general_medicine")["remaining_months"], 4)
-        workbook = book([history])
+        workbook = ledger_book([history])
         workbook["issues"] = [{"code": "duplicate_mcr", "records": [{"source": history["source"]},
                                {"source": workbook["residents"][0]["source"]}]}]
         result = ledger(workbook)["residents"][0]
@@ -202,49 +179,49 @@ class RequirementLedgerTests(unittest.TestCase):
     def test_r1_routes_are_alternatives_and_combined_months_not_split(self):
         months = [(f"2025-{i:02d}", "NUH Medicine & Neurology" if i <= 6 else "IMH Inpatient Psychiatry")
                   for i in range(1, 13)]
-        result = ledger(book([resident(months)]))
+        result = ledger(ledger_book([resident(months)]))
         self.assertEqual([route["evidence_status"] for route in result["residents"][0]["r1_routes"]], ["partial", "supported"])
         self.assertEqual(requirement(result, "r1.general_medicine")["evidence_status"], "not_evidenced")
         separate = [(f"2025-{i:02d}", "TTSH General Medicine" if i <= 4 else "NNI Neurology" if i <= 6
                      else "IMH Inpatient Psychiatry") for i in range(1, 13)]
-        routes = ledger(book([resident(separate)]))["residents"][0]["r1_routes"]
+        routes = ledger(ledger_book([resident(separate)]))["residents"][0]["r1_routes"]
         self.assertEqual([route["evidence_status"] for route in routes], ["supported", "partial"])
-        partial = ledger(book([resident(months[:3])]))
+        partial = ledger(ledger_book([resident(months[:3])]))
         self.assertEqual(requirement(partial, "r1.medicine_neurology")["expected_months"], 3)
         self.assertEqual(requirement(partial, "r1.neurology")["expected_months"], 0)
 
     def test_r3_same_site_credit_survives_leave_and_interruptions(self):
         months = [(f"2025-{i:02d}", "IMH Continuity Clinic" if i <= 6 else "LOA") for i in range(1, 13)]
-        result = ledger(book([resident(months, "R3")]))
+        result = ledger(ledger_book([resident(months, "R3")]))
         self.assertEqual(requirement(result, "r3.continuity_clinic")["remaining_months"], 6)
         tail = [(f"2026-{i:02d}", "IMH Continuity Clinic") for i in range(1, 7)]
-        result = ledger(book([resident(months + tail, "R3")]))
+        result = ledger(ledger_book([resident(months + tail, "R3")]))
         self.assertEqual(requirement(result, "r3.continuity_clinic")["expected_months"], 12)
-        cross_annual = book([resident(months, "R2,R3", "Earlier"), resident(tail, "R3", "Later")])
+        cross_annual = ledger_book([resident(months, "R2,R3", "Earlier"), resident(tail, "R3", "Later")])
         self.assertEqual(requirement(ledger(cross_annual), "r3.continuity_clinic")["expected_months"], 12)
         for break_value in (None, "Unknown department", "TTSH Continuity Clinic"):
             changed = list(months)
             changed[7] = ("2025-08", break_value)
-            summary = requirement(ledger(book([resident(changed + tail, "R3")])), "r3.continuity_clinic")
+            summary = requirement(ledger(ledger_book([resident(changed + tail, "R3")])), "r3.continuity_clinic")
             self.assertEqual(summary["expected_months"], 12)
             self.assertGreaterEqual(len(summary["continuity_groups"]), 2)
         gap = months[:6] + tail
-        self.assertEqual(requirement(ledger(book([resident(gap, "R3")])), "r3.continuity_clinic")["expected_months"], 12)
+        self.assertEqual(requirement(ledger(ledger_book([resident(gap, "R3")])), "r3.continuity_clinic")["expected_months"], 12)
 
     def test_automatic_remediation_and_programme_validation(self):
         history = resident([("2026-01", "TTSH General Medicine")], "R3")
-        workbook = book([history])
+        workbook = ledger_book([history])
         self.assertEqual(requirement(ledger(workbook), "r1.general_medicine")["expected_months"], 1)
         history["postings"][0]["value"] += " (Remediation)"
         self.assertEqual(requirement(ledger(workbook), "r1.general_medicine")["expected_months"], 1)
-        added_site = book([resident([("2026-01", "TTSH Geriatric Psychiatry")], "R2")])
+        added_site = ledger_book([resident([("2026-01", "TTSH Geriatric Psychiatry")], "R2")])
         self.assertEqual(requirement(ledger(added_site), "r2.geriatric_psychiatry")["expected_months"], 1)
 
     def test_earlier_electives_and_remediation_count_without_bypassing_ambiguity(self):
         history = resident([(f"2026-{month:02d}", "IMH Geriatric Psychiatry (Remediation)" if month <= 9
                             else "IMH ANDS (Elective)") for month in range(7, 13)], "R3")
         earlier = resident([(f"2025-{month:02d}", "IMH Geriatric Psychiatry") for month in range(1, 4)], "R2", "Earlier")
-        workbook = book([earlier, history])
+        workbook = ledger_book([earlier, history])
         workbook["postings"]["core"].append({"posting": "IMH Geriatric Psychiatry", "residency_year": "R2",
                                             "source": {"sheet": "Reference", "row": 20}})
         workbook["postings"]["electives"] = [{"institution": "IMH", "elective": "ANDS", "residency_year": year,
