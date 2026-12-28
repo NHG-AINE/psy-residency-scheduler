@@ -84,7 +84,7 @@ function PasswordForm({ unlock }: { unlock: (deadline: number) => void }) {
         <button type="button" className="absolute inset-y-0 right-0 px-3 text-[13px] font-medium text-body hover:underline"
           onClick={() => setVisible(!visible)}>{visible ? 'Hide' : 'Show'}</button>
       </div>
-      <button className="button min-h-11" disabled={pending}>{pending ? 'Signing in…' : 'Continue'}</button>
+      <button className="button min-h-11" disabled={pending}>{pending ? 'Signing in…' : 'Sign in'}</button>
     </div>
     {error && <AccessError message={error.message} />}
   </form>
