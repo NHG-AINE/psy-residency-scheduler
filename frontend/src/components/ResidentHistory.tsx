@@ -9,12 +9,12 @@ export default function ResidentHistory({ histories, residentSource }: { histori
 
   if (!matched.length) return <p className="muted">No matching history.</p>
 
-  return <div className="resident-history">
-    {matched.map(({ year, sheet, residents }) => <details className="history-year disclosure-panel" key={sheet}>
+  return <div className="resident-year-groups">
+    {matched.map(({ year, sheet, residents }) => <details className="resident-year-group disclosure-panel" key={sheet}>
       <summary>{year}–{year + 1}</summary>
       <table className="resident-history-table">
         <caption className="sr-only">Posting history for {year}–{year + 1}</caption>
-        <thead><tr><th scope="col">Period</th><th scope="col">Posting</th><th scope="col">Duration</th></tr></thead>
+        <thead><tr><th scope="col">Period</th><th scope="col">Posting</th><th scope="col">Duration (months)</th></tr></thead>
         {residents.map(person => <tbody key={person.source.row}>
           {groupPostings(person.postings.toSorted((a, b) => a.month.localeCompare(b.month)), undefined, 'all').map(([first, ...continuation], periodIndex) => {
             const last = continuation.at(-1)
@@ -24,7 +24,7 @@ export default function ResidentHistory({ histories, residentSource }: { histori
               <th scope="row" className="history-posting">
                 {first.status === 'loa' ? <span className="posting-value loa">{label}</span> : label}
               </th>
-              <td>{continuation.length + 1} mo</td>
+              <td>{continuation.length + 1}</td>
             </tr>
           })}
           {person.remarks && <tr><td colSpan={3} className="history-remarks">{person.remarks}</td></tr>}

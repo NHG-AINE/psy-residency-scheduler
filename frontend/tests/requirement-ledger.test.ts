@@ -23,7 +23,7 @@ const person = (): ResidentLedger => ({
   r1_routes: [{ requirement_ids: ['r1.general_medicine', 'r1.neurology', 'r1.inpatient_psychiatry'], evidence_status: 'partial' }, { requirement_ids: ['r1.medicine_neurology', 'r1.inpatient_psychiatry'], evidence_status: 'supported' }],
 })
 
-test('Requirements renders one concise table, missing highlights and pending records only when present', async () => {
+test('Requirements groups tables by year, highlights missing months and shows pending records when present', async () => {
   // Vite transforms the existing TSX for server rendering; no listening server or DOM dependency.
   const vite = await createServer({ server: { middlewareMode: true }, appType: 'custom' })
   try {
@@ -32,12 +32,15 @@ test('Requirements renders one concise table, missing highlights and pending rec
     const html = renderToStaticMarkup(createElement(RequirementContent, { ledger: withMixed, cutoff: '2027-06', planningStart: '2027-07', onHistoryReview: () => {} }))
     assert.match(html, /IMH Child and EPIP.*3 of 6 months completed/)
     assert.match(html, /Core and elective credit is awarded when the block is complete/)
-    assert.match(html, /Months through Jun 2027 - Planning 2027\/28/)
-    assert.equal((html.match(/<table>/g) || []).length, 1)
+    assert.match(html, /<caption class="sr-only">R1 scheduled requirement progress in months through Jun 2027 for planning year 2027\/28<\/caption>/)
+    const yearDisclosures = [...html.matchAll(/<details([^>]*)>\s*<summary>(R[1-5])<\/summary>/g)]
+    assert.deepEqual(yearDisclosures.map(match => match[2]), ['R1', 'R3', 'R5'])
+    yearDisclosures.forEach(match => assert.doesNotMatch(match[1], /\sopen(?:\s|=|$)/))
+    assert.equal((html.match(/<table>/g) || []).length, 3)
     assert.match(html, />Counted</)
     assert.doesNotMatch(html, /Monthly evidence|>Status<|longest same-posting|General Medicine|>Neurology</)
     assert.equal((html.match(/>Inpatient Psychiatry</g) || []).length, 1)
-    assert.match(html, /class="requirement-missing"/)
+    assert.match(html, /<td class="requirement-missing">6<\/td>/)
     assert.match(html, /Earlier.*D3/)
     assert.match(html, /Open historical posting warnings/)
     assert.match(html, /option value="all" selected=""/)
@@ -45,7 +48,7 @@ test('Requirements renders one concise table, missing highlights and pending rec
     const noHistory = renderToStaticMarkup(createElement(RequirementContent, { ledger: empty, cutoff: '2027-06', planningStart: '2027-07', onHistoryReview: () => {} }))
     assert.match(noHistory, /No safely matched history before this planning period/)
     assert.doesNotMatch(noHistory, /Unknown/)
-    assert.match(noHistory, /General Medicine.*?<td>4<\/td><td>0<\/td><td>4<\/td>/)
+    assert.match(noHistory, /General Medicine.*?<td>4<\/td><td>0<\/td><td class="requirement-missing">4<\/td>/)
     assert.match(noHistory, /General Medicine/)
     assert.match(noHistory, /Alternative: combined route/)
     assert.doesNotMatch(noHistory, /Pending records|Show pending records|Open historical posting warnings/)

@@ -264,8 +264,9 @@
 .resident-requests { padding-inline-start: 1rem; border-inline-start: 1px solid var(--color-hairline); }
 .resident-requests .record { padding-block: .625rem; overflow-wrap: anywhere; }
 .resident-requests .record:last-child { border-bottom: 0; }
-.resident-history { border: 1px solid var(--color-hairline); border-radius: .75rem; overflow: hidden; }
-.history-year + .history-year { border-top: 1px solid var(--color-hairline); }
+.resident-year-groups { border: 1px solid var(--color-hairline); border-radius: .75rem; overflow: hidden; background: var(--color-surface); }
+.resident-year-group + .resident-year-group { border-top: 1px solid var(--color-hairline); }
+.resident-year-group > :is(table, .table-scroll) { border-top: 1px solid var(--color-hairline); }
 .disclosure-panel > summary {
   display: flex;
   align-items: center;
@@ -289,10 +290,10 @@
   transform: translateY(-2px) rotate(45deg);
 }
 .disclosure-panel[open] > summary::after { transform: translateY(2px) rotate(225deg); }
-.resident-history-table { table-layout: fixed; border-top: 1px solid var(--color-hairline); }
-.resident-history-table :is(td, th) { padding: .625rem .875rem; overflow-wrap: anywhere; }
+.resident-history-table { table-layout: fixed; }
+.resident-year-group :is(td, th) { padding: .625rem .875rem; overflow-wrap: anywhere; }
 .resident-history-table thead th:first-child { width: 30%; }
-.resident-history-table thead th:last-child { width: 5.5rem; }
+.resident-history-table thead th:last-child { width: 9rem; }
 .resident-history-table tr > :last-child:not([colspan]) { text-align: right; }
 .history-posting, .history-remarks { white-space: pre-wrap; }
 .history-posting .posting-value { display: inline-block; width: auto; min-height: 0; padding: .125rem .375rem; }
@@ -312,7 +313,7 @@
 @media (max-width: 640px) {
   .resident-overview { grid-template-columns: minmax(0, 1fr); }
   .resident-requests { padding: .875rem 0 0; border-inline-start: 0; border-top: 1px solid var(--color-hairline); }
-  .resident-history-table :is(td, th) { padding-inline: .5rem; }
+  .resident-year-group :is(td, th) { padding-inline: .5rem; }
   .resident-history-table thead th:last-child { width: 4.5rem; }
 }
 .workspace-main .search-toolbar { gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--color-hairline); }
