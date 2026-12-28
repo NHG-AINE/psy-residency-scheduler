@@ -46,7 +46,9 @@ export default function RequestDetails({ name, rows, hint, className, children }
     details={rows.map((row, index) => <RequestOutcomeDetails key={index} row={row} />)}>{children}</DetailsPopover>
 }
 
-export function RequestOutcomeDetails({ row, compact = false }: { row: RequestOutcome; compact?: boolean }) {
+export function RequestOutcomeDetails({ row, compact = false, inTable = false, remarks }: {
+  row: RequestOutcome; compact?: boolean; inTable?: boolean; remarks?: string | null
+}) {
   const capacity = groupedCapacityRows(row.capacity ?? [])
   const periods = capacity.map(({ key, label, periods }) => <div className="request-capacity-posting" key={key}>
     <p>{label}</p>
@@ -58,19 +60,23 @@ export function RequestOutcomeDetails({ row, compact = false }: { row: RequestOu
     </ul>
   </div>)
   return <article>
-        <p className={`request-status ${row.status}`}>{row.status === 'met' ? 'Request met' : row.status === 'not_met' ? 'Request not met' : 'Pending clarification'}</p>
+        {!inTable && <p className={`request-status ${row.status}`}>{row.status === 'met' ? 'Request met' : row.status === 'not_met' ? 'Request not met' : 'Pending clarification'}</p>}
         {compact && !row.alternatives ? <>
           <p>{row.request.posting_request} · {requestedTiming(row)}</p>
           {row.reason && <p className="text-muted">{row.reason}</p>}
-        </> : <dl><dt>{row.alternatives ? 'Requested alternatives' : 'Requested'}</dt><dd>{(row.alternatives || [row]).map((option, i) => <div key={i}>
+        </> : <dl>{(!inTable || row.alternatives) && <><dt>{row.alternatives ? 'Requested alternatives' : 'Requested'}</dt><dd>{(row.alternatives || [row]).map((option, i) => <div key={i}>
           {i > 0 && <small>OR</small>}
           {option.request.posting_request}
           <small>{requestedTiming(option)}</small>
           {row.alternatives && option.status === 'met' && <small className="request-status met">Selected</small>}
           {row.alternatives && row.status === 'not_met' && option.reason !== row.reason && <small>{option.reason}</small>}
-        </div>)}</dd>
-          {!!row.assigned?.length && <><dt>Assigned</dt><dd>{row.assigned.map((item, i) => <div key={i}>{item.label}<small>{monthRanges(item.months, formatRequestRange)}</small></div>)}</dd></>}
-          {row.reason && <><dt>{row.status === 'not_met' ? "Why this wasn't met" : 'Clarification needed'}</dt><dd>{row.reason}</dd></>}
+        </div>)}</dd></>}
+          {!!row.assigned?.length && <><dt>Assigned</dt><dd>{row.assigned.map((item, i) => {
+            const range = monthRanges(item.months, formatRequestRange)
+            return <div key={i}>{item.label}{inTable ? range && <span className="text-muted"> ({range})</span> : <small>{range}</small>}</div>
+          })}</dd></>}
+          {row.reason && <><dt>{inTable ? 'Reason' : row.status === 'not_met' ? "Why this wasn't met" : 'Clarification needed'}</dt><dd>{row.reason}</dd></>}
+          {inTable && remarks?.trim() && <><dt>Remarks</dt><dd className="request-row-remarks">{remarks}</dd></>}
         </dl>}
         {row.status === 'not_met' && !!capacity.length && <details className="request-capacity">
           <summary>Capacity in this draft</summary>{periods}
