@@ -476,6 +476,9 @@
 .draft-history-entry + .draft-history-entry { border-top: 1px solid #ffffff17; }
 .draft-history-entry div, .draft-history-heading strong { flex: 1; overflow-wrap: anywhere; font-weight: 550; }
 .draft-history-entry small, .draft-history p { display: block; font-size: .75rem; font-weight: 400; color: var(--color-hairline-strong); }
+.draft-history-blocked { position: relative; flex: none; padding: .5rem; border-radius: .375rem; font-size: .75rem; color: var(--color-hairline-strong); }
+.draft-history-blocked:focus-visible { outline: 2px solid white; outline-offset: -2px; }
+.draft-history-blocked [role=tooltip] { position: fixed; inset: auto; margin: 0; width: 12rem; padding: .5rem .625rem; border-radius: .375rem; background: var(--color-surface); color: var(--color-ink); box-shadow: 0 2px 8px #0c0a0933; }
 .draft-history p { padding: .5rem 1.125rem; max-height: 25dvh; overflow: auto; flex: none; }
 .draft-history [data-draft-undo] { text-decoration: underline; text-underline-offset: .25rem; padding: 0 .625rem; }
 .draft-history .draft-history-close { width: 2.25rem; font-size: 1.125rem; font-weight: 400; color: #dedbd9; }

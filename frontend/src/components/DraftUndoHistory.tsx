@@ -1,5 +1,59 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { DraftUndoEntry } from '../lib/draft-edit-history'
+
+function BlockedUndo() {
+  const description = useId()
+  const trigger = useRef<HTMLSpanElement>(null)
+  const tooltip = useRef<HTMLSpanElement>(null)
+
+  function position(anchor: HTMLSpanElement, tip: HTMLSpanElement) {
+    const rect = anchor.getBoundingClientRect()
+    tip.style.left = `${Math.max(8, rect.right - tip.offsetWidth)}px`
+    tip.style.top = `${rect.top >= tip.offsetHeight + 8 ? rect.top - tip.offsetHeight : rect.bottom}px`
+  }
+
+  function show() {
+    const anchor = trigger.current!
+    const tip = tooltip.current!
+    const open = anchor.closest('.draft-history')?.querySelector<HTMLElement>('.draft-history-blocked [role=tooltip]:popover-open')
+    if (open !== tip) open?.hidePopover()
+    if (!tip.matches(':popover-open')) tip.showPopover()
+    position(anchor, tip)
+  }
+
+  useEffect(() => {
+    const tip = tooltip.current!
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === 'Escape' && !event.defaultPrevented && tip.matches(':popover-open')) {
+        event.preventDefault()
+        tip.hidePopover()
+      }
+    }
+    function update() {
+      if (!tip.matches(':popover-open')) return
+      const anchor = trigger.current!
+      const rect = anchor.getBoundingClientRect()
+      const list = anchor.closest('.draft-history-list')?.getBoundingClientRect()
+      if (anchor.matches(':focus-visible') && list && rect.bottom > list.top && rect.top < list.bottom) position(anchor, tip)
+      else tip.hidePopover()
+    }
+    document.addEventListener('keydown', dismiss)
+    document.addEventListener('scroll', update, true)
+    window.addEventListener('resize', update)
+    return () => {
+      document.removeEventListener('keydown', dismiss)
+      document.removeEventListener('scroll', update, true)
+      window.removeEventListener('resize', update)
+    }
+  }, [])
+
+  return <span ref={trigger} className="draft-history-blocked" tabIndex={0} aria-describedby={description}
+    onPointerEnter={show} onFocus={show}
+    onPointerLeave={event => { if (!event.currentTarget.matches(':focus-visible')) tooltip.current?.hidePopover() }}
+    onBlur={event => { if (!event.currentTarget.matches(':hover')) tooltip.current?.hidePopover() }}>
+    Can’t undo<span ref={tooltip} id={description} role="tooltip" popover="manual">A newer change affects some of the same months.</span>
+  </span>
+}
 
 export default function DraftUndoHistory({ entries, hidden, disabled, latestOnly, status, onUndo }: {
   entries: DraftUndoEntry[]; hidden: boolean; disabled: boolean; latestOnly: boolean; status?: string; onUndo: (entry: DraftUndoEntry) => void
@@ -59,7 +113,7 @@ export default function DraftUndoHistory({ entries, hidden, disabled, latestOnly
     return <div className="draft-history-entry" key={count - index}>
       <div>{entry.name}<small>{entry.detail}</small></div>
       {index > 0 && !entry.target && entry.manualIndex === undefined
-        ? <small>{entry.latestFirst ? 'Undo newer changes first' : 'Superseded'}</small> :
+        ? entry.latestFirst ? <small>Undo newer changes first</small> : <BlockedUndo /> :
         <button type="button" aria-label={`Undo ${entry.detail} for ${entry.name}`} data-draft-undo
           disabled={disabled || (latestOnly && index > 0)} onClick={() => {
             if (expanded) toggle.current?.focus({ preventScroll: true })
