@@ -39,7 +39,7 @@
   background: #f5f5f5e0;
   backdrop-filter: blur(12px);
 }
-.workspace-header > .button { anchor-name: --workbook; gap: 8px; }
+.workbook-trigger { anchor-name: --workbook; gap: 8px; }
 .workspace-header .issue-badge { padding: 1px 7px; min-width: 22px; }
 #workbook-menu, #mobile-filters {
   position: fixed;
@@ -51,15 +51,75 @@
   box-shadow: 0 8px 32px #29252424;
 }
 #workbook-menu {
-  inset: 68px var(--gutter) auto auto;
+  inset: 68px var(--gutter, 16px) auto auto;
   position-anchor: --workbook;
   top: anchor(bottom, 60px);
+  right: anchor(right, var(--gutter, 16px));
   margin: 8px 0 0;
+  width: min(220px, calc(100vw - 32px));
+  padding: 4px;
   max-height: calc(100dvh - 80px);
+  pointer-events: auto;
 }
-#workbook-menu p { margin-block: 6px; color: var(--color-muted); font-size: 13px; }
-#workbook-menu .workbook-chooser { display: grid; padding: 18px; gap: 16px; min-height: 0; }
-#workbook-menu .panel-heading { padding: 12px 18px; }
+#workbook-menu > :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  padding-inline: 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+}
+#workbook-menu > :is(a, button:enabled):hover { background: var(--color-surface-strong); }
+#workbook-menu > a + button { position: relative; margin-top: 6px; }
+#workbook-menu > a + button::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  inset-inline: 8px;
+  border-top: 1px solid var(--color-hairline);
+}
+#workbook-menu > button:disabled, .workbook-remove:disabled { opacity: .5; }
+.workbook-entry {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  max-width: 592px;
+  min-height: calc(100dvh - 76px);
+  padding-bottom: max(38px, 12dvh);
+}
+.workspace-header + .workbook-entry {
+  min-height: 100dvh;
+  padding-top: calc(var(--header-height) + 24px);
+}
+.workbook-entry .workbook-chooser {
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  min-height: 0;
+  padding-block: 32px;
+  text-align: center;
+}
+.workbook-entry .year-range { margin: 0 0 6px; font-size: 36px; }
+.workbook-entry .button { min-height: 44px; }
+.workbook-entry .upload-actions { justify-content: center; }
+.workbook-schedule-link { margin-top: 4px; color: var(--color-muted); font-size: 13px; text-decoration: underline; }
+.workbook-schedule-link:hover { color: var(--color-primary); }
+.workbook-entry #import-guidance { color: var(--color-muted); font-size: 13px; }
+.workbook-entry .import-feedback { padding: 0; }
+.workbook-entry .import-feedback p:not(.sr-only):not(:empty) { margin: 8px 0 0; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .workbook-entry { min-height: calc(100dvh - 72px); }
+  .workbook-entry .year-range { font-size: 30px; }
+}
+.workbook-entry .upload-copy { overflow-wrap: anywhere; }
+.workbook-remove { min-height: 44px; padding-inline: 8px; color: var(--color-body); font-size: 13px; }
+.workbook-remove:enabled:hover { text-decoration: underline; }
+.workbook-remove-confirm { background: #9f352e; }
+.workbook-remove-confirm:enabled:hover { background: #832b25; }
 .workspace-main .error-message { overflow-wrap: anywhere; }
 
 .site-header .glass-nav {
@@ -179,9 +239,6 @@
 @media (max-width: 980px) {
   .glass-nav a { min-height: 44px; padding-inline: 10px; }
   .workspace-header > .button { min-height: 44px; padding-inline: 14px; }
-}
-@media (min-width: 801px) and (max-width: 980px) {
-  .workspace-header > .button span:first-of-type { display: none; }
 }
 @media (max-width: 800px) {
   :root:has(.workspace-header) { --header-height: 118px; --gutter: 20px; }
