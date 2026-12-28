@@ -1,6 +1,7 @@
 ﻿:root:has(.workspace-header) {
   --gutter: 36px;
   --header-height: 68px;
+  scrollbar-gutter: stable;
   scroll-padding-top: calc(var(--header-height) + 12px);
 }
 .skip-link { z-index: 50; }
@@ -179,7 +180,6 @@
 }
 
 .workspace-main { padding: calc(var(--header-height) + 24px) var(--gutter) 36px; }
-:root:has(.reference-page) { scrollbar-gutter: stable both-edges; }
 .reference-page { max-width: 68rem; margin-inline: auto; }
 .issues-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 1.25rem; }
 .issues-header > .muted { margin-inline-start: auto; }
