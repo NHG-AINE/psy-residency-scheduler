@@ -144,7 +144,6 @@
   .review-content > p { @apply mb-5; }
   .muted { @apply max-w-[75ch] text-sm leading-relaxed text-muted; }
   .source { @apply mt-2 block text-xs leading-relaxed text-muted; overflow-wrap: anywhere; }
-  .resident-list { @apply px-6 pb-4; }
   .resident-detail { @apply border-t border-hairline; }
   summary { @apply cursor-pointer py-4 text-[13px] font-medium; }
   .resident-content { @apply pb-6; }
@@ -246,7 +245,7 @@
   .empty-workspace { @apply min-h-[280px] px-5 py-9; }
   .button { @apply min-h-11; }
   .workbook-chooser, .review-content, .review-toolbar { @apply px-4; }
-  .import-feedback, .view-nav, .search-toolbar, .resident-list, .schedule-toolbar, .posting-legend { @apply px-4; }
+  .import-feedback, .view-nav, .search-toolbar, .schedule-toolbar, .posting-legend { @apply px-4; }
   .year-range { @apply text-[24px]; }
   .year-arrow { @apply w-11; }
   .request-outcome-filter { @apply grow; }
