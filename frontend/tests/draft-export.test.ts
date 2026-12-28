@@ -129,7 +129,7 @@ test('workbook preparation sends the advertised year and edited draft when avail
   } finally { globalThis.fetch = fetch }
 })
 
-test('download uses draft filename and cleans the temporary link and URL on success or failure', () => {
+test('download names each workbook export and cleans the temporary link and URL on success or failure', () => {
   const savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
   const create = URL.createObjectURL, revoke = URL.revokeObjectURL, timer = globalThis.setTimeout
   const events: string[] = []
@@ -140,13 +140,20 @@ test('download uses draft filename and cleans the temporary link and URL on succ
     URL.createObjectURL = () => 'blob:test'
     URL.revokeObjectURL = (url) => { assert.equal(url, 'blob:test'); events.push('revoke') }
     globalThis.setTimeout = ((callback: () => void) => { callback(); return 1 }) as typeof setTimeout
-    downloadWorkbook(new Blob(['xlsx']), 'Programme.XLSX', 2027)
-    assert.equal(link.download, 'Programme - Draft 2027-2028.xlsx')
-    assert.deepEqual(events, ['append', 'click', 'remove', 'revoke'])
-    downloadWorkbook(new Blob(['original']), 'Programme.XLSX')
-    assert.equal(link.download, 'Programme.XLSX')
-    events.length = 0; fail = true
-    assert.throws(() => downloadWorkbook(new Blob(['xlsx']), 'Programme.xlsx', 2027), /download failed/)
+    const blob = new Blob(['xlsx'])
+    for (const [kind, year, expected] of [
+      ['Draft', 2027, 'Programme - Draft 2027-2028.xlsx'],
+      ['Current', 2027, 'Programme - Current 2027-2028.xlsx'],
+      ['Prepared', 2028, 'Programme - Prepared 2028-2029.xlsx'],
+    ] as const) {
+      events.length = 0
+      downloadWorkbook(blob, 'Programme.XLSX', year, kind)
+      assert.equal(link.download, expected)
+      assert.deepEqual(events, ['append', 'click', 'remove', 'revoke'])
+    }
+    events.length = 0
+    fail = true
+    assert.throws(() => downloadWorkbook(blob, 'Programme.xlsx', 2027, 'Draft'), /download failed/)
     assert.deepEqual(events, ['append', 'click', 'remove', 'revoke'])
   } finally {
     URL.createObjectURL = create; URL.revokeObjectURL = revoke; globalThis.setTimeout = timer

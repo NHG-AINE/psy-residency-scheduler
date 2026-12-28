@@ -72,11 +72,11 @@ export async function prepareNextWorkbook(file: File, targetYear: number, draft:
   return response.blob()
 }
 
-export function downloadWorkbook(blob: Blob, originalName: string, targetYear?: number, kind: 'Draft' | 'Current' | 'Prepared' = 'Draft') {
+export function downloadWorkbook(blob: Blob, originalName: string, targetYear: number, kind: 'Draft' | 'Current' | 'Prepared') {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = targetYear === undefined ? originalName : `${originalName.replace(/\.xlsx$/i, '')} - ${kind} ${targetYear}-${targetYear + 1}.xlsx`
+  link.download = `${originalName.replace(/\.xlsx$/i, '')} - ${kind} ${targetYear}-${targetYear + 1}.xlsx`
   try {
     document.body.append(link)
     link.click()
