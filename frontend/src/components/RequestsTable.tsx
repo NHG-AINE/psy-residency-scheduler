@@ -72,7 +72,8 @@ export default function RequestsTable({ workbook, draft, yearPicker, onFind }: {
         const remarks = request.remarks?.trim()
         const expandable = !!(remarks || alternativeSelected !== undefined || outcome?.reason || outcome?.assigned?.length
           || (outcome?.status === 'not_met' && outcome.capacity?.length))
-        const outcomeLabel = outcome && (outcome.alternatives ? `Group ${labels[outcome.status].toLowerCase()}` : labels[outcome.status])
+        const outcomeLabel = outcome && (outcome.alternatives && outcome.status !== 'met'
+          ? `Group ${labels[outcome.status].toLowerCase()}` : labels[outcome.status])
         const outcomeText = outcome ? <span className={`request-status ${outcome.status}`}>{outcomeLabel}</span>
           : <span className="muted"><span aria-hidden="true">—</span><span className="sr-only">{hasDraft ? 'No draft outcome' : 'No remarks'}</span></span>
         return <Fragment key={key}>
@@ -94,7 +95,7 @@ export default function RequestsTable({ workbook, draft, yearPicker, onFind }: {
             </button> : outcomeText}</td>
           </tr>
           {open && expandable && <tr id={id}><td className="request-row-detail" colSpan={4}>
-            {alternativeSelected !== undefined && <p>{alternativeSelected ? 'Selected alternative' : 'Alternative not selected'}</p>}
+            {alternativeSelected !== undefined && outcome?.status !== 'met' && <p>{alternativeSelected ? 'Selected alternative' : 'Alternative not selected'}</p>}
             {outcome ? <RequestOutcomeDetails row={outcome} inTable remarks={request.remarks} />
               : remarks && <dl><dt>Remarks</dt><dd className="request-row-remarks">{request.remarks}</dd></dl>}
           </td></tr>}
