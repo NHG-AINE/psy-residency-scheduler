@@ -212,9 +212,38 @@
 .workspace-main .year-range { font-size: 36px; margin-right: 10px; }
 .workspace-main .year-navigation { flex-wrap: wrap; }
 .workspace-main .year-navigation .muted { margin-left: 6px; }
-.workspace-main .resident-directory .search-toolbar { padding-inline: 0; border-bottom: 0; }
+.workspace-main :is(.resident-directory, .requests-view, .postings-view) .search-toolbar { padding-inline: 0; border-bottom: 0; }
 .resident-directory .search-field { max-width: 24rem; }
-.workspace-main .requests-view .search-toolbar { padding-inline: 0; border-bottom: 0; }
+.posting-tabs {
+  display: inline-flex;
+  gap: .125rem;
+  padding: .1875rem;
+  border: 1px solid var(--color-hairline);
+  border-radius: 9999px;
+  background: var(--color-surface);
+}
+.posting-tabs button { min-height: 40px; padding-inline: .875rem; border-radius: inherit; font-size: 13px; font-weight: 500; }
+.posting-tabs button:hover { background: var(--color-surface-strong); }
+.posting-tabs button[aria-selected="true"] { background: var(--color-primary); color: white; }
+.posting-reference-table { min-width: 22rem; font-size: 13px; }
+.posting-reference-table :is(th, td) { padding: .5rem 1rem; overflow-wrap: anywhere; vertical-align: middle; }
+.posting-reference-table thead th:first-child { width: 48%; }
+.posting-reference-table tbody tr:last-child > :is(th, td) { border-bottom: 0; }
+.posting-reference-toggle { display: inline-flex; align-items: center; gap: .5rem; min-height: 40px; text-align: left; font-weight: 550; }
+.posting-reference-toggle:hover { text-decoration: underline; }
+.posting-reference-toggle[aria-expanded="true"] .issue-chevron { transform: rotate(180deg); }
+.posting-reference-open, .posting-reference-table .posting-reference-detail { background: var(--color-surface-soft); }
+.posting-reference-table .posting-reference-detail { padding-block: 1rem; }
+.posting-reference-detail dl { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
+.posting-reference-detail dd { white-space: pre-wrap; }
+.posting-reference-detail dd > p + p { margin-top: .5rem; }
+@media (max-width: 640px) {
+  .posting-reference-table :is(th, td) { padding-inline: .5rem; }
+  .posting-reference-table thead th:first-child { width: 40%; }
+}
+@media (pointer: coarse) {
+  .posting-tabs button, .posting-reference-toggle { min-height: 44px; }
+}
 .requests-table { table-layout: fixed; font-size: 13px; }
 .requests-table th:first-child { width: 26%; }
 .requests-table th.request-period-column { width: 21%; }

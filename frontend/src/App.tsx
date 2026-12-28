@@ -1381,7 +1381,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           <IssuesPage workbook={workbook} groups={issueGroups} historyResident={historyResident} legacyHistory={view === 'History review'} />
         </ReviewPage>}
         {workbook && warningData && views.filter(item => item === 'Residents' || item === 'Requests' || item === 'Postings').map(item =>
-          <ReviewPage key={item} active={!busy && view === item} className={item === 'Residents' ? 'resident-directory' : item === 'Requests' ? 'requests-view' : undefined}>
+          <ReviewPage key={item} active={!busy && view === item} className={item === 'Residents' ? 'resident-directory' : item === 'Requests' ? 'requests-view' : 'postings-view'}>
             <Review workbook={editedWorkbook ?? workbook} view={item} onFind={findInSchedule}
               hasHistoryWarnings={warningData.hasForResident}
               yearPicker={<label>Planning year<select value={year ?? ''} disabled={busy} onChange={event => selectYear(Number(event.target.value))}>{years.map(value => <option key={value} value={value}>Jul {value} - Jun {value + 1}</option>)}</select></label>}
