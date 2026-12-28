@@ -5,10 +5,10 @@ import type { DraftSchedule } from '../lib/draft-schedule'
 import { monthLabel, sameSource, sourceLabel } from '../lib/workbook'
 import type { Source, Workbook } from '../lib/workbook'
 
-function ResidentWarnings({ people, title, canFind, onFind, initiallyOpen }: {
-  people: NonNullable<DraftSchedule['skipped_residents']>; title: string; canFind: (source: Source) => boolean; onFind: (source: Source) => void; initiallyOpen: boolean
+function ResidentWarnings({ people, title, canFind, onFind }: {
+  people: NonNullable<DraftSchedule['skipped_residents']>; title: string; canFind: (source: Source) => boolean; onFind: (source: Source) => void
 }) {
-  return <details open={initiallyOpen}>
+  return <details>
     <summary>{title} <span className="muted">{people.length} {people.length === 1 ? 'resident' : 'residents'}</span></summary>
     <div className="draft-review-items">{people.map((person, index) => <div key={index}>
         <strong>{person.name || person.mcr || sourceLabel(person.source)}</strong>
@@ -61,8 +61,8 @@ export default function DraftReview({ draft, workbook, yearLabel, onFind }: {
         </button>
       </header>
       {!groups && <p className="muted">No draft warnings.</p>}
-      {skipped.length > 0 && <ResidentWarnings people={skipped} title="Residents left unchanged" canFind={canFind} onFind={find} initiallyOpen />}
-      {historical.length > 0 && <ResidentWarnings people={historical} title="Historical cluster warnings" canFind={canFind} onFind={find} initiallyOpen={!skipped.length} />}
+      {skipped.length > 0 && <ResidentWarnings people={skipped} title="Residents left unchanged" canFind={canFind} onFind={find} />}
+      {historical.length > 0 && <ResidentWarnings people={historical} title="Historical cluster warnings" canFind={canFind} onFind={find} />}
       {overflows.length > 0 && <details>
         <summary>Postings over capacity <span className="muted">{overflows.length} {overflows.length === 1 ? 'posting' : 'postings'}</span></summary>
         <div className="draft-review-items">{overflows.map((group) => <div key={group.key}>
