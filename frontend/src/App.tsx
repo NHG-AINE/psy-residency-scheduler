@@ -161,7 +161,7 @@ function ResidentDetail({ resident, workbook, onHistoryWarnings, onFind }: {
   useLayoutEffect(() => {
     const details = detailsRef.current
     if (open && details?.open) return revealElement(details)
-  }, [open, tab])
+  }, [open])
   const requests = workbook.requests.filter((request) => request.posting_request?.trim() && linked(resident.source, request.matched_resident_source))
   return <details ref={detailsRef} name="resident-reviews" className="resident-detail"
     onToggle={({ currentTarget }) => setOpen(currentTarget.open)}>
@@ -185,7 +185,7 @@ function ResidentDetail({ resident, workbook, onHistoryWarnings, onFind }: {
             <div><dt>MCR</dt><dd>{show(resident.mcr)}</dd></div>
             <div><dt>Residency year</dt><dd>{show(resident.residency_year)}</dd></div>
             <div><dt>Intake</dt><dd>{show(resident.intake)}</dd></div>
-            <div><dt>Email</dt><dd>{show(resident.email)}</dd></div>
+            <div className="resident-email"><dt>Email</dt><dd>{show(resident.email)}</dd></div>
             <div><dt>MOM number</dt><dd>{show(resident.mom_number)}</dd></div>
           </dl>
           {resident.remarks && <p className="record-note">{resident.remarks}</p>}
