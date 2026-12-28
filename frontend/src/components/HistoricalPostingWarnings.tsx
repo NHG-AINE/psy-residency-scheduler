@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
-import { postingWarningCategories, type PostingWarning, type postingWarnings } from '../lib/posting-warnings'
+import { postingWarningCategories } from '../lib/posting-warnings'
+import type { PostingWarning, postingWarnings } from '../lib/posting-warnings'
 import type { Workbook } from '../lib/workbook'
 import ImportIssues, { IssueCategory, IssueChevron } from './ImportIssues'
 import SearchField from './SearchField'

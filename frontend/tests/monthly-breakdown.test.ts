@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { monthlyBreakdown } from '../src/lib/monthly-breakdown.ts'
 import type { Workbook, Resident } from '../src/lib/workbook.ts'
-import { draftPostings, type DraftSchedule } from '../src/lib/draft-schedule.ts'
+import { draftPostings } from '../src/lib/draft-schedule.ts'
+import type { DraftSchedule } from '../src/lib/draft-schedule.ts'
 import type { HistoryEntry } from '../src/lib/history-review.ts'
 
 test('recorded completion replaces unallocated display and counts and yields to a live draft', () => {

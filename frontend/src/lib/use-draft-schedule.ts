@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DEFAULT_SEARCH_SECONDS, MAX_SEARCH_SECONDS, canGenerateDraft, cancelDraft, checkDraftStatus, finishDraft, generateDraft, settleDraftAttempt, startDraft, validateDraftChange } from './draft-schedule'
 import type { DraftChange, DraftResult } from './draft-schedule'
 import { draftPhase } from './draft-timing'
-import { detachDraftRemarks, type SavedDraft, type WorkbookSession } from './workbook-session'
+import { detachDraftRemarks } from './workbook-session'
+import type { SavedDraft, WorkbookSession } from './workbook-session'
 import { movePostingRemarks, draftBaseline, pendingDraftLoa, undoMixedDraftStep, verifyDraftLoa } from './draft-edit-history'
 import { clearManualUndoRemarks, correctedWorkbook, describeManualEdit, emptyManualSchedule, manualRemarkChanges, recordManualEdit, recoverManualUndo, restoreManualRemarks, reviewScheduleChange, undoEarlierManualEdit, undoManualEdit } from './manual-schedule'
 import type { ManualChange, ManualReview, UploadedSwap } from './manual-schedule'
-import { postingRemarkKey, sameSource, type Source, type PostingRemarks, type Workbook } from './workbook'
+import { postingRemarkKey, sameSource } from './workbook'
+import type { Source, PostingRemarks, Workbook } from './workbook'
 
 const noRemarks: PostingRemarks = {}
 

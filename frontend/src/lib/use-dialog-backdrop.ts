@@ -1,4 +1,5 @@
-import { useRef, type MouseEvent, type PointerEvent } from 'react'
+import { useRef } from 'react'
+import type { MouseEvent, PointerEvent } from 'react'
 
 function onBackdrop(event: MouseEvent<HTMLDialogElement>) {
   if (event.target !== event.currentTarget) return false

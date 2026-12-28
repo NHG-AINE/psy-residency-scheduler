@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { scrollToPosition } from '../lib/scroll'
 
 type ScheduleRef = RefObject<HTMLDivElement | null>
