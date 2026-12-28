@@ -30,15 +30,26 @@ export function postingHistoryEntry(posting: Resident['postings'][number], entri
     }))
 }
 
-export function postingDisplay(block: PostingBlock, entries: HistoryEntry[] = [], catalogue?: CatalogueEntry[]): {
+type PostingDisplay = {
   label: string; catalogueSource?: Source; canonical: boolean; unresolvedDraft?: boolean; markers: string[]
+}
+
+export function postingDisplay(block: PostingBlock, entries?: HistoryEntry[], catalogue?: CatalogueEntry[]): PostingDisplay {
+  return resolvePostingBlock(block, entries, catalogue).display
+}
+
+export function resolvePostingBlock(block: PostingBlock, entries: HistoryEntry[] = [], catalogue?: CatalogueEntry[]): {
+  display: PostingDisplay; target?: CatalogueEntry
 } {
-  if (block[0].unresolvedDraft) return { label: 'Unresolved', canonical: false, unresolvedDraft: true, markers: [] as string[] }
+  if (block[0].unresolvedDraft) return { display: { label: 'Unresolved', canonical: false, unresolvedDraft: true, markers: [] } }
   const status = block[0].status
-  if (status === 'requirements_completed') return { label: 'Requirements completed', canonical: false, markers: [] as string[] }
+  if (status === 'requirements_completed') return { display: { label: 'Requirements completed', canonical: false, markers: [] } }
   const original = status === 'loa' ? 'LOA' : status === 'blank' ? 'Unallocated' : block[0].value || 'Unallocated'
-  if (block.every((posting) => posting.draft)) return { label: original, catalogueSource: block[0].draftSource, canonical: true, markers: block[0].draftCategory === 'elective' ? ['Elective'] : [] as string[] }
-  if (status !== 'posting') return { label: original, canonical: false, markers: [] as string[] }
+  if (block.every((posting) => posting.draft)) {
+    return { display: { label: original, catalogueSource: block[0].draftSource, canonical: true,
+      markers: block[0].draftCategory === 'elective' ? ['Elective'] : [] } }
+  }
+  if (status !== 'posting') return { display: { label: original, canonical: false, markers: [] } }
   const manualOffering = block.find(posting => posting.manual_offering)?.manual_offering ?? undefined
   const targets = block.map((posting) => {
     if (posting.manual_custom) return null
@@ -50,15 +61,15 @@ export function postingDisplay(block: PostingBlock, entries: HistoryEntry[] = []
   })
   const target = targets[0]
   if (!target || targets.some((candidate) => candidate?.key !== target.key || candidate.signature !== target.signature)) {
-    return { label: original, ...(manualOffering ? { catalogueSource: manualOffering } : {}), canonical: false, markers: [] as string[] }
+    return { display: { label: original, ...(manualOffering ? { catalogueSource: manualOffering } : {}), canonical: false, markers: [] } }
   }
   const markers = []
   if (target.category === 'elective') markers.push('Elective')
   if (/\bremediation\b/i.test(block[0].value || '')) markers.push('Remediation')
-  return { label: target.label, catalogueSource: target.source, canonical: true, markers }
+  return { display: { label: target.label, catalogueSource: target.source, canonical: true, markers }, target }
 }
 
-export function postingCategory(display: ReturnType<typeof postingDisplay>, status: Resident['postings'][number]['status']) {
+export function postingCategory(display: PostingDisplay, status: Resident['postings'][number]['status']) {
   if (display.unresolvedDraft) return 'unresolved'
   if (status === 'loa') return 'loa'
   if (status === 'blank') return 'unallocated'

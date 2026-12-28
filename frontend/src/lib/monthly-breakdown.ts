@@ -1,10 +1,9 @@
 import type { Workbook } from './workbook.ts'
 import { sameSource } from './workbook.ts'
-import { resolvedCatalogueTarget } from './history-review.ts'
 import type { CapacityOverflow, DraftSchedule } from './draft-schedule.ts'
 import type { HistoryEntry, RecordedCompletion } from './history-review.ts'
 import { draftPostings, draftResidentYear } from './draft-schedule.ts'
-import { postingCategory, postingDisplay, postingHistoryEntry } from './posting-blocks.ts'
+import { postingCategory, resolvePostingBlock } from './posting-blocks.ts'
 import type { PostingMatcher } from './schedule-filters.ts'
 
 type Counts = Record<string, number>
@@ -54,14 +53,13 @@ export function monthlyBreakdown(workbook: Workbook, draft: DraftSchedule | null
     const cohortYears = programmeYears(draftResidentYear(resident, draft))
     for (const posting of draftPostings(resident, draft, completions)) {
       if (!months.has(posting.month)) continue
-      const display = postingDisplay([posting], entries)
+      const { display, target: recordedTarget } = resolvePostingBlock([posting], entries)
       if (matchesPosting && !matchesPosting(display.label, posting.status, display.catalogueSource)) continue
       const displayCategory = postingCategory(display, posting.status)
       if (displayCategory === 'requirements_completed') continue
       const recognised = displayCategory === 'core' || displayCategory === 'elective'
-      const entry = recognised && !posting.draft ? postingHistoryEntry(posting, entries) : undefined
       const draftTarget = recognised && posting.draft ? planned?.months.find((month) => month.month === posting.month)?.target : null
-      const target = entry ? resolvedCatalogueTarget(entry.review) : draftTarget
+      const target = recordedTarget ?? draftTarget
       const targetYears = [...new Set(programmeYears(target?.residency_year))]
       const cohortMatches = targetYears.filter((candidate) => cohortYears.includes(candidate))
       const requirementYear = targetYears.length === 1 ? targetYears[0] : cohortMatches.length === 1 ? cohortMatches[0] : undefined
