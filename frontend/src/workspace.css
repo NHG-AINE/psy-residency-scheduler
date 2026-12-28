@@ -200,8 +200,8 @@
 }
 
 .workspace-main { padding: calc(var(--header-height) + 24px) var(--gutter) 36px; }
-:root:has(.issues-page) { scrollbar-gutter: stable both-edges; }
-.issues-page { max-width: 960px; margin-inline: auto; }
+:root:has(.reference-page) { scrollbar-gutter: stable both-edges; }
+.reference-page { max-width: 68rem; margin-inline: auto; }
 .issues-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 1.25rem; }
 .issues-header > .muted { margin-inline-start: auto; }
 .issue-panel + .issue-panel { margin-top: .75rem; }
@@ -212,7 +212,6 @@
 .workspace-main .year-range { font-size: 36px; margin-right: 10px; }
 .workspace-main .year-navigation { flex-wrap: wrap; }
 .workspace-main .year-navigation .muted { margin-left: 6px; }
-.workspace-main[aria-label="Residents"] > section { max-width: 68rem; margin-inline: auto; }
 .workspace-main .resident-directory .search-toolbar { padding-inline: 0; border-bottom: 0; }
 .resident-directory .search-field { max-width: 24rem; }
 .resident-count { margin-left: auto; padding-bottom: .625rem; color: var(--color-muted); font-size: 13px; }
