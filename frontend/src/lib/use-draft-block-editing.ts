@@ -5,7 +5,6 @@ import { draftContinuation, draftContinuationText, draftDropEdges, draftInsertio
 import type { DraftChange, DraftChangeIssue, DraftChangeResult, DraftInsertionSide, DraftSchedule } from './draft-schedule'
 import { reviewScheduleChange } from './manual-schedule'
 import type { ManualReview, UploadedSwap } from './manual-schedule'
-import type { ReviewStore } from './history-review'
 import type { DraftState } from './use-draft-schedule'
 import { sameSource } from './workbook'
 import type { Source, Workbook } from './workbook'
@@ -50,7 +49,7 @@ export function issuesForCell(issues: DraftChangeIssue[], source: Source, months
     && issue.affected.some((cell) => sameSource(cell.source, source) && months.includes(cell.month)))
 }
 
-export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, draft: DraftSchedule | null, disabled: boolean,
+export function useDraftBlockEditing(workbook: Workbook, draft: DraftSchedule | null, disabled: boolean,
   { getSavedResult, applyChange, savedResult, loaFailed, manual, saveManualChange }: Pick<DraftState, 'getSavedResult' | 'applyChange' | 'savedResult' | 'loaFailed' | 'manual' | 'saveManualChange'>) {
   const [editor, setEditor] = useState<DraftBlock | null>(null)
   const [move, setMove] = useState<{ from: DraftBlock; keyboard: boolean } | null>(null)
@@ -66,14 +65,14 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
   const [announcement, announce] = useState('')
   // Verification replaces the schedule but preserves the planner's last operation.
   const revision = draft && (savedResult?.undoChanges?.at(-1) ?? draft)
-  const [context, setContext] = useState({ workbook, store, revision, disabled })
+  const [context, setContext] = useState({ workbook, revision, disabled })
   const active = useRef<{ controller: AbortController; leave?: DraftLoa
     waiting?: [DraftChange, DraftCell[], ReleasedMove?]
     upload?: { change: UploadedSwap; result: ManualReview }
     prepared?: { previous: SavedDraft; next: SavedDraft; issues: DraftChangeIssue[] } } | null>(null)
-  if (context.workbook !== workbook || context.store !== store || context.revision !== revision || context.disabled !== disabled) {
+  if (context.workbook !== workbook || context.revision !== revision || context.disabled !== disabled) {
     if (move || released) announce('')
-    setContext({ workbook, store, revision, disabled })
+    setContext({ workbook, revision, disabled })
     setEditor(null); setMove(null); setDestination(null); setReleased(null); setReturning(null); setPreview(null); setChecking(false)
   }
 
@@ -90,7 +89,7 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
   useLayoutEffect(() => {
     active.current = null; moving.current = null; target.current = null
     return () => active.current?.controller.abort()
-  }, [workbook, store, revision, disabled])
+  }, [workbook, revision, disabled])
 
   useLayoutEffect(() => {
     const waiting = active.current?.waiting
@@ -184,15 +183,15 @@ export function useDraftBlockEditing(workbook: Workbook, store: ReviewStore, dra
       let result: DraftChangeResult
       try {
         if (uploaded) {
-          const verified = await reviewScheduleChange(workbook, store, manual.reviews[workbook.target_year] ?? null, change, signal)
+          const verified = await reviewScheduleChange(workbook, manual.reviews[workbook.target_year] ?? null, change, signal)
           result = verified
           if (verified.draft) operation.upload = { change, result: verified }
         } else {
           const original = draftBaseline(previous)
-          result = await validateDraftChange(workbook, store, draft!, change, signal, original)
+          result = await validateDraftChange(workbook, draft!, change, signal, original)
           if (!signal.aborted && active.current === operation && result.draft && draftSwapOutcome(result) !== 'blocked') {
             const next = await prepareDraftEdit(previous!, change, result.draft,
-              (base, step) => validateDraftChange(workbook, store, base, step, signal, original))
+              (base, step) => validateDraftChange(workbook, base, step, signal, original))
             operation.prepared = { previous: previous!, next, issues: result.issues }
           }
         }

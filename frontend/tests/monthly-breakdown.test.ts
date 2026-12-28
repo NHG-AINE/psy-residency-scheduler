@@ -85,7 +85,7 @@ test('R2 and R5 electives share one expandable group with separate posting rows 
   }
 })
 
-function resolved(person: Resident, year: string, requirementYear: string | null = null): HistoryEntry {
+function resolved(person: Resident, year: string): HistoryEntry {
   const months = person.postings.map(({ month, value }) => ({ month, value: value! }))
   const target = { key: 'clinic', signature: 'catalogue-content', category: 'core' as const,
     residency_year: year, label: 'TTSH Continuity Clinic', source: { sheet: 'Postings', row: 2 } }
@@ -94,7 +94,7 @@ function resolved(person: Resident, year: string, requirementYear: string | null
     recorded_year: person.residency_year, identity_safe: true, months, sources: person.postings.map(({ source }) => source),
     context: { mcr: person.mcr || '', name: person.name || '', recorded_year: person.residency_year || '', months },
     match: { status: 'matched', reasons: [], candidates: [] },
-    review: { status: requirementYear ? 'reviewed' : 'automatic_match', reasons: [], target, requirement_year: requirementYear },
+    review: { status: 'automatic_match', reasons: [], target, requirement_year: null },
   }
 }
 
@@ -119,13 +119,13 @@ test('R4 catch-up Continuity Clinic counts once in R3 at its institution in impo
   }
 })
 
-test('shared catalogue labels use a reviewed or unique eligible cohort year, with ambiguous rows unresolved', () => {
+test('shared catalogue labels use a unique eligible cohort year, with ambiguous rows unresolved', () => {
   const month = '2027-07'
-  const people = ['R4', 'R3,R4', 'R1,R3', 'R4'].map((residency_year, row) => ({ residency_year,
+  const people = ['R3', 'R3,R4', 'R1,R3', 'R4'].map((residency_year, row) => ({ residency_year,
     source: { sheet: 'Plan', row }, postings: [{ month, value: 'TTSH CC', status: 'posting', source: { sheet: 'Plan', row, column: 'B' } }],
   })) as Resident[]
   const workbook = { residents: people, months: [{ month }], postings: { core: [] } } as unknown as Workbook
-  const entries = people.map((person, index) => resolved(person, 'R1,R3', index === 0 ? 'R3' : null))
+  const entries = people.map(person => resolved(person, 'R1,R3'))
   const rows = (year?: string) => monthlyBreakdown(workbook, null, entries, year).map(({ label, counts }) => [label, counts[month]])
   assert.deepEqual(rows('R3'), [['Continuity Clinic', 2]])
   assert.deepEqual(rows('R1'), [['Unresolved', 1]])

@@ -111,7 +111,6 @@ test('large edited drafts omit only the warning baseline from the export form', 
 test('workbook preparation sends the advertised year and edited draft when available', async () => {
   const file = new File(['original workbook'], 'Programme.xlsx')
   const edited: DraftSchedule = { ...draft, status: 'edited', edit_baseline: { residents: [], capacity_overflows: [] } }
-  const store = { version: 1 as const, decisions: [] }
   const fetch = globalThis.fetch
   try {
     for (const current of [edited, null]) {
@@ -120,12 +119,11 @@ test('workbook preparation sends the advertised year and edited draft when avail
         const form = init?.body as FormData
         assert.equal(await (form.get('originalFile') as File).text(), 'original workbook')
         assert.equal(form.get('target_year'), '2028')
-        assert.deepEqual(JSON.parse(form.get('store') as string), store)
         if (current) assert.deepEqual(JSON.parse(form.get('draft') as string), { ...draft, status: 'edited' })
         else assert.equal(form.has('draft'), false)
         return new Response('prepared workbook')
       }
-      const result = await prepareNextWorkbook(file, 2028, store, current)
+      const result = await prepareNextWorkbook(file, 2028, current)
       assert.equal(await result.text(), 'prepared workbook')
     }
   } finally { globalThis.fetch = fetch }

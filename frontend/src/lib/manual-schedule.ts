@@ -2,7 +2,6 @@ import { apiFetch } from './auth.ts'
 import { monthRanges } from './draft-schedule.ts'
 import type { DraftChangeIssue, DraftEditOption, DraftInsertionSide, DraftSchedule } from './draft-schedule'
 import type { DraftUndoEntry } from './draft-edit-history.ts'
-import type { ReviewStore } from './history-review'
 import { monthLabel, postingRemarkKey, sameSource } from './workbook.ts'
 import type { PostingRemarks, Resident, Source, Workbook } from './workbook'
 
@@ -235,11 +234,11 @@ export function describeManualEdit(change: ManualChange | UploadedSwap, review: 
   return { name, detail: `${label} · ${dates}` }
 }
 
-export async function reviewScheduleChange(workbook: Workbook, store: ReviewStore, draft: DraftSchedule | null,
+export async function reviewScheduleChange(workbook: Workbook, draft: DraftSchedule | null,
   change: ManualChange | UploadedSwap | null, signal: AbortSignal): Promise<ManualReview> {
   const response = await apiFetch('/api/schedule/review-change', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ workbook, store, draft, change }),
+    body: JSON.stringify({ workbook, draft, change }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
   })
   const result = await response.json().catch(() => null)
@@ -260,7 +259,8 @@ export function correctedWorkbook(workbook: Workbook, corrections: ScheduleCorre
         if (!correction) return posting
         const column = months.find(month => month.month === posting.month)?.source.column
         return {
-          ...posting, value: correction.value, status: correction.value === null ? 'blank' as const
+          ...posting, value: correction.value, catalogue_match: correction.value === posting.value ? posting.catalogue_match : undefined,
+          status: correction.value === null ? 'blank' as const
             : correction.value === 'LOA' ? 'loa' as const : 'posting' as const,
           source: { sheet, row: resident.source.row!, column }, manual_offering: correction.offering, manual_custom: correction.custom,
         }

@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useState, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import Skeleton from './Skeleton'
 import { monthLabel, sameSource, sourceLabel } from '../lib/workbook'
 import type { Resident, Workbook } from '../lib/workbook'
-import { readReviewSnapshot, reasonLabel, reviewSnapshot, subscribeToReviews } from '../lib/history-review'
+import { reasonLabel } from '../lib/history-review'
 import { evaluateRequirements, visibleRequirements } from '../lib/requirement-ledger'
 import type { LedgerMonth, RequirementLedger, ResidentLedger, RequirementFilter, HistoricalNote } from '../lib/requirement-ledger'
 
@@ -38,7 +38,7 @@ export function HistoricalNotes({ notes = [] }: { notes?: HistoricalNote[] }) {
   </details>
 }
 
-export function RequirementContent({ ledger, cutoff, planningStart, onHistoryReview }: { ledger: ResidentLedger; cutoff: string; planningStart: string; onHistoryReview: () => void }) {
+export function RequirementContent({ ledger, cutoff, planningStart, onHistoryReview }: { ledger: ResidentLedger; cutoff: string; planningStart: string; onHistoryReview?: () => void }) {
   const [filter, setFilter] = useState<RequirementFilter>('all')
   const requirements = visibleRequirements(ledger, filter)
   const completedRoute = ledger.r1_routes.find((route) => route.evidence_status === 'supported')
@@ -80,37 +80,34 @@ export function RequirementContent({ ledger, cutoff, planningStart, onHistoryRev
       {ledger.mixed_progress?.map((block) => <p className="record-note" key={block.start}>
         {block.label} &middot; {block.months} of 6 months completed. Core and elective credit is awarded when the block is complete.
       </p>)}
-      {pending.length > 0 && <div className="requirements-pending"><h4>Pending records ({pending.length} months)</h4><button type="button" className="button button-secondary" onClick={onHistoryReview}>Open History review</button><details className="requirement-detail"><summary>Show pending records</summary><Evidence months={pending} /></details></div>}
+      {pending.length > 0 && <div className="requirements-pending"><h4>Pending records ({pending.length} months)</h4>{onHistoryReview && <button type="button" className="button button-secondary" onClick={onHistoryReview}>Open historical posting warnings</button>}<details className="requirement-detail"><summary>Show pending records</summary><Evidence months={pending} /></details></div>}
     </>}
   </section>
 }
 
-export default function ResidentRequirements({ resident, workbook, onHistoryReview }: { resident: Resident; workbook: Workbook; onHistoryReview: () => void }) {
+export default function ResidentRequirements({ resident, workbook, onHistoryWarnings }: { resident: Resident; workbook: Workbook; onHistoryWarnings?: () => void }) {
   const [attempt, setAttempt] = useState(0)
-  const raw = useSyncExternalStore(subscribeToReviews, reviewSnapshot, () => null)
   const [result, setResult] = useState<{
-    workbook: Workbook; attempt: number; raw: typeof raw; data?: RequirementLedger; error?: string
+    workbook: Workbook; attempt: number; data?: RequirementLedger; error?: string
   }>()
   useEffect(() => {
     const controller = new AbortController()
     void (async () => {
       try {
-        const saved = readReviewSnapshot(raw)
-        if (saved.error) throw new Error(saved.error)
-        const data = await evaluateRequirements(workbook, saved.store, controller.signal)
-        if (!controller.signal.aborted) setResult({ workbook, attempt, raw, data })
+        const data = await evaluateRequirements(workbook, controller.signal)
+        if (!controller.signal.aborted) setResult({ workbook, attempt, data })
       } catch (problem) {
-        if (!controller.signal.aborted) setResult({ workbook, attempt, raw, error: problem instanceof Error ? problem.message : 'Requirements could not be loaded.' })
+        if (!controller.signal.aborted) setResult({ workbook, attempt, error: problem instanceof Error ? problem.message : 'Requirements could not be loaded.' })
       }
     })()
     return () => controller.abort()
-  }, [workbook, attempt, raw])
-  const { data, error } = result?.workbook === workbook && result.attempt === attempt && result.raw === raw ? result : {}
+  }, [workbook, attempt])
+  const { data, error } = result?.workbook === workbook && result.attempt === attempt ? result : {}
   const selected = data?.residents.find((person) => sameSource(person.source, resident.source))
   return <div aria-busy={!data && !error}>
     {error ? <div role="alert"><p>{error}</p><button type="button" className="button button-secondary" onClick={() => setAttempt((value) => value + 1)}>Retry requirements</button></div>
       : !data ? <><span role="status" className="sr-only">Loading requirements</span><Skeleton variant="requirements" /></>
-      : selected ? <RequirementContent ledger={selected} cutoff={data.cutoff} planningStart={data.planning_start} onHistoryReview={onHistoryReview} />
+      : selected ? <RequirementContent ledger={selected} cutoff={data.cutoff} planningStart={data.planning_start} onHistoryReview={onHistoryWarnings} />
       : <p className="empty-note">This resident is not present in the selected planning-year ledger. Re-import the workbook.</p>}
   </div>
 }

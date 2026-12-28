@@ -90,20 +90,14 @@ test('Catalogue keeps elective and remediation markers separate from the exact c
   entry.review.target!.category = 'elective'
   assert.deepEqual(postingDisplay(block, 'catalogue', [entry]), { label: 'SITE Department', catalogueSource: { sheet: 'Reference', row: 2 }, canonical: true, markers: ['Elective', 'Remediation'] })
   assert.equal(block[0].value, 'Legacy wording( eLeCtIvE ) (Remediation)')
-  for (const status of ['label_confirmed', 'reviewed']) {
-    entry.review.status = status
-    assert.equal(postingDisplay(block, 'catalogue', [entry]).label, 'SITE Department')
-  }
 })
 
-test('Unresolved, stale/conflicting, partial or inconsistent resolutions preserve the original label', () => {
+test('Unresolved, partial or inconsistent resolutions preserve the original label', () => {
   const block = [posting('2027-07', 'Original wording', 'G'), posting('2027-08', 'Original wording', 'H')]
-  for (const status of ['unreviewed', 'needs_review']) {
-    assert.deepEqual(postingDisplay(block, 'catalogue', [resolved(block, status)]), { label: 'Original wording', canonical: false, markers: [] })
-  }
+  assert.deepEqual(postingDisplay(block, 'catalogue', [resolved(block, 'unreviewed')]), { label: 'Original wording', canonical: false, markers: [] })
   assert.equal(postingDisplay(block, 'catalogue', []).canonical, false)
   assert.equal(postingDisplay(block, 'catalogue', [resolved(block.slice(0, 1))]).canonical, false)
-  assert.equal(postingDisplay(block, 'catalogue', [resolved(block.slice(0, 1)), resolved(block.slice(1), 'reviewed', 'Other exact target')]).canonical, false)
+  assert.equal(postingDisplay(block, 'catalogue', [resolved(block.slice(0, 1)), resolved(block.slice(1), 'automatic_match', 'Other exact target')]).canonical, false)
   const unrelated = resolved(structuredClone(block))
   unrelated.sources.forEach((source) => { source.row += 1 })
   assert.equal(postingDisplay(block, 'catalogue', [unrelated]).canonical, false)
@@ -123,11 +117,11 @@ test('LOA and blank display are unchanged in both modes, even with a supplied ca
 
 test('elective styling metadata comes from a resolved catalogue category and stays out of Original mode', () => {
   const block = [posting('2027-07', 'Legacy wording', 'G')]
-  const entry = resolved(block, 'label_confirmed')
+  const entry = resolved(block)
   entry.review.target!.category = 'elective'
   assert.deepEqual(postingDisplay(block, 'catalogue', [entry]).markers, ['Elective'])
   assert.deepEqual(postingDisplay(block, 'original', [entry]).markers, [])
-  entry.review.status = 'needs_review'
+  entry.review.status = 'unreviewed'
   assert.deepEqual(postingDisplay(block, 'catalogue', [entry]).markers, [])
   block[0].value = 'Unresolved wording (Elective)'
   assert.deepEqual(postingDisplay(block, 'catalogue', []).markers, [])
@@ -140,7 +134,7 @@ test('Catalogue classifies resolved core/elective, unresolved, LOA and unallocat
   assert.equal(postingCategory(postingDisplay(block, 'catalogue', [entry]), 'posting'), 'core')
   entry.review.target!.category = 'elective'
   assert.equal(postingCategory(postingDisplay(block, 'catalogue', [entry]), 'posting'), 'elective')
-  entry.review.status = 'needs_review'
+  entry.review.status = 'unreviewed'
   const unresolved = postingDisplay(block, 'catalogue', [entry])
   assert.equal(postingCategory(unresolved, 'posting'), 'unresolved')
   assert.equal(postingCategory(unresolved, 'loa'), 'loa')

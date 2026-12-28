@@ -8,14 +8,12 @@ import type { WorkbookSession } from '../src/lib/workbook-session.ts'
 import type { DraftChange, DraftChangeIssue, DraftSchedule } from '../src/lib/draft-schedule.ts'
 import { draftPostings, filterRequestResidents, requestTotals, settleDraftAttempt, validateDraftChange } from '../src/lib/draft-schedule.ts'
 import type { Resident } from '../src/lib/workbook.ts'
-import { reviewSignature } from '../src/lib/history-review.ts'
-import type { ReviewStore } from '../src/lib/history-review.ts'
 
 function session(): WorkbookSession {
   return { version: 1, file: new File(['workbook bytes'], 'test.xlsx', { lastModified: 123 }), fileName: 'test.xlsx', lastModified: 123,
     workbook: { target_year: 2026, available_years: [{ year: 2026, sheet: 'Old' }, { year: 2027, sheet: 'Latest' }], target_sheet: 'Old',
       months: [], residents: [], histories: [], requests: [], warnings: [], postings: { core: [], rows: [] } },
-    draft: { year: 2027, elapsedSeconds: 121, reviewSignature: '[]', data: {
+    draft: { year: 2027, elapsedSeconds: 121, data: {
       status: 'feasible', cutoff: '2027-06', residents: [], blockers: [],
       optimisation_stages: [{ priority: 'initial_feasibility', status: 'feasible', wall_time_seconds: .25 }],
     } } }
@@ -411,13 +409,12 @@ test('after reopening an older edited draft, only a missing-baseline response se
     payloads.push(JSON.parse(String(request.body)))
     return payloads.length === 2 ? Response.json(baselineRequired, { status: 422 }) : Response.json(result)
   })
-  const store = { version: 1 as const, decisions: [] }
   const signal = new AbortController().signal
   const original = draftBaseline(reopened)
-  assert.deepEqual(await validateDraftChange(saved.workbook, store, reopened.data, swapB, signal, original), result)
+  assert.deepEqual(await validateDraftChange(saved.workbook, reopened.data, swapB, signal, original), result)
   assert.equal(fetch.mock.callCount(), 1)
   assert.equal(payloads[0].baseline_residents, undefined)
-  assert.deepEqual(await validateDraftChange(saved.workbook, store, reopened.data, swapB, signal, original), result)
+  assert.deepEqual(await validateDraftChange(saved.workbook, reopened.data, swapB, signal, original), result)
   assert.equal(fetch.mock.callCount(), 3)
   assert.equal(payloads[1].baseline_residents, undefined)
   assert.deepEqual(payloads[2].baseline_residents, generated.data.residents.map(({ source, route, months, carryforward }) => ({
@@ -1000,14 +997,4 @@ test('recovers R1 Medicine boundaries from undo history after a saved swap and l
   assert.deepEqual(parseSession({ ...saved, draft: { ...saved.draft, undo: [] } })?.draft?.data, later)
   const malformed = { ...swapped, residents: [null, { ...split, months: [null] }] }
   assert.deepEqual(parseSession({ ...saved, draft: { ...saved.draft, undo: [original, malformed] } })?.draft?.data, later)
-})
-
-test('review signatures ignore equivalent ordering but change with actual decisions', () => {
-  const first = { kind: 'alias', context: { label: 'Old label', recorded_year: 'R2', category: 'core' },
-    target: { key: 'target', signature: 'catalogue' } } as const
-  const second = { ...first, context: { ...first.context, label: 'Another label' } }
-  const store = { version: 1, decisions: [first, second] } as ReviewStore
-  assert.equal(reviewSignature(store), reviewSignature({ ...store, decisions: [second, first] }))
-  assert.notEqual(reviewSignature(store), reviewSignature({ ...store, decisions: [first] }))
-  assert.notEqual(reviewSignature(store), reviewSignature({ ...store, decisions: [{ ...first, target: { ...first.target, signature: 'changed' } }, second] }))
 })

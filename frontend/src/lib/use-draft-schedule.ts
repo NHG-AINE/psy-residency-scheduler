@@ -3,7 +3,6 @@ import { DEFAULT_SEARCH_SECONDS, MAX_SEARCH_SECONDS, canGenerateDraft, cancelDra
 import type { DraftChange, DraftResult } from './draft-schedule'
 import { draftPhase } from './draft-timing'
 import { detachDraftRemarks, type SavedDraft, type WorkbookSession } from './workbook-session'
-import { readReviewStore, reviewSignature, REVIEW_CHANGED, STORAGE_KEY, type ReviewStore } from './history-review'
 import { movePostingRemarks, draftBaseline, pendingDraftLoa, undoMixedDraftStep, verifyDraftLoa } from './draft-edit-history'
 import { clearManualUndoRemarks, correctedWorkbook, describeManualEdit, emptyManualSchedule, manualRemarkChanges, recordManualEdit, recoverManualUndo, restoreManualRemarks, reviewScheduleChange, undoEarlierManualEdit, undoManualEdit } from './manual-schedule'
 import type { ManualChange, ManualReview, UploadedSwap } from './manual-schedule'
@@ -39,6 +38,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const resultRef = useRef(result)
+  const legacyDraft = useRef<{ draft: SavedDraft; legacyDraftRemarks: PostingRemarks } | null>(null)
   const updateResult = useCallback((value: DraftResult) => { resultRef.current = value; setResult(value) }, [])
   const [cancelling, setCancelling] = useState(false)
   const [cancelled, setCancelled] = useState(false)
@@ -47,7 +47,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
   const [finishing, setFinishing] = useState(false)
   const active = useRef<{
     token: Promise<string>; controller: AbortController; cancelled: boolean; invalidated: boolean
-    ready: boolean; finishing: boolean; reviewSignature: string | null
+    ready: boolean; finishing: boolean
   } | null>(null)
   const cancelGeneration = useCallback(async () => {
     const operation = active.current
@@ -82,6 +82,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
     }
   }
   const discard = useCallback((reason = '', incoming?: PostingRemarks) => {
+    legacyDraft.current = null
     if (active.current) {
       active.current.invalidated = true
       active.current.controller.abort()
@@ -94,42 +95,28 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
     updateResult({ saved: null, failure: null, remarks: incoming ?? remarks })
     setOriginYear(null); setError(''); setNotice(reason ? reason + recovery : '')
   }, [cancelGeneration, updateResult, workbook])
-  useEffect(() => {
-    const changed = (event: Event) => {
-      if (event instanceof StorageEvent && event.key !== STORAGE_KEY && event.key !== null) return
-      const prior = active.current?.reviewSignature ?? resultRef.current.saved?.reviewSignature
-      if (prior === undefined || prior === null) return
-      try {
-        const saved = readReviewStore(window.localStorage)
-        if (saved.error || reviewSignature(saved.store) !== prior) discard('Review decisions changed. The previous draft was cleared; generate a new draft.')
-      } catch { discard('Review decisions could not be checked. The previous draft was cleared; check browser storage before generating again.') }
-    }
-    window.addEventListener('storage', changed)
-    window.addEventListener(REVIEW_CHANGED, changed)
-    return () => {
-      window.removeEventListener('storage', changed)
-      window.removeEventListener(REVIEW_CHANGED, changed)
-    }
-  }, [discard])
   useEffect(() => () => { void cancelGeneration() }, [cancelGeneration])
-  const restore = useCallback(({ draft, remarks = {}, workbook: original, manual: restoredManual }: WorkbookSession) => {
+  const restore = useCallback(({ draft, remarks = {}, legacyDraftRemarks, workbook: original, manual: restoredManual }: WorkbookSession) => {
     updateManual(restoredManual ?? emptyManualSchedule)
+    legacyDraft.current = null
     if (draft) {
-      try {
-        const reviews = readReviewStore(window.localStorage)
-        if (!reviews.error && reviewSignature(reviews.store) === draft.reviewSignature) {
-          updateResult({ saved: draft, failure: null, remarks })
-          setOriginYear(draft.year)
-          return
-        }
-      } catch { /* Browser storage can be unavailable. Restore the workbook without the unchecked draft. */ }
-      const detached = detachDraftRemarks(original, draft, remarks)
-      remarks = detached.remarks
-      setNotice('Review decisions changed or could not be checked. The saved workbook was restored without its draft.' + detached.recovery)
+      // Drafts saved before automatic-only matching may embed superseded posting decisions.
+      const { reviewSignature, ...saved } = draft
+      if (reviewSignature === undefined || reviewSignature === '[]') {
+        updateResult({ saved, failure: null, remarks })
+        setOriginYear(draft.year)
+        return
+      }
+      legacyDraft.current = { draft, legacyDraftRemarks: legacyDraftRemarks ?? remarks }
+      const detached = detachDraftRemarks(original, draft, legacyDraft.current.legacyDraftRemarks)
+      if (!legacyDraftRemarks) remarks = detached.remarks
+      setNotice('The previous draft used manual historical posting decisions. It remains saved until you replace it with a new draft.' +
+        detached.recovery.replace('before refreshing or generating a draft', 'before replacing the draft'))
     }
     updateResult({ saved: null, failure: null, remarks })
   }, [updateResult])
   const getSavedResult = useCallback(() => resultRef.current.saved, [])
+  const getLegacyDraft = useCallback(() => legacyDraft.current, [])
   const getRemarks = useCallback(() => resultRef.current.remarks ?? noRemarks, [])
   const saveRemarks = (source: Source, updates: Record<string, string>) => {
     if (!source.sheet) return
@@ -197,7 +184,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
     return true
   }
 
-  async function undoEarlierManualChange(index: number, store: ReviewStore, signal: AbortSignal) {
+  async function undoEarlierManualChange(index: number, signal: AbortSignal) {
     if (!workbook?.target_sheet || active.current) return false
     const previous = manualRef.current
     const remarks = getRemarks()
@@ -205,7 +192,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
     const restored = await undoEarlierManualEdit(history, workbook.target_year, workbook.target_sheet, index, remarks,
       (base, change) => {
         signal.throwIfAborted()
-        return reviewScheduleChange(correctedWorkbook(workbook, base.corrections), store,
+        return reviewScheduleChange(correctedWorkbook(workbook, base.corrections),
           base.reviews[workbook.target_year] ?? null, change, signal)
       })
     if (!restored || signal.aborted || active.current || previous !== manualRef.current || remarks !== getRemarks()) return false
@@ -214,13 +201,13 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
     return true
   }
 
-  async function undoEarlierDraftChange(previous: SavedDraft, index: number, store: ReviewStore, signal: AbortSignal) {
+  async function undoEarlierDraftChange(previous: SavedDraft, index: number, signal: AbortSignal) {
     if (!editedWorkbook || active.current || previous !== getSavedResult()) return false
     const remarks = getRemarks()
     const restored = await undoMixedDraftStep(previous, index, remarks, (base, change) => {
       signal.throwIfAborted()
-      return 'action' in change ? reviewScheduleChange(editedWorkbook, store, base, change, signal)
-        : validateDraftChange(editedWorkbook, store, base, change, signal, draftBaseline(previous))
+      return 'action' in change ? reviewScheduleChange(editedWorkbook, base, change, signal)
+        : validateDraftChange(editedWorkbook, base, change, signal, draftBaseline(previous))
     })
     if (!restored || signal.aborted || active.current || previous !== getSavedResult() || remarks !== getRemarks()) return false
     updateResult({ ...resultRef.current, ...restored })
@@ -238,9 +225,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
     const controller = new AbortController()
     void (async () => {
       try {
-        const { store, error } = readReviewStore(window.localStorage)
-        if (error || reviewSignature(store) !== saved.reviewSignature) throw new Error(REVIEW_CHANGED)
-        const { draft } = await validateDraftChange(workbook, store, base, head, controller.signal, draftBaseline(saved))
+        const { draft } = await validateDraftChange(workbook, base, head, controller.signal, draftBaseline(saved))
         if (!draft) throw new Error('LOA could not be verified')
         const current = getSavedResult()
         const next = verifyDraftLoa(current, head, draft)
@@ -255,23 +240,21 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
     if (!workbook || !editedWorkbook || !canGenerate || importing || active.current || searchLimit.invalid) return
     const operation = {
       token: startDraft(), controller: new AbortController(), cancelled: false, invalidated: false,
-      ready: false, finishing: false, reviewSignature: null as string | null,
+      ready: false, finishing: false,
     }
     active.current = operation
     const start = performance.now()
     setOriginYear(workbook.target_year)
     setStartedAt(start)
     setPhase(draftPhase().active)
-    setBusy(true); setCancelled(false); updateResult({ ...resultRef.current, failure: null }); setError(''); setNotice('')
+    setBusy(true); setCancelled(false); updateResult({ ...resultRef.current, failure: null }); setError('')
+    if (!legacyDraft.current) setNotice('')
     let statusTimeout: ReturnType<typeof setTimeout> | undefined
     try {
-      const saved = readReviewStore(window.localStorage)
-      if (saved.error) throw new Error(saved.error)
-      operation.reviewSignature = reviewSignature(saved.store)
       const token = await operation.token
       if (operation.cancelled || operation.invalidated) return
       const signal = operation.controller.signal
-      const request = generateDraft(editedWorkbook, saved.store, signal, token, searchSeconds)
+      const request = generateDraft(editedWorkbook, signal, token, searchSeconds)
       async function pollStatus() {
         const status = await checkDraftStatus(token, signal).catch(() => null)
         if (signal.aborted || active.current !== operation) return
@@ -285,8 +268,12 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
       void pollStatus()
       const data = await request
       const elapsedSeconds = Math.floor((performance.now() - start) / 1000)
-      const settled = settleDraftAttempt(resultRef.current, { year: workbook.target_year, data, elapsedSeconds, reviewSignature: operation.reviewSignature }, operation, workbook.target_sheet)
-      if (settled.saved?.data === data) updateManual(clearManualUndoRemarks(manualRef.current, workbook.target_year))
+      const settled = settleDraftAttempt(resultRef.current, { year: workbook.target_year, data, elapsedSeconds }, operation, workbook.target_sheet)
+      if (settled.saved?.data === data) {
+        legacyDraft.current = null
+        setNotice('')
+        updateManual(clearManualUndoRemarks(manualRef.current, workbook.target_year))
+      }
       updateResult(settled)
     } catch (problem) {
       if (!operation.cancelled && !operation.invalidated) setError(problem instanceof Error ? problem.message : 'Draft generation failed. Retry.')
@@ -304,7 +291,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
   const visible = canGenerate && result.saved?.year === workbook?.target_year ? result.saved : null
   const onOriginYear = canGenerate && originYear === selectedYear
   const canUndo = visible ? !!visible.undo?.length : !!workbook && !!manual.undo?.[workbook.target_year]?.length
-  return { manual, editedWorkbook, getManual, saveManualChange, undoManualChange, undoEarlierManualChange, undoEarlierDraftChange, remarks: result.remarks ?? {}, getRemarks, saveRemarks, savedResult: result.saved, getSavedResult, restore, notice, searchLimit, draft: visible?.data ?? null, busy: busy && onOriginYear, pending: busy, cancelling: cancelling && onOriginYear, ready: ready && onOriginYear, phase, finishing: finishing && onOriginYear, error: onOriginYear ? error : '', failedAttempt: onOriginYear ? result.failure : null, canGenerate, generate, discard, cancelGeneration, finishGeneration, startedAt: onOriginYear ? startedAt : null, applyChange, canUndo,
+  return { manual, editedWorkbook, getManual, saveManualChange, undoManualChange, undoEarlierManualChange, undoEarlierDraftChange, remarks: result.remarks ?? {}, getRemarks, saveRemarks, savedResult: result.saved, getSavedResult, getLegacyDraft, restore, notice, searchLimit, draft: visible?.data ?? null, busy: busy && onOriginYear, pending: busy, cancelling: cancelling && onOriginYear, ready: ready && onOriginYear, phase, finishing: finishing && onOriginYear, error: onOriginYear ? error : '', failedAttempt: onOriginYear ? result.failure : null, canGenerate, generate, discard, cancelGeneration, finishGeneration, startedAt: onOriginYear ? startedAt : null, applyChange, canUndo,
     loaFailed, retryingLoa: retryStatus === 'retrying',
     retryLoa: () => { if (head) setLoaRetry({ change: head, status: 'retrying' }) },
     cancelled: cancelled && onOriginYear, elapsedSeconds: visible?.elapsedSeconds ?? null }

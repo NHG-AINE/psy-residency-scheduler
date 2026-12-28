@@ -5,7 +5,7 @@ import { groupPostings, postingDisplay } from './posting-blocks.ts'
 import type { PostingMatcher } from './schedule-filters.ts'
 import { monthlyBreakdown } from './monthly-breakdown.ts'
 import type { PostingRemarks, Workbook } from './workbook'
-import type { HistoryReview, ReviewStore } from './history-review'
+import type { HistoryReview } from './history-review'
 
 async function requestExport(path: string, form: FormData, signal?: AbortSignal) {
   let response: Response
@@ -66,9 +66,8 @@ export async function exportCurrentWorkbook(file: File, workbook: Workbook, draf
   return { blob: await response.blob(), retainedResidents: retained }
 }
 
-export async function prepareNextWorkbook(file: File, targetYear: number, store: ReviewStore, draft: DraftSchedule | null, signal?: AbortSignal, remarks?: PostingRemarks, corrections?: ScheduleCorrections) {
+export async function prepareNextWorkbook(file: File, targetYear: number, draft: DraftSchedule | null, signal?: AbortSignal, remarks?: PostingRemarks, corrections?: ScheduleCorrections) {
   const form = exportForm(file, targetYear, draft, remarks, corrections)
-  form.append('store', JSON.stringify(store))
   const response = await requestExport('/api/export/prepare-next-year', form, signal)
   return response.blob()
 }
