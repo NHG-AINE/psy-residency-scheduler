@@ -9,7 +9,7 @@ import type { PostingMatcher } from './schedule-filters.ts'
 
 type Counts = Record<string, number>
 export type BreakdownGroup = { key: string; label: string; counts: Counts; institutions: {
-  label: string; counts: Counts; allCounts: Counts; overflows: CapacityOverflow[]
+  label: string; counts: Counts; overflows: CapacityOverflow[]
 }[] }
 
 const programmeYears = (value?: string | null): string[] => value?.toUpperCase().match(/\bR[1-5]\b/g) || []
@@ -31,7 +31,7 @@ export function monthlyBreakdown(workbook: Workbook, draft: DraftSchedule | null
     const rowLabel = groupedElective ? label : institution
     let site = group.institutions.find((item) => item.label === rowLabel)
     if (!site) {
-      site = { label: rowLabel, counts: {}, allCounts: {}, overflows: [] }
+      site = { label: rowLabel, counts: {}, overflows: [] }
       group.institutions.push(site)
     }
     return { group, site }
@@ -54,7 +54,7 @@ export function monthlyBreakdown(workbook: Workbook, draft: DraftSchedule | null
     const cohortYears = programmeYears(draftResidentYear(resident, draft))
     for (const posting of draftPostings(resident, draft, completions)) {
       if (!months.has(posting.month)) continue
-      const display = postingDisplay([posting], 'catalogue', entries)
+      const display = postingDisplay([posting], entries)
       if (matchesPosting && !matchesPosting(display.label, posting.status, display.catalogueSource)) continue
       const displayCategory = postingCategory(display, posting.status)
       if (displayCategory === 'requirements_completed') continue
@@ -70,7 +70,6 @@ export function monthlyBreakdown(workbook: Workbook, draft: DraftSchedule | null
       const category = recognised && !requirementYear && !legacyDraft ? 'unresolved' : displayCategory
       if (category === 'core' || category === 'elective') {
         const { group, site } = siteFor(display.label, category)
-        increment(site.allCounts, posting.month)
         if (!year || (requirementYear || cohortYears[0]) === year) {
           increment(group.counts, posting.month); increment(site.counts, posting.month)
           for (const overflow of draft?.capacity_overflows || []) {

@@ -43,7 +43,7 @@ export async function exportCurrentWorkbook(file: File, workbook: Workbook, draf
   const hidden = filter?.hide ? filter.workbook.residents.flatMap(resident =>
     groupPostings(draftPostings(resident, filter.draft, filter.labels.completed_months),
       remarks?.[filter.workbook.target_sheet ?? '']).flatMap(block => {
-      const display = postingDisplay(block, 'catalogue', filter.labels.entries)
+      const display = postingDisplay(block, filter.labels.entries)
       return filter.matchesPosting(display.label, block[0].status, display.catalogueSource)
         ? [] : block.map(({ month }) => `${resident.source.row}:${month}`)
     })) : undefined

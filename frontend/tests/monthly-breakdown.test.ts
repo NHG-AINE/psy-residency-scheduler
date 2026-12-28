@@ -26,7 +26,7 @@ test('recorded completion replaces unallocated display and counts and yields to 
   assert.equal(person.postings[2].status, 'blank')
 })
 
-test('breakdown uses draft overlays, posting requirement years for mixed-year residents, zero sites and full-cohort capacity counts', () => {
+test('breakdown uses draft overlays and posting requirement years for mixed-year residents and keeps sites with zero assignments', () => {
   const people = ['R1', 'R1,R2', 'R2'].map((residency_year, row) => ({
     residency_year, source: { sheet: 'Plan', row }, postings: [
       { month: '2027-07', value: 'old label', status: 'posting', source: { sheet: 'Plan', row, column: 'B' } },
@@ -45,7 +45,7 @@ test('breakdown uses draft overlays, posting requirement years for mixed-year re
   const rows = monthlyBreakdown(workbook, draft, [], 'R1')
   const core = rows.find((row) => row.label === 'Inpatient Psychiatry')!
   assert.equal(core.counts['2027-07'], 2)
-  assert.equal(core.institutions[0].allCounts['2027-07'], 2)
+  assert.equal(core.institutions[0].counts['2027-07'], 2)
   assert.deepEqual(core.institutions[0].overflows, [])
   assert.deepEqual(core.institutions[1].counts, {})
   assert.equal(rows.find((row) => row.label === 'LOA')!.counts['2027-08'], 1)
@@ -169,7 +169,6 @@ test('capacity warnings use exact requirement identity and retain full names acr
   const r1 = monthlyBreakdown(workbook, draft, [], 'R1')[0].institutions
   assert.deepEqual(r1.map((site) => site.label), ['IMH', 'TTSH'])
   assert.equal(r1[0].counts['2027-07'], 2)
-  assert.equal(r1[0].allCounts['2027-07'], 3)
   assert.deepEqual(r1[0].overflows, [overflow])
   assert.deepEqual(r1[0].overflows[0].residents.map((person) => person.name), ['Person 0', 'Person 1'])
   assert.deepEqual(monthlyBreakdown(workbook, draft, [], 'R5'), [])
@@ -177,5 +176,8 @@ test('capacity warnings use exact requirement identity and retain full names acr
   assert.deepEqual(r4.map((site) => site.label), ['IMH', 'NUH', 'SGH'])
   assert.equal(r4[0].counts['2027-07'], 1)
   assert.deepEqual(r4[0].overflows, [])
+  const allYears = monthlyBreakdown(workbook, draft, [])[0]
+  assert.equal(allYears.counts['2027-07'], 4)
+  assert.equal(allYears.institutions.find((site) => site.label === 'IMH')?.counts['2027-07'], 3)
   assert.equal(draft.capacity_overflows!.length, 1) // Summary stays independent of selected cohort/search.
 })

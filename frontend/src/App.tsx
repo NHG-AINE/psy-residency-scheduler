@@ -755,7 +755,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
         const blocks = groupPostings(draftPostings(resident, draft, resolution?.completed_months), remarks)
         function uploadMonths(): MoveMonth[] {
           return blocks.flatMap(block => {
-            const display = postingDisplay(block, 'catalogue', resolution?.entries, resolution?.catalogue)
+            const display = postingDisplay(block, resolution?.entries, resolution?.catalogue)
             return block.map(month => ({ month: month.month, status: month.status, label: display.label,
               block_start: month.status === 'loa' ? undefined : block[0].month, displayCategory: postingCategory(display, month.status) }))
           })
@@ -781,7 +781,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
           <td aria-hidden="true" />
           {blocks.map((block) => {
             const status = block[0].status
-            const display = postingDisplay(block, 'catalogue', resolution?.entries, resolution?.catalogue)
+            const display = postingDisplay(block, resolution?.entries, resolution?.catalogue)
             const value = display.label
             const match = matchesPosting?.(value, status, display.catalogueSource)
             if (hideNonmatching && match === false) return <td key={block[0].month} data-posting-month={block[0].month}

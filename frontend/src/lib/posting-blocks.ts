@@ -22,9 +22,6 @@ export function groupPostings(postings: Resident['postings'], remarks?: Record<s
   return blocks
 }
 
-export type PostingLabelMode = 'original' | 'catalogue'
-export const DEFAULT_POSTING_LABEL_MODE: PostingLabelMode = 'catalogue'
-
 export function postingHistoryEntry(posting: Resident['postings'][number], entries: HistoryEntry[]) {
   return entries.find((candidate) => candidate.months.some((month, index) => {
       const source = candidate.sources[index]
@@ -33,7 +30,7 @@ export function postingHistoryEntry(posting: Resident['postings'][number], entri
     }))
 }
 
-export function postingDisplay(block: PostingBlock, mode: PostingLabelMode = DEFAULT_POSTING_LABEL_MODE, entries: HistoryEntry[] = [], catalogue?: CatalogueEntry[]): {
+export function postingDisplay(block: PostingBlock, entries: HistoryEntry[] = [], catalogue?: CatalogueEntry[]): {
   label: string; catalogueSource?: Source; canonical: boolean; unresolvedDraft?: boolean; markers: string[]
 } {
   if (block[0].unresolvedDraft) return { label: 'Unresolved', canonical: false, unresolvedDraft: true, markers: [] as string[] }
@@ -41,7 +38,7 @@ export function postingDisplay(block: PostingBlock, mode: PostingLabelMode = DEF
   if (status === 'requirements_completed') return { label: 'Requirements completed', canonical: false, markers: [] as string[] }
   const original = status === 'loa' ? 'LOA' : status === 'blank' ? 'Unallocated' : block[0].value || 'Unallocated'
   if (block.every((posting) => posting.draft)) return { label: original, catalogueSource: block[0].draftSource, canonical: true, markers: block[0].draftCategory === 'elective' ? ['Elective'] : [] as string[] }
-  if (mode === 'original' || status !== 'posting') return { label: original, canonical: false, markers: [] as string[] }
+  if (status !== 'posting') return { label: original, canonical: false, markers: [] as string[] }
   const manualOffering = block.find(posting => posting.manual_offering)?.manual_offering ?? undefined
   const targets = block.map((posting) => {
     if (posting.manual_custom) return null

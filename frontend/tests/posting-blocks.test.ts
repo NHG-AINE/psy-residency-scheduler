@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Resident } from '../src/lib/workbook.ts'
 import type { HistoryEntry } from '../src/lib/history-review.ts'
-import { DEFAULT_POSTING_LABEL_MODE, groupPostings, postingCategory, postingDisplay } from '../src/lib/posting-blocks.ts'
+import { groupPostings, postingCategory, postingDisplay } from '../src/lib/posting-blocks.ts'
 
 const posting = (month: string, value: string | null, column: string, status: Resident['postings'][number]['status'] = 'posting') => ({ month, value, status, source: { sheet: 'Fictional schedule', row: 7, column } })
 
@@ -61,25 +61,22 @@ test('keeps the edited posting and its filter source while an old label review i
   const cell = posting('2027-07', 'SITE New posting', 'G')
   const stale = resolved([cell], 'automatic_match', 'SITE Old posting')
   const offering = { sheet: 'Reference', row: 5 }
-  const display = postingDisplay([{ ...cell, manual_offering: offering }], 'catalogue', [stale])
+  const display = postingDisplay([{ ...cell, manual_offering: offering }], [stale])
   assert.equal(display.label, 'SITE New posting')
   assert.deepEqual(display.catalogueSource, offering)
   const catalogue = { ...stale.review.target!, source: offering, label: 'SITE New posting', category: 'elective' as const }
-  const refreshed = postingDisplay([{ ...cell, manual_offering: offering }], 'catalogue', [stale], [catalogue])
+  const refreshed = postingDisplay([{ ...cell, manual_offering: offering }], [stale], [catalogue])
   assert.equal(postingCategory(refreshed, 'posting'), 'elective')
-  assert.equal(postingDisplay([{ ...cell, manual_custom: true }], 'catalogue', [stale]).label, 'SITE New posting')
+  assert.equal(postingDisplay([{ ...cell, manual_custom: true }], [stale]).label, 'SITE New posting')
 })
 
-test('Catalogue is the default; Original remains available without changing raw block boundaries', () => {
+test('catalogue labels preserve raw values and block boundaries', () => {
   const postings = [posting('2027-07', '  site  department ', 'G'), posting('2027-08', '  site  department ', 'H'), posting('2027-09', 'SITE DEPARTMENT', 'I')]
   const original = structuredClone(postings)
   const blocks = groupPostings(postings)
   const entries = blocks.map((block) => resolved(block))
-  assert.equal(DEFAULT_POSTING_LABEL_MODE, 'catalogue')
-  assert.deepEqual(postingDisplay(blocks[0], undefined, entries), { label: 'SITE Department', catalogueSource: { sheet: 'Reference', row: 2 }, canonical: true, markers: [] })
+  assert.deepEqual(postingDisplay(blocks[0], entries), { label: 'SITE Department', catalogueSource: { sheet: 'Reference', row: 2 }, canonical: true, markers: [] })
   assert.equal(postingDisplay(blocks[0]).label, '  site  department ')
-  assert.equal(postingDisplay(blocks[0], 'original', entries).label, '  site  department ')
-  assert.deepEqual(postingDisplay(blocks[0], 'catalogue', entries), { label: 'SITE Department', catalogueSource: { sheet: 'Reference', row: 2 }, canonical: true, markers: [] })
   assert.deepEqual(blocks.map((block) => block.length), [2, 1])
   assert.deepEqual(postings, original)
 })
@@ -88,54 +85,51 @@ test('Catalogue keeps elective and remediation markers separate from the exact c
   const block = [posting('2027-07', 'Legacy wording( eLeCtIvE ) (Remediation)', 'G')]
   const entry = resolved(block, 'credit_review_required')
   entry.review.target!.category = 'elective'
-  assert.deepEqual(postingDisplay(block, 'catalogue', [entry]), { label: 'SITE Department', catalogueSource: { sheet: 'Reference', row: 2 }, canonical: true, markers: ['Elective', 'Remediation'] })
+  assert.deepEqual(postingDisplay(block, [entry]), { label: 'SITE Department', catalogueSource: { sheet: 'Reference', row: 2 }, canonical: true, markers: ['Elective', 'Remediation'] })
   assert.equal(block[0].value, 'Legacy wording( eLeCtIvE ) (Remediation)')
 })
 
 test('Unresolved, partial or inconsistent resolutions preserve the original label', () => {
   const block = [posting('2027-07', 'Original wording', 'G'), posting('2027-08', 'Original wording', 'H')]
-  assert.deepEqual(postingDisplay(block, 'catalogue', [resolved(block, 'unreviewed')]), { label: 'Original wording', canonical: false, markers: [] })
-  assert.equal(postingDisplay(block, 'catalogue', []).canonical, false)
-  assert.equal(postingDisplay(block, 'catalogue', [resolved(block.slice(0, 1))]).canonical, false)
-  assert.equal(postingDisplay(block, 'catalogue', [resolved(block.slice(0, 1)), resolved(block.slice(1), 'automatic_match', 'Other exact target')]).canonical, false)
+  assert.deepEqual(postingDisplay(block, [resolved(block, 'unreviewed')]), { label: 'Original wording', canonical: false, markers: [] })
+  assert.equal(postingDisplay(block, []).canonical, false)
+  assert.equal(postingDisplay(block, [resolved(block.slice(0, 1))]).canonical, false)
+  assert.equal(postingDisplay(block, [resolved(block.slice(0, 1)), resolved(block.slice(1), 'automatic_match', 'Other exact target')]).canonical, false)
   const unrelated = resolved(structuredClone(block))
   unrelated.sources.forEach((source) => { source.row += 1 })
-  assert.equal(postingDisplay(block, 'catalogue', [unrelated]).canonical, false)
+  assert.equal(postingDisplay(block, [unrelated]).canonical, false)
 })
 
-test('LOA and blank display are unchanged in both modes, even with a supplied catalogue resolution', () => {
+test('LOA and blank display use their status labels with a supplied catalogue resolution', () => {
   for (const [status, value, expected] of [['loa', ' loa ', 'LOA'], ['blank', null, 'Unallocated']] as const) {
     const block = [posting('2027-07', value, 'G', status)]
-    for (const mode of ['original', 'catalogue'] as const) {
-      assert.deepEqual(postingDisplay(block, mode, [resolved(block)]), { label: expected, canonical: false, markers: [] })
-    }
+    assert.deepEqual(postingDisplay(block, [resolved(block)]), { label: expected, canonical: false, markers: [] })
     assert.equal(block[0].value, value)
     assert.equal(block[0].status, status)
   }
 })
 
 
-test('elective styling metadata comes from a resolved catalogue category and stays out of Original mode', () => {
+test('elective styling metadata comes from a resolved catalogue category', () => {
   const block = [posting('2027-07', 'Legacy wording', 'G')]
   const entry = resolved(block)
   entry.review.target!.category = 'elective'
-  assert.deepEqual(postingDisplay(block, 'catalogue', [entry]).markers, ['Elective'])
-  assert.deepEqual(postingDisplay(block, 'original', [entry]).markers, [])
+  assert.deepEqual(postingDisplay(block, [entry]).markers, ['Elective'])
   entry.review.status = 'unreviewed'
-  assert.deepEqual(postingDisplay(block, 'catalogue', [entry]).markers, [])
+  assert.deepEqual(postingDisplay(block, [entry]).markers, [])
   block[0].value = 'Unresolved wording (Elective)'
-  assert.deepEqual(postingDisplay(block, 'catalogue', []).markers, [])
+  assert.deepEqual(postingDisplay(block, []).markers, [])
 })
 
 
 test('Catalogue classifies resolved core/elective, unresolved, LOA and unallocated independently of wording', () => {
   const block = [posting('2027-07', 'Original wording', 'G')]
   const entry = resolved(block)
-  assert.equal(postingCategory(postingDisplay(block, 'catalogue', [entry]), 'posting'), 'core')
+  assert.equal(postingCategory(postingDisplay(block, [entry]), 'posting'), 'core')
   entry.review.target!.category = 'elective'
-  assert.equal(postingCategory(postingDisplay(block, 'catalogue', [entry]), 'posting'), 'elective')
+  assert.equal(postingCategory(postingDisplay(block, [entry]), 'posting'), 'elective')
   entry.review.status = 'unreviewed'
-  const unresolved = postingDisplay(block, 'catalogue', [entry])
+  const unresolved = postingDisplay(block, [entry])
   assert.equal(postingCategory(unresolved, 'posting'), 'unresolved')
   assert.equal(postingCategory(unresolved, 'loa'), 'loa')
   assert.equal(postingCategory(unresolved, 'blank'), 'unallocated')
