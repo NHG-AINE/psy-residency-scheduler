@@ -206,11 +206,11 @@ function IssueBadge({ count }: { count: number }) {
   return count > 0 ? <span className="badge issue-badge issue-badge-warning">{count}</span> : null
 }
 
-function ReviewPage({ active, children }: { active: boolean; children: ReactNode }) {
+function ReviewPage({ active, directory, children }: { active: boolean; directory: boolean; children: ReactNode }) {
   const [visited, setVisited] = useState(false)
   if (!visited && !active) return null
   if (!visited) setVisited(true)
-  return <Activity mode={active ? 'visible' : 'hidden'}><div className="workspace-panel">{children}</div></Activity>
+  return <Activity mode={active ? 'visible' : 'hidden'}><div className={directory ? 'resident-directory' : 'workspace-panel'}>{children}</div></Activity>
 }
 
 function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, draft, onFind }: {
@@ -234,6 +234,8 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
   const labels = { met: 'Met', not_met: 'Not met', pending: 'Pending' }
   const levels = [...new Set(workbook.residents.map(person => person.residency_year).filter(Boolean))].sort()
   const selected = (requestsPage ? outcomes.length > 0 : levels.includes(filter)) ? filter : ''
+  const residents = requestsPage ? [] : workbook.residents.filter(resident =>
+    (!selected || resident.residency_year === selected) && matchesResident(query, resident.name, resident.mcr))
   const toolbar = <div className="search-toolbar">
     {yearPicker}
     <SearchField id={view + '-search'} label="Search residents" placeholder="Name or MCR number" value={query} onChange={setQuery} />
@@ -245,7 +247,8 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
       {levels.map(level => <option key={level}>{level}</option>)}
     </select></label>}
     {(query || selected) && <button className="clear-filters" type="button" onClick={() => { setQuery(''); setFilter('') }}>Clear filters</button>}
-    <p className="sheet-label">Source: {workbook.target_sheet}</p>
+    {requestsPage && <p className="sheet-label">Source: {workbook.target_sheet}</p>}
+    {!requestsPage && <p className="resident-count" role="status">{residents.length} {residents.length === 1 ? 'resident' : 'residents'}</p>}
   </div>
   if (requestsPage) {
     const matching = workbook.requests.filter(request => request.posting_request?.trim() && matchesResident(query, request.name, request.mcr))
@@ -272,12 +275,10 @@ function Review({ workbook, view, yearPicker, onHistoryReview, historyResident, 
       </table></div> : <p className="empty-note">No requests match these filters.</p>}
     </>
   }
-  const residents = workbook.residents.filter(resident =>
-    (!selected || resident.residency_year === selected) && matchesResident(query, resident.name, resident.mcr))
   return <>{toolbar}
-    {residents.length ? <div className="resident-list">{residents.map(resident =>
+    {residents.length ? <div className="workspace-panel">{residents.map(resident =>
       <ResidentDetail key={JSON.stringify(resident.source)} resident={resident} workbook={workbook} onFind={onFind} onHistoryReview={() => onHistoryReview(resident)} />
-    )}</div> : <p className="empty-note">{workbook.residents.length ? 'No residents match these filters.' : 'No resident rows were found for this planning year.'}</p>}
+    )}</div> : <p className="workspace-panel empty-note">{workbook.residents.length ? 'No residents match these filters.' : 'No resident rows were found for this planning year.'}</p>}
   </>
 }
 
@@ -1414,7 +1415,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           filters={filters} matchesPosting={matchesPosting} emptyState={emptyState}
         /> : busy && <><span className="sr-only" role="status">Loading workbook data</span><Skeleton /></>}
         {workbook && views.filter(item => item !== 'Schedule' && item !== 'Workbook').map(item =>
-          <ReviewPage key={item} active={!busy && view === item}>
+          <ReviewPage key={item} active={!busy && view === item} directory={item === 'Residents'}>
             <Review workbook={editedWorkbook ?? workbook} view={item} onFind={findInSchedule}
               yearPicker={<label>Planning year<select value={year ?? ''} disabled={busy} onChange={event => selectYear(Number(event.target.value))}>{years.map(value => <option key={value} value={value}>Jul {value} - Jun {value + 1}</option>)}</select></label>}
               onHistoryReview={resident => {

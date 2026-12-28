@@ -214,6 +214,10 @@
 .resident-views a { display: grid; place-items: center; min-height: 40px; padding-inline: 12px; border-radius: 999px; font-size: 13px; }
 .resident-views a[aria-current] { background: var(--color-primary); color: white; }
 .resident-views a:not([aria-current]):hover { background: var(--color-hairline); }
+.workspace-main[aria-label="Residents"] > section { max-width: 68rem; margin-inline: auto; }
+.workspace-main .resident-directory .search-toolbar { padding-inline: 0; border-bottom: 0; }
+.resident-directory .search-field { max-width: 24rem; }
+.resident-count { margin-left: auto; padding-bottom: .625rem; color: var(--color-muted); font-size: 13px; }
 .workspace-main .search-toolbar { gap: 16px; padding: 16px 20px; border-bottom: 1px solid var(--color-hairline); }
 .workspace-main .search-toolbar :is(input[type=search], select) { font-size: 13px; margin-top: 5px; border-color: var(--color-hairline-strong); }
 .workspace-main .search-field { max-width: 320px; }
