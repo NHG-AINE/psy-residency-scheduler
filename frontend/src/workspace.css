@@ -255,7 +255,8 @@
 .requests-table .request-status { margin-bottom: 0; }
 .requests-table .request-status.not_met { color: #9f352e; }
 .requests-table .request-period-inline { display: none; }
-.request-resident-link { padding-block: .25rem; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.request-resident-link { padding-block: .25rem; text-align: left; text-underline-offset: 2px; cursor: pointer; }
+.request-resident-link:is(:hover, :focus-visible) { text-decoration: underline; }
 .request-row-toggle { display: flex; align-items: center; gap: .375rem; min-height: 44px; text-align: left; cursor: pointer; }
 .request-row-toggle:hover { text-decoration: underline; }
 .request-row-toggle[aria-expanded="true"] .issue-chevron { transform: rotate(180deg); }
