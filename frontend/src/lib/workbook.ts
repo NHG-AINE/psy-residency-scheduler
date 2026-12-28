@@ -106,6 +106,10 @@ export function sourceLabel(source: Source): string {
 
 const monthFormatter = new Intl.DateTimeFormat('en-SG', { month: 'short', year: '2-digit', timeZone: 'UTC' })
 
+export function monthIndex(month: string): number {
+  return Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7))
+}
+
 export function monthLabel(month: string): string {
   return monthFormatter.format(new Date(`${month}-01T00:00:00Z`))
 }

@@ -1,9 +1,9 @@
-import { postingRemarkKey, sameSource, type Resident, type Source } from './workbook.ts'
+import { monthIndex, postingRemarkKey, sameSource } from './workbook.ts'
+import type { Resident, Source } from './workbook.ts'
 import type { CatalogueEntry, HistoryEntry } from './history-review.ts'
 import { resolvedCatalogueTarget } from './history-review.ts'
 
 export type PostingBlock = Resident['postings']
-const monthIndex = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7))
 
 export function groupPostings(postings: Resident['postings'], remarks?: Record<string, string>, valueMode: 'posting' | 'all' = 'posting'): PostingBlock[] {
   const blocks: PostingBlock[] = []

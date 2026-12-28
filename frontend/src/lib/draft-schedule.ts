@@ -1,5 +1,5 @@
 import { apiFetch } from './auth.ts'
-import { sameSource, sourceLabel, monthLabel } from './workbook.ts'
+import { monthIndex, monthLabel, sameSource, sourceLabel } from './workbook.ts'
 import type { PostingRemarks, Resident, Source, Workbook } from './workbook.ts'
 import { reasonLabel, resolvedCatalogueTarget } from './history-review.ts'
 import { postingHistoryEntry } from './posting-blocks.ts'
@@ -227,6 +227,12 @@ export function requestSummary(resident: Resident, draft: DraftSchedule | null) 
 }
 
 export type RequestStatus = RequestOutcome['status']
+
+export const requestStatusLabels: Record<RequestStatus, string> = {
+  met: 'Met',
+  not_met: 'Not met',
+  pending: 'Pending',
+}
 
 export function requestTotals(draft: DraftSchedule | null) {
   const counts = { met: 0, not_met: 0, pending: 0 }
@@ -478,7 +484,6 @@ export function groupedDraftWarnings(reasons: DraftSchedule['blockers']) {
 
 export function groupedCapacityRows(rows: CapacityRow[]) {
   const groups = new Map<string, { key: string; label: string; source: Source; periods: { start: string; end: string; assigned: number; max: number }[] }>()
-  const ordinal = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7))
   for (const row of [...rows].sort((a, b) => a.month.localeCompare(b.month))) {
     const key = JSON.stringify([row.requirement_id, row.residency_year, row.category, row.institution, row.label, row.source.sheet, row.source.row, row.source.column])
     let group = groups.get(key)
@@ -487,7 +492,7 @@ export function groupedCapacityRows(rows: CapacityRow[]) {
       groups.set(key, group)
     }
     const last = group.periods.at(-1)
-    if (last && ordinal(row.month) === ordinal(last.end) + 1 && last.assigned === row.assigned && last.max === row.max) last.end = row.month
+    if (last && monthIndex(row.month) === monthIndex(last.end) + 1 && last.assigned === row.assigned && last.max === row.max) last.end = row.month
     else group.periods.push({ start: row.month, end: row.month, assigned: row.assigned, max: row.max })
   }
   return [...groups.values()].sort((a, b) => a.label.localeCompare(b.label))
@@ -496,10 +501,9 @@ export function groupedCapacityRows(rows: CapacityRow[]) {
 export function monthRanges(months: string[], formatRange = (start: string, end: string) => start === end
   ? monthLabel(start) : `${monthLabel(start)} \u2013 ${monthLabel(end)}`) {
   const ranges: string[][] = []
-  const ordinal = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7))
   for (const month of [...new Set(months)].sort()) {
     const last = ranges.at(-1)
-    if (last && ordinal(month) === ordinal(last.at(-1)!) + 1) last.push(month)
+    if (last && monthIndex(month) === monthIndex(last.at(-1)!) + 1) last.push(month)
     else ranges.push([month])
   }
   return ranges.map((range) => formatRange(range[0], range.at(-1)!)).join(', ')

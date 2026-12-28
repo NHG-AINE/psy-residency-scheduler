@@ -1,11 +1,12 @@
-import { Fragment, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { filterRequestRows, isUsableDraft, type DraftSchedule } from '../lib/draft-schedule'
-import { sameSource, sourceLabel, type Source, type Workbook } from '../lib/workbook'
+import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { filterRequestRows, isUsableDraft, requestStatusLabels } from '../lib/draft-schedule'
+import type { DraftSchedule } from '../lib/draft-schedule'
+import { sameSource, sourceLabel } from '../lib/workbook'
+import type { Source, Workbook } from '../lib/workbook'
 import { IssueChevron } from './ImportIssues'
 import { RequestOutcomeDetails } from './RequestDetails'
 import SearchField from './SearchField'
-
-const labels = { met: 'Met', not_met: 'Not met', pending: 'Pending' }
 
 function RequestRemarks({ text }: { text: string }) {
   const id = useId()
@@ -55,7 +56,7 @@ export default function RequestsTable({ workbook, draft, yearPicker, onFind }: {
       <SearchField id="Requests-search" label="Search requests" placeholder="Name, MCR or posting" value={query} onChange={setQuery} />
       {outcomes.length > 0 && <label>Request outcome<select value={selected} onChange={event => setFilter(event.target.value)}>
         <option value="">All outcomes</option>
-        {Object.entries(labels).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+        {Object.entries(requestStatusLabels).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
       </select></label>}
       {(query || selected) && <button className="clear-filters" type="button" onClick={() => { setQuery(''); setFilter('') }}>Clear filters</button>}
       <p className="resident-count" role="status">{requests.length} {requests.length === 1 ? 'request' : 'requests'}</p>
@@ -73,7 +74,7 @@ export default function RequestsTable({ workbook, draft, yearPicker, onFind }: {
         const expandable = !!(remarks || alternativeSelected !== undefined || outcome?.reason || outcome?.assigned?.length
           || (outcome?.status === 'not_met' && outcome.capacity?.length))
         const outcomeLabel = outcome && (outcome.alternatives && outcome.status !== 'met'
-          ? `Group ${labels[outcome.status].toLowerCase()}` : labels[outcome.status])
+          ? `Group ${requestStatusLabels[outcome.status].toLowerCase()}` : requestStatusLabels[outcome.status])
         const outcomeText = outcome ? <span className={`request-status ${outcome.status}`}>{outcomeLabel}</span>
           : <span className="muted"><span aria-hidden="true">—</span><span className="sr-only">{hasDraft ? 'No draft outcome' : 'No remarks'}</span></span>
         return <Fragment key={key}>
