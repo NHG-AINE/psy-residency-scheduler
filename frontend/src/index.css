@@ -243,10 +243,10 @@
 .requirement-evidence > li { margin-bottom: 16px; }
 .requirement-evidence strong, .requirement-evidence span, .requirement-evidence small { display: block; }
 .requirement-evidence div { margin-top: 8px; overflow-wrap: anywhere; }
-.requirements-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin: 20px 0 16px; }
-.requirements-toolbar h3 { margin: 0; }
-.requirements-toolbar label { min-width: 150px; }
-.requirements-table .requirement-missing > th, .requirements-table .requirement-missing > td { background: #fff1dc; color: #0c0a09; }
+.requirements-toolbar { margin: 20px 0 16px; }
+.requirements-toolbar label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.requirements-toolbar select { height: 32px; min-height: 0; margin-top: 0; padding: 0 8px; font-size: 13px; }
+.requirements-table .requirement-missing { background: #fff1dc; color: #0c0a09; }
 .requirements-pending { margin-top: 24px; }
 
 .historical-notes { margin-bottom: 16px; }

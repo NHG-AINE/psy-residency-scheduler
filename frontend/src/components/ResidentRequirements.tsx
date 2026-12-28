@@ -4,7 +4,7 @@ import { monthLabel, sameSource, sourceLabel } from '../lib/workbook'
 import type { Resident, Workbook } from '../lib/workbook'
 import { reasonLabel } from '../lib/history-review'
 import { evaluateRequirements, visibleRequirements } from '../lib/requirement-ledger'
-import type { LedgerMonth, RequirementLedger, ResidentLedger, RequirementFilter, HistoricalNote } from '../lib/requirement-ledger'
+import type { LedgerMonth, Requirement, RequirementLedger, ResidentLedger, RequirementFilter, HistoricalNote } from '../lib/requirement-ledger'
 
 const explanation: Record<string, string> = {
   unsafe_identity: 'Resident identity needs review in Issues. No history has been allocated.',
@@ -41,42 +41,52 @@ export function HistoricalNotes({ notes = [] }: { notes?: HistoricalNote[] }) {
 export function RequirementContent({ ledger, cutoff, planningStart, onHistoryReview }: { ledger: ResidentLedger; cutoff: string; planningStart: string; onHistoryReview?: () => void }) {
   const [filter, setFilter] = useState<RequirementFilter>('all')
   const requirements = visibleRequirements(ledger, filter)
+  const byYear = new Map<string, Requirement[]>()
+  for (const requirement of requirements) {
+    const year = requirement.requirement_year
+    const group = byYear.get(year)
+    if (group) group.push(requirement)
+    else byYear.set(year, [requirement])
+  }
   const completedRoute = ledger.r1_routes.find((route) => route.evidence_status === 'supported')
   const commonIds = ledger.r1_routes[0]?.requirement_ids.filter((id) => ledger.r1_routes.every((route) => route.requirement_ids.includes(id))) || []
   const pending = ledger.months.filter((month) => month.status === 'pending')
   const planningYear = Number(planningStart.slice(0, 4))
   return <section className="resident-requirements" aria-label="Requirements">
-    <div className="requirements-toolbar"><h3>Months through {dateLabel(cutoff)} - Planning {planningYear}/{String(planningYear + 1).slice(-2)}</h3>
-      <label>Show requirements<select value={filter} onChange={(event) => setFilter(event.target.value as RequirementFilter)}><option value="all">All</option><option value="completed">Completed</option><option value="missing">Missing</option></select></label>
+    <div className="requirements-toolbar">
+      <label>Show<select aria-label="Show requirements" value={filter} onChange={(event) => setFilter(event.target.value as RequirementFilter)}><option value="all">All</option><option value="completed">Completed</option><option value="missing">Missing</option></select></label>
     </div>
     <HistoricalNotes key={JSON.stringify(ledger.source)} notes={ledger.historical_notes} />
     {ledger.warnings.map((warning) => <p className="record-note" key={warning}>{explain(warning)}</p>)}
     {!ledger.identity_safe ? <p className="empty-note">Requirements cannot be allocated safely until identity issues are resolved.</p> : <>
       {!ledger.months.length && <p className="muted">No safely matched history before this planning period.</p>}
-      <div className="table-scroll requirements-table"><table><caption className="sr-only">Scheduled requirement progress through the cutoff, in months</caption>
-        <thead><tr><th scope="col">R-year</th><th scope="col">Requirement</th><th scope="col">Institution</th><th scope="col">Department</th><th scope="col">Required</th><th scope="col">Counted</th><th scope="col">Remaining</th></tr></thead>
-        <tbody>{requirements.map((requirement) => {
-          const placements = requirement.placements?.length ? requirement.placements : [null]
-          const rowSpan = placements.length > 1 ? placements.length : undefined
-          return <Fragment key={requirement.requirement_id}>
-            {placements.map((placement, index) => <tr key={index} className={requirement.evidence_status !== 'supported' ? 'requirement-missing' : undefined}>
-              {index === 0 && <>
-                <td rowSpan={rowSpan}>{requirement.requirement_year}</td>
-                <th rowSpan={rowSpan} scope="row">{requirement.posting}
-                  {!completedRoute && requirement.requirement_year === 'R1' && !commonIds.includes(requirement.requirement_id) && <small>{requirement.requirement_id === 'r1.medicine_neurology' ? 'Alternative: combined route' : 'Alternative: separate route'}</small>}
-                </th>
-              </>}
-              <td>{placement?.institution || '—'}</td>
-              <td>{placement?.department || '—'}</td>
-              {index === 0 && <>
-                <td rowSpan={rowSpan}>{requirement.required_months}</td>
-                <td rowSpan={rowSpan}>{requirement.expected_months}</td>
-                <td rowSpan={rowSpan}>{requirement.remaining_months}</td>
-              </>}
-            </tr>)}
-          </Fragment>
-        })}{!requirements.length && <tr><td colSpan={7}>No {filter === 'all' ? '' : filter + ' '}requirements to show.</td></tr>}</tbody>
-      </table></div>
+      {byYear.size ? <div className="resident-year-groups">
+        {[...byYear].sort(([a], [b]) => a.localeCompare(b)).map(([year, group]) => <details key={year} className="resident-year-group disclosure-panel">
+          <summary>{year}</summary>
+          <div className="table-scroll requirements-table"><table>
+            <caption className="sr-only">{year} scheduled requirement progress in months through {dateLabel(cutoff)} for planning year {planningYear}/{String(planningYear + 1).slice(-2)}</caption>
+            <thead><tr><th scope="col">Requirement</th><th scope="col">Institution</th><th scope="col">Department</th><th scope="col">Required</th><th scope="col">Counted</th><th scope="col">Remaining</th></tr></thead>
+            <tbody>{group.map((requirement) => {
+              const placements = requirement.placements?.length ? requirement.placements : [null]
+              const rowSpan = placements.length > 1 ? placements.length : undefined
+              return <Fragment key={requirement.requirement_id}>
+                {placements.map((placement, index) => <tr key={index}>
+                  {index === 0 && <th rowSpan={rowSpan} scope="row">{requirement.posting}
+                    {!completedRoute && year === 'R1' && !commonIds.includes(requirement.requirement_id) && <small>{requirement.requirement_id === 'r1.medicine_neurology' ? 'Alternative: combined route' : 'Alternative: separate route'}</small>}
+                  </th>}
+                  <td>{placement?.institution || '—'}</td>
+                  <td>{placement?.department || '—'}</td>
+                  {index === 0 && <>
+                    <td rowSpan={rowSpan}>{requirement.required_months}</td>
+                    <td rowSpan={rowSpan}>{requirement.expected_months}</td>
+                    <td rowSpan={rowSpan} className={requirement.evidence_status !== 'supported' ? 'requirement-missing' : undefined}>{requirement.remaining_months}</td>
+                  </>}
+                </tr>)}
+              </Fragment>
+            })}</tbody>
+          </table></div>
+        </details>)}
+      </div> : <p className="muted">No {filter === 'all' ? '' : filter + ' '}requirements to show.</p>}
       {ledger.mixed_progress?.map((block) => <p className="record-note" key={block.start}>
         {block.label} &middot; {block.months} of 6 months completed. Core and elective credit is awarded when the block is complete.
       </p>)}
