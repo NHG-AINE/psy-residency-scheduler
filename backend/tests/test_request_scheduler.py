@@ -342,7 +342,6 @@ class RequestSchedulerTests(unittest.TestCase):
         self.assertFalse(continuation["fresh_duration"])
 
     def test_same_site_allocation_counts_a_visit_equally_for_six_or_three_plus_three(self):
-        from unittest.mock import patch
         from rules import r5_rules
         original = r5_rules.prepare_routes
         scores = []

@@ -1,7 +1,6 @@
 from copy import deepcopy
 import unittest
 
-from programme_requirements import PROGRAMME_REQUIREMENTS
 from tests.catalogue_fixtures import INSTITUTIONS
 from scheduler import draft_schedule
 from tests.test_r2_rules import r2_book

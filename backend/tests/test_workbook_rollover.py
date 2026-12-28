@@ -10,8 +10,6 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.workbook.defined_name import DefinedName
 
-from history_review import evaluate_review
-from requirement_ledger import build_requirement_ledger
 from workbook_export import export_workbook
 from workbook_import import WorkbookError, parse_workbook, posting_catalogue
 from workbook_rollover import prepare_next_workbook
