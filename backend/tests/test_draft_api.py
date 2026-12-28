@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from tests.auth_client import authenticated_client
 from ortools.sat.python import cp_model
-from tests.test_r1_solver import r1_book
+from tests.schedule_fixtures import r1_book
 
 
 class DraftApiTests(unittest.TestCase):
@@ -77,8 +77,6 @@ class DraftApiTests(unittest.TestCase):
             response = client.post("/api/draft", json={"workbook": {}})
             self.assertEqual(response.status_code, 422)
             self.assertIn("Re-import", response.json()["detail"])
-
-
 
 
 class DraftCancellationTests(unittest.TestCase):

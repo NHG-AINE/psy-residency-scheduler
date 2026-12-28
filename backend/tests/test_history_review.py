@@ -3,26 +3,7 @@ from copy import deepcopy
 from tests.auth_client import authenticated_client
 from history_review import evaluate_review
 from workbook_import import parse_workbook
-from tests.test_workbook_import import workbook_bytes
-
-
-def workbook():
-    def resident(name, mcr, row, months):
-        return {"name": name, "mcr": mcr, "residency_year": "R3", "match_status": "matched",
-                "source": {"sheet": "Earlier", "row": row},
-                "postings": [{"month": month, "value": value, "status": "posting" if value else "blank",
-                              "source": {"sheet": "Earlier", "row": row, "column": chr(70 + i)}}
-                             for i, (month, value) in enumerate(months)]}
-    return {"histories": [{"residents": [resident("Alex Example", "M001", 3, [
-        ("2025-05", "Old department (Elective)"), ("2025-06", "Old department (Elective)")])]},
-        {"residents": [resident("Alex Example", " m001 ", 7, [("2025-07", "Old department (Elective)"),
-            ("2025-08", None), ("2025-09", "Old department (Elective)")])]}],
-        "issues": [], "postings": {"core": [{"posting": "SITE Department", "residency_year": "R2",
-            "duration_months": "3", "remarks": None, "source": {"sheet": "Reference", "row": 3}}],
-        "electives": [{"institution": "SITE", "elective": "Department", "residency_year": "R2",
-            "remarks": [], "source": {"sheet": "Reference", "row": 4, "column": "A"}},
-            {"institution": "OTHER", "elective": "Other Department", "residency_year": "R5",
-             "remarks": [], "source": {"sheet": "Reference", "row": 5, "column": "B"}}]}}
+from tests.workbook_fixtures import history_review_workbook, workbook_bytes
 
 
 evaluate = evaluate_review
@@ -30,7 +11,7 @@ evaluate = evaluate_review
 
 class HistoryReviewTests(unittest.TestCase):
     def clear_workbook(self):
-        book = workbook()
+        book = history_review_workbook()
         book["histories"] = book["histories"][:1]
         resident = book["histories"][0]["residents"][0]
         resident["residency_year"] = "R1"
@@ -268,7 +249,7 @@ class HistoryReviewTests(unittest.TestCase):
         self.assertEqual(book, original)
 
     def test_exact_elective_marker_is_informational_for_automatic_matching(self):
-        book = workbook()
+        book = history_review_workbook()
         book["histories"] = book["histories"][:1]
         resident = book["histories"][0]["residents"][0]
         resident["residency_year"] = "R2"
@@ -310,7 +291,7 @@ class HistoryReviewTests(unittest.TestCase):
                 self.assertIn(reason, entry["match"]["reasons"] + entry["review"]["reasons"])
 
     def test_groups_consecutive_cross_tab_runs_without_merging_separated_periods(self):
-        book = workbook()
+        book = history_review_workbook()
         result = evaluate(book)
         self.assertEqual([len(e["months"]) for e in result["entries"]], [3, 1])
         self.assertEqual(result["entries"][0]["months"][-1]["month"], "2025-07")
@@ -467,7 +448,7 @@ class HistoryReviewTests(unittest.TestCase):
 
     def test_api_validation_and_serialization_are_actionable(self):
         with authenticated_client(self) as client:
-            valid = {"workbook": workbook()}
+            valid = {"workbook": history_review_workbook()}
             response = client.post('/api/history-review', json=valid)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(len(response.json()["entries"][0]["months"]), 3)
@@ -477,7 +458,7 @@ class HistoryReviewTests(unittest.TestCase):
 
 
 def schedule_workbook(value=" site  department "):
-    book = workbook()
+    book = history_review_workbook()
     resident = deepcopy(book["histories"][0]["residents"][0])
     resident["source"] = {"sheet": "Current schedule", "row": 12}
     resident["postings"] = [{"month": month, "value": value, "status": "posting",

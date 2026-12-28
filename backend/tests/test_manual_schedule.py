@@ -6,15 +6,18 @@ from openpyxl import load_workbook
 from manual_schedule import review_manual_change
 from scheduler import draft_schedule
 from draft_edits import validate_draft_change
-from tests.test_r1_solver import r1_book
-from tests.test_requirement_ledger import resident
-from tests.test_r3_rules import r3_book
-from tests.test_r4_rules import r4_book
-from tests.test_r5_combined import LABEL as COMBINED_LABEL, combined_book
-from tests.test_r5_rules import r5_book
-from tests.test_workbook_import import structured_workbook_bytes
 from workbook_export import export_workbook
 from workbook_import import parse_workbook, prepare_year
+from tests.schedule_fixtures import (
+    COMBINED_LABEL,
+    combined_book,
+    r1_book,
+    r3_book,
+    r4_book,
+    r5_book,
+    resident,
+)
+from tests.workbook_fixtures import structured_workbook_bytes
 
 
 class ManualScheduleTests(unittest.TestCase):

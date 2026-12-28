@@ -1,25 +1,8 @@
 from copy import deepcopy
 import unittest
 
-from tests.catalogue_fixtures import INSTITUTIONS
 from scheduler import draft_schedule
-from tests.test_r2_rules import r2_book
-from tests.test_requirement_ledger import resident
-
-
-def r3_book(size=1, complete_r2=True):
-    book = r2_book(size)
-    for site in INSTITUTIONS["R3"]["Continuity Clinic"]:
-        book["postings"]["core"].append({"residency_year": "R3", "posting": f"{site} Continuity Clinic",
-            "duration_months": "12", "source": {"sheet": "Postings", "row": 200 + len(book["postings"]["core"])}})
-    for person in book["residents"]:
-        person["residency_year"] = "R3"
-        if complete_r2:
-            labels = ["IMH ANDS (Elective)"] * 3 + ["IMH Geriatric Psychiatry"] * 3 + ["IMH Child & Adolescent Psychiatry"] * 3 + ["IMH Addiction Medicine"] * 3
-            past = resident([(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", label) for i, label in enumerate(labels)], "R2", "R2 history", person["source"]["row"])
-            past.update(name=person["name"], mcr=person["mcr"])
-            book["annual_sheets"].append({"residents": [past]})
-    return book
+from tests.schedule_fixtures import add_r4_catalogue, r3_book, r5_book, resident
 
 
 class R3Tests(unittest.TestCase):
@@ -69,7 +52,6 @@ class R3Tests(unittest.TestCase):
     def test_clinic_credit_across_leave_gap_and_other_posting(self):
         from requirement_ledger import build_requirement_ledger
         from tests.rollover_fixtures import following_year
-        from tests.test_r5_rules import r5_book
 
         book = r5_book()
         del book["annual_sheets"][-2:]
@@ -113,7 +95,6 @@ class R3Tests(unittest.TestCase):
                     continue
                 for month in past["postings"]:
                     month["month"] = str(int(month["month"][:4]) - 1) + month["month"][4:]
-        from tests.test_r4_rules import add_r4_catalogue
         add_r4_catalogue(book)
         book["residents"][0]["residency_year"] = "R3"  # Completed R3 progresses even before a roster update.
         book["annual_sheets"].append({"residents": [resident(

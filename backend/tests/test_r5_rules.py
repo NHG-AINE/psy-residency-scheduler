@@ -4,32 +4,9 @@ import unittest
 
 from scheduler import draft_schedule
 from scheduler_inputs import prepare_scheduler_inputs
-from tests.test_workbook_import import structured_workbook_bytes
 from workbook_import import parse_workbook
-from tests.test_r4_rules import r4_book
-from tests.test_requirement_ledger import resident
-
-
-def r5_book():
-    book = r4_book()
-    for sheet in book["annual_sheets"]:
-        for past in sheet["residents"]:
-            if past is book["residents"][0]:
-                continue
-            for month in past["postings"]:
-                month["month"] = str(int(month["month"][:4]) - 1) + month["month"][4:]
-    labels = ["NUH Inpatient Psychiatry"] * 3 + ["SGH Consultation Liaison Psychiatry"] * 3 + ["IMH Emergency Psychiatry"] * 3 + ["IMH Forensic Psychiatry"] * 3
-    book["annual_sheets"].append({"residents": [resident(
-        [(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", label) for i, label in enumerate(labels)], "R4", "R4 history")]})
-    for name, sites in (("Geriatric Psychiatry", ("IMH", "CGH", "NUH")),
-                        ("Child & Adolescent Psychiatry", ("IMH", "NUH", "KKH"))):
-        for site in sites:
-            book["postings"]["core"].append({"residency_year": "R5", "posting": f"{site} {name}",
-                "duration_months": "3", "source": {"sheet": "Postings", "row": 600 + len(book["postings"]["core"])}})
-    book["postings"]["electives"].append({"residency_year": "R5", "institution": "IMH", "elective": "Forensic Psychiatry", "remarks": [],
-        "source": {"sheet": "Postings", "row": 500}})
-    book["residents"][0]["residency_year"] = "R5"
-    return book
+from tests.schedule_fixtures import r5_book, resident
+from tests.workbook_fixtures import structured_workbook_bytes
 
 
 class R5Tests(unittest.TestCase):

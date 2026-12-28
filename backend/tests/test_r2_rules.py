@@ -1,6 +1,10 @@
 ﻿import unittest
+from collections import Counter
+from copy import deepcopy
 
 from rules.r2_rules import partial_posting_identity
+from scheduler import draft_schedule
+from tests.schedule_fixtures import r2_book, resident
 
 
 class PartialR2HistoryTests(unittest.TestCase):
@@ -13,46 +17,6 @@ class PartialR2HistoryTests(unittest.TestCase):
             partial_posting_identity(person, "r2.elective")
         person["requirements"][0]["remaining_months"] = 0
         self.assertIsNone(partial_posting_identity(person, "r2.elective"))
-
-
-from collections import Counter
-from copy import deepcopy
-from programme_requirements import PROGRAMME_REQUIREMENTS
-from tests.catalogue_fixtures import INSTITUTIONS
-from scheduler import draft_schedule
-from tests.test_r1_solver import r1_book, set_history
-from tests.test_requirement_ledger import resident
-
-
-def r2_book(size=1, mixed=False):
-    workbook = r1_book()
-    values = ["TTSH General Medicine"] * 4 + ["NNI Neurology"] * 2
-    if not mixed:
-        values += ["IMH Inpatient Psychiatry"] * 6
-    history = set_history(workbook, values)
-    for month in history["postings"]:
-        month["month"] = month["month"].replace("2026", "2025").replace("2027", "2026")
-    workbook["residents"][0]["residency_year"] = "R1,R2" if mixed else "R2"
-    for name, rule in PROGRAMME_REQUIREMENTS["R2"].items():
-        if name == "Elective":
-            continue
-        for site in INSTITUTIONS["R2"][name]:
-            workbook["postings"]["core"].append({"residency_year": "R2", "posting": f"{site} {name}",
-                "duration_months": str(rule["months"]), "source": {"sheet": "Postings", "row": len(workbook["postings"]["core"]) + 2}})
-    workbook["postings"]["electives"] = [{"residency_year": "R2", "institution": "IMH", "elective": title,
-        "source": {"sheet": "Postings", "row": 100+i}, "remarks": []} for i,title in enumerate(("ANDS", "Addiction Medicine"))]
-    for i in range(1,size):
-        person = deepcopy(workbook["residents"][0])
-        person.update(name=f"Example {i}", mcr=f"M00{i+1}", source={"sheet":"Planning", "row":i+3})
-        for month in person["postings"]:
-            month["source"] = {**person["source"], "column":month["source"]["column"]}
-        workbook["residents"].append(person)
-        past = deepcopy(history)
-        past.update(name=person["name"], mcr=person["mcr"], source={"sheet":"History", "row":i+3})
-        for month in past["postings"]:
-            month["source"] = {**past["source"], "column":month["source"]["column"]}
-        workbook["annual_sheets"][0]["residents"].append(past)
-    return workbook
 
 
 class R2SolverTests(unittest.TestCase):

@@ -4,46 +4,18 @@ from datetime import datetime
 from io import BytesIO
 from zipfile import ZIP_DEFLATED, ZipFile
 from tests.auth_client import authenticated_client
-from openpyxl import Workbook
 from openpyxl.styles import Font
 from history_review import catalogue_entries, evaluate_review
 from request_preferences import resolve_requests
 from rules.r5_rules import elective_durations, supported_option
 from scheduler_inputs import prepare_scheduler_inputs
 from workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, prepare_year, review_import, match_posting, posting_catalogue
-
-
-def workbook_bytes(edit=None):
-    w = Workbook()
-    w.remove(w.active)
-    for year, offset, h in ((2026, 2, 3), (2027, 4, 2)):
-        s = w.create_sheet(f"Jul {year} - Jun {year + 1}")
-        for col, label in enumerate(("Name", "MCR No.", "Residency Year"), offset):
-            s.cell(h, col, label)
-        for i in range(12):
-            col = offset + 3 + i
-            s.cell(h - 1, col, datetime(year + (i + 6) // 12, (i + 6) % 12 + 1, 1))
-            s.cell(h, col, "7 Jul - 5 Aug (original display text)")
-            s.cell(h + 1, col, "LOA" if i == 0 else "Posting")
-        for col, value in enumerate(("Example Resident", "M12345A", "R2,R3"), offset):
-            s.cell(h + 1, col, value)
-        if year == 2027:
-            s.cell(h - 1, offset + 15, "Remarks")
-            s.merge_cells(start_row=h - 1, end_row=h, start_column=offset + 15, end_column=offset + 15)
-            s.cell(h + 1, offset + 15, "Preserved merged header remark")
-            s.merge_cells(start_row=h + 1, end_row=h + 1, start_column=offset + 4, end_column=offset + 5)
-    s = w.create_sheet("Request")
-    s.append(["Name", "MCR No.", "Residency Year", "Posting Request", "Period", "Remarks"])
-    s.append(["Example Resident", "M12345A", "R2,R3", "Free text request", "Either Jul or Oct", "Unconfirmed"])
-    s = w.create_sheet("Postings")
-    s.append(["R2 Electives", None, None, "Residency Year", "Core Posting", "Duration (Months)", "Max", "Remarks"])
-    s.append(["Raw elective note", None, None, "R2", "Core example", 3, 2, "Original condition"])
-    if edit:
-        edit(w)
-    s.append([None, None, None, None, "Standalone posting", 6])
-    stream = BytesIO()
-    w.save(stream)
-    return stream.getvalue()
+from tests.workbook_fixtures import (
+    STRUCTURED_ROWS,
+    parse_incoming_intake,
+    structured_workbook_bytes,
+    workbook_bytes,
+)
 
 
 def future_workbook_bytes():
@@ -56,40 +28,6 @@ def future_workbook_bytes():
             sheet.title = "Jul latest" if sheet.title.startswith("Jul 2027") else "Jul earlier"
         w.move_sheet("Jul latest", offset=-1)
     return workbook_bytes(edit)
-
-
-
-STRUCTURED_HEADERS = ("R-year", "Type", "Institution", "Posting", "Duration (months)",
-                      "Allowed block lengths", "Fulfils requirements", "Additional requirement",
-                      "Additional credit (months)", "Max", "Remarks")
-STRUCTURED_ROWS = [
-    ("R1", "Core", "TTSH", "General Medicine", 4, "2; 4", "General Medicine", None, None, 8,
-     "To be completed in the first 6 months of R1"),
-    ("R1", "Core", "NUH", "Medicine & Neurology", 6, 6, "General Medicine; Neurology"),
-    ("R2", "Core", "IMH", "Addiction Medicine", 3, 3, "Addiction Medicine", None, None, 0),
-    ("R2", "Elective", "IMH", "Addiction Medicine", 3, 3, "Elective"),
-    ("R5", "Core", "IMH", "Child and Geriatric Psychiatry", 6, 6,
-     "Child and Adolescent Psychiatry; Geriatric Psychiatry"),
-    ("R5", "Elective", "IMH", "Child and EPIP", 6, 6, "Elective", "Child and Adolescent Psychiatry", 3),
-    ("R5", "Elective", "IMH", "General Psychiatry", 6, "3; 6", "Elective"),
-    ("R5", "Elective", "NUH", "General and Community Psychiatry", 6, 6, "Elective"),
-    ("R5", "Elective", "TTSH", "Psychogeriatrics", 3, 3, "Elective"),
-    ("R5", "Elective", "IMH", "Unsupported elective", 6, 6, "Elective", None, None, None,
-     "(which will meet an additional core requirement)"),
-]
-
-
-def structured_workbook_bytes(edit=None, *, posting_sheet="Postings", request_sheet="Requests", reorder=False):
-    def populate(w):
-        w["Request"].title = request_sheet
-        w.remove(w["Postings"])
-        sheet = w.create_sheet(posting_sheet)
-        for values in [STRUCTURED_HEADERS, *STRUCTURED_ROWS]:
-            padded = [*values, *([None] * (len(STRUCTURED_HEADERS) - len(values)))]
-            sheet.append(list(reversed(padded)) if reorder else padded)
-        if edit:
-            edit(w)
-    return workbook_bytes(populate)
 
 
 class StructuredPostingImportTests(unittest.TestCase):
@@ -621,34 +559,20 @@ class WorkbookImportTests(unittest.TestCase):
 
 
 class IncomingIntakeTests(unittest.TestCase):
-    def parse(self, rows, history_placeholder=False):
-        def edit(w):
-            sheet = w["Jul 2027 - Jun 2028"]
-            sheet.title = "Jul planning"  # The month headings, not the title, define intake.
-            sheet["C2"] = "Residency Intake"
-            for row, (name, mcr, year, intake) in enumerate(rows, 3):
-                for column, value in zip((4, 5, 6, 3), (name, mcr, year, intake)):
-                    sheet.cell(row, column).value = value
-            if history_placeholder:
-                history = w["Jul 2026 - Jun 2027"]
-                history["A3"] = "Residency Intake"
-                history["A4"], history["B4"], history["C4"], history["D4"] = 2026, "Resident 1", None, "R1"
-        return parse_workbook(workbook_bytes(edit))
-
     def test_intake_uses_only_workbook_rows_without_topping_up(self):
         for named, last_slot in ((1, 24), (2, 15), (1, 23), (1, 1)):
             with self.subTest(named=named, total=last_slot):
                 rows = [(f"Named {n}", f"M{n}", "R1", 2027) for n in range(named)]
                 rows += [(f"Resident {n}", None, "R1", 2027) for n in range(named + 1, last_slot + 1)]
                 rows += [("Continuing", "OLD", "R1,R2", 2026)]
-                result = self.parse(rows)
+                result = parse_incoming_intake(rows)
                 self.assertEqual(result["incoming_intake"]["total_count"], last_slot)
                 self.assertEqual(len(result["residents"]), len(rows))
                 self.assertEqual([r["name"] for r in result["residents"]], [r[0] for r in rows])
                 self.assertFalse(any(r["source"].get("kind") for r in result["residents"]))
                 self.assertFalse(any(r.get("slot_id") for sheet in result["annual_sheets"] for r in sheet["residents"]))
         for rows in ([("Continuing", "OLD", "R1,R2", 2026)], []):
-            result = self.parse(rows)
+            result = parse_incoming_intake(rows)
             self.assertEqual(result["incoming_intake"]["total_count"], 0)
             self.assertFalse(any(r.get("is_intake_placeholder") for r in result["residents"]))
 
@@ -656,9 +580,9 @@ class IncomingIntakeTests(unittest.TestCase):
         rows = [("Named", "M1", "R1", 2027), ("Resident 2", None, "R1", 2027), ("Resident 9", None, "R1", 2027)]
         def slots(result):
             return {r["name"]: r["slot_id"] for r in result["residents"] if r.get("slot_id")}
-        baseline = slots(self.parse(rows))
-        self.assertEqual(baseline, slots(self.parse(rows)))
-        self.assertEqual(baseline, slots(self.parse(list(reversed(rows)))))
+        baseline = slots(parse_incoming_intake(rows))
+        self.assertEqual(baseline, slots(parse_incoming_intake(rows)))
+        self.assertEqual(baseline, slots(parse_incoming_intake(list(reversed(rows)))))
         def edit_previous(w):
             sheet = w["Jul 2026 - Jun 2027"]
             sheet["A3"] = "Residency Intake"
@@ -671,7 +595,7 @@ class IncomingIntakeTests(unittest.TestCase):
         self.assertFalse(other_slots & set(baseline.values()))
         parse_workbook(content, 2027)
         self.assertEqual(other_slots, {r["slot_id"] for r in parse_workbook(content, 2026)["residents"] if r.get("slot_id")})
-        self.assertEqual(baseline, slots(self.parse(rows)))
+        self.assertEqual(baseline, slots(parse_incoming_intake(rows)))
         self.assertEqual(baseline["Resident 2"], "intake-2027-slot-02")
 
     def test_named_residents_and_existing_placeholders_share_the_intake_count(self):
@@ -679,7 +603,7 @@ class IncomingIntakeTests(unittest.TestCase):
             with self.subTest(named=named):
                 rows = [(f"Named {n}", f"M{n}", "R1", 2027) for n in range(named)]
                 rows += [(f"Resident {n}", None, " r1 ", " 2027 ") for n in range(1, 25 - named)]
-                result = self.parse(rows, history_placeholder=True)
+                result = parse_incoming_intake(rows, history_placeholder=True)
                 summary = result["incoming_intake"]
                 self.assertEqual((summary["year"], summary["total_count"], summary["named_count"], summary["placeholder_count"]),
                                  (2027, 24, named, 24 - named))
@@ -696,7 +620,7 @@ class IncomingIntakeTests(unittest.TestCase):
         rows = [("Named", "M1", "R1", 2027), ("Continuing", "M2", "R1", 2026),
                 ("Mixed", "M3", "R1,R2", 2027), ("Missing", "M4", "R1", None),
                 ("Conflicting", "M5", "R1", "2026/2027"), ("Malformed", "M6", "R1", "AY2027"), ("Future", "M7", "R1", 2028)]
-        result = self.parse(rows)
+        result = parse_incoming_intake(rows)
         self.assertEqual(result["incoming_intake"]["total_count"], 1)
         unclear = [i for i in result["issues"] if i["code"] == "unclear_intake"]
         self.assertEqual([i["source"]["row"] for i in unclear], [6, 7, 8, 9])
@@ -706,19 +630,19 @@ class IncomingIntakeTests(unittest.TestCase):
         rows = [("Named", None, "R1", 2027), ("Resident 0", None, "R1", 2027),
                 ("Resident 1", None, "R1,R2", 2027), ("Resident 2", None, "R1", None),
                 ("Resident 3", None, "R1", 2026)]
-        result = self.parse(rows)
+        result = parse_incoming_intake(rows)
         self.assertEqual(len([i for i in result["issues"] if i["code"] == "missing_mcr"]), 5)
         self.assertTrue(all(not r["is_intake_placeholder"] and r["match_status"] != "matched" for r in result["residents"]))
 
     def test_duplicates_and_excess_are_reported_without_removing_rows(self):
         rows = [(f"Resident {n}", None, "R1", 2027) for n in range(1, 25)]
         rows += [("Named", "M1", "R1", 2027)]
-        boundary = self.parse(rows)
+        boundary = parse_incoming_intake(rows)
         self.assertEqual(boundary["incoming_intake"]["total_count"], 25)
         self.assertIn("excess_intake", {i["code"] for i in boundary["issues"]})
         rows += [(" resident  1 ", None, "R1", 2027),
                  ("Named", "M1", "R1", 2027), ("Resident 25", None, "R1", 2027)]
-        result = self.parse(rows)
+        result = parse_incoming_intake(rows)
         self.assertEqual(result["incoming_intake"]["placeholder_count"], 26)
         self.assertEqual(result["incoming_intake"]["total_count"], 28)
         self.assertEqual(len(result["residents"]), 28)

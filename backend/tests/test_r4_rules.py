@@ -3,34 +3,8 @@ from copy import deepcopy
 import unittest
 
 from programme_requirements import PROGRAMME_REQUIREMENTS
-from tests.catalogue_fixtures import INSTITUTIONS
 from scheduler import draft_schedule
-from tests.test_r3_rules import r3_book
-from tests.test_r2_rules import r2_book
-from tests.test_requirement_ledger import resident
-
-
-def add_r4_catalogue(book):
-    for name, rule in PROGRAMME_REQUIREMENTS["R4"].items():
-        for site in INSTITUTIONS["R4"][name]:
-            book["postings"]["core"].append({"residency_year": "R4", "posting": f"{site} {name}",
-                "duration_months": "3", "source": {"sheet": "Postings", "row": 300 + len(book["postings"]["core"])}})
-
-
-def r4_book():
-    book = r3_book()
-    add_r4_catalogue(book)
-    for sheet in book["annual_sheets"]:
-        for past in sheet["residents"]:
-            if past is book["residents"][0]:
-                continue
-            for month in past["postings"]:
-                month["month"] = str(int(month["month"][:4]) - 1) + month["month"][4:]
-    book["annual_sheets"].append({"residents": [resident(
-        [(f"{2026 + (i + 6) // 12}-{(i + 6) % 12 + 1:02d}", "TTSH Continuity Clinic") for i in range(12)],
-        "R3", "Clinic")]})
-    book["residents"][0]["residency_year"] = "R4"
-    return book
+from tests.schedule_fixtures import r2_book, r4_book, r5_book, resident
 
 
 class R4Tests(unittest.TestCase):
@@ -89,7 +63,6 @@ class R4Tests(unittest.TestCase):
         self.assertEqual(sum(item["months"] for item in person["carryforward"]), 3)
 
     def test_interrupted_clinic_resumes_before_remaining_r4_without_repeating_credit(self):
-        from tests.test_r5_rules import r5_book
         book = r5_book()
         book["annual_sheets"].pop()  # Keep the R5 catalogue and replace R4 history.
         book["residents"][0]["residency_year"] = "R4"
@@ -161,7 +134,6 @@ class R4Tests(unittest.TestCase):
     def test_interleaved_partial_r4_postings_both_resume(self):
         from requirement_ledger import build_requirement_ledger
         from tests.rollover_fixtures import following_year
-        from tests.test_r5_rules import r5_book
 
         book = r5_book()
         book["annual_sheets"].pop()

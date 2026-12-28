@@ -3,13 +3,13 @@ import json
 import unittest
 
 from tests.auth_client import authenticated_client
-from tests.test_history_review import workbook
+from tests.workbook_fixtures import history_review_workbook
 
 
 class WorkbookTransportTests(unittest.TestCase):
     def test_large_compressed_review_matches_plain_review(self):
         client = authenticated_client(self)
-        book = workbook()
+        book = history_review_workbook()
         book["notes"] = "x" * 4_500_000
         payload = {"workbook": book}
         expected = client.post("/api/history-review", json=payload, headers={"Accept-Encoding": "identity"})

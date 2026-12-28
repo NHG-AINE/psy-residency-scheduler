@@ -5,10 +5,7 @@ from unittest.mock import patch
 from ortools.sat.python import cp_model
 from request_preferences import add_request_objective
 from scheduler import _capacity_overflow_lower_bound, _solve_priorities, draft_schedule
-from tests.test_r2_rules import r2_book
-from tests.test_r3_rules import r3_book
-from tests.test_r5_rules import r5_book
-from tests.test_requirement_ledger import resident
+from tests.schedule_fixtures import r2_book, r3_book, r5_book, resident
 
 
 class RequestSchedulerTests(unittest.TestCase):

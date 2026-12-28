@@ -4,14 +4,12 @@ from copy import deepcopy
 from programme_requirements import validate_posting
 from requirement_ledger import build_requirement_ledger
 from scheduler_inputs import prepare_scheduler_inputs
-from tests.test_requirement_ledger import book, resident
-from tests import test_workbook_import
-
-
+from tests.schedule_fixtures import ledger_book, resident
+from tests.workbook_fixtures import parse_incoming_intake
 
 
 def planning_book(history=(), planning="2027-07"):
-    workbook = book(list(history), planning)
+    workbook = ledger_book(list(history), planning)
     workbook["postings"]["core"] = [row for row in workbook["postings"]["core"]
                                       if validate_posting(row["residency_year"], {**row, "label": row["posting"], "category": "core"}, core_catalogue=workbook["postings"]["core"])["valid"]]
     for row in workbook["postings"]["core"]:
@@ -25,7 +23,7 @@ class SchedulerInputsTests(unittest.TestCase):
     def test_composes_named_and_imported_slots_with_dynamic_period_and_full_ledger(self):
         workbook = planning_book([resident([("2026-05", "TTSH General Medicine")]),
                                   resident([("2026-06", "IMH Continuity Clinic")], "R3", "Clinic")], "2026-07")
-        imported = test_workbook_import.IncomingIntakeTests().parse([("Named Incoming", "NEW", "R1", 2027)]
+        imported = parse_incoming_intake([("Named Incoming", "NEW", "R1", 2027)]
             + [(f"Resident {n}", None, "R1", 2027) for n in range(2, 25)])
         # Reuse explicit workbook placeholders in their actual intake/planning year.
         workbook["target_year"], workbook["months"] = 2027, imported["months"]

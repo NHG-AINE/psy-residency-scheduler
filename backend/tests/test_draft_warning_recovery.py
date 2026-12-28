@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from draft_edits import DraftWarningBaselineRequired, validate_draft_change
 from scheduler import draft_schedule
-from tests.test_r2_rules import r2_book
+from tests.schedule_fixtures import r2_book
 
 
 class DraftWarningRecoveryTests(TestCase):
