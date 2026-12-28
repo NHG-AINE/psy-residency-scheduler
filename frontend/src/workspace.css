@@ -40,7 +40,15 @@
   background: #f5f5f5e0;
   backdrop-filter: blur(12px);
 }
-.workbook-trigger { anchor-name: --workbook; gap: 8px; }
+.workbook-trigger {
+  anchor-name: --workbook;
+  gap: 8px;
+  transition: background-color 150ms ease-out;
+}
+@media (hover: hover) {
+  .workbook-trigger:hover,
+  .glass-nav a:not([aria-current]):hover { background-color: var(--color-surface-strong); }
+}
 .workspace-header .issue-badge { padding: 1px 7px; min-width: 22px; }
 #workbook-menu, #mobile-filters {
   position: fixed;
@@ -150,10 +158,9 @@
   color: var(--color-primary);
   font-size: 13px;
   text-decoration: none;
-  transition: background-color 140ms, transform 120ms;
+  transition: background-color 150ms ease-out, transform 120ms;
 }
 .glass-nav a[aria-current] { color: var(--color-ink); font-weight: 500; }
-.glass-nav a:not([aria-current]):hover { background-color: #ffffff80; }
 .glass-nav a:active { transform: scale(.96); }
 .nav-lens {
   pointer-events: none;
@@ -166,7 +173,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .glass-nav a { transition: none; }
+  .workbook-trigger, .glass-nav a { transition: none; }
   .glass-nav a:active { transform: none; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
@@ -177,6 +184,10 @@
     box-shadow: 0 0 0 1px var(--color-muted);
   }
   .nav-lens { background: white; box-shadow: 0 0 0 1px var(--color-primary); }
+  @media (hover: hover) {
+    .workbook-trigger:hover,
+    .glass-nav a:not([aria-current]):hover { box-shadow: inset 0 0 0 1px var(--color-muted); }
+  }
 }
 
 .workspace-main { padding: calc(var(--header-height) + 24px) var(--gutter) 36px; }
