@@ -154,44 +154,57 @@ function DraftPreviewCard({ style, category, issueStyle, placeholder, request, l
 function ResidentDetail({ resident, workbook, onHistoryReview, onFind }: {
   resident: Resident; workbook: Workbook; onHistoryReview: () => void; onFind: (source: Source) => void
 }) {
-  const [tab, setTab] = useState('history')
+  const [tab, setTab] = useState('Overview')
   const [open, setOpen] = useState(false)
   const stopScroll = useRef<(() => void) | undefined>(undefined)
   useLayoutEffect(() => () => stopScroll.current?.(), [])
   const requests = workbook.requests.filter((request) => request.posting_request?.trim() && linked(resident.source, request.matched_resident_source))
   const histories = workbook.histories.map((history) => ({ ...history, residents: history.residents.filter((person) => linked(resident.source, person.matched_resident_source)) })).filter((history) => history.residents.length)
-  return <div className="relative"><details name="resident-reviews" className="resident-detail" onToggle={({ currentTarget }) => {
+  return <details name="resident-reviews" className="resident-detail" onToggle={({ currentTarget }) => {
     setOpen(currentTarget.open)
     stopScroll.current?.()
     if (currentTarget.open) stopScroll.current = revealElement(currentTarget)
   }}>
-    <summary className="pr-32 break-words">Review {resident.name || resident.mcr || 'resident'}</summary>
+    <summary><span>
+      <strong>{resident.name || resident.mcr || 'Unnamed resident'}</strong>
+      <small>{[resident.residency_year, resident.mcr].filter(Boolean).join(' · ')}</small>
+    </span></summary>
     <div className="resident-content">
-      <dl className="resident-facts">
-        <div><dt>MCR</dt><dd>{show(resident.mcr)}</dd></div>
-        <div><dt>Residency year</dt><dd>{show(resident.residency_year)}</dd></div>
-        <div><dt>Intake</dt><dd>{show(resident.intake)}</dd></div>
-        <div><dt>Email</dt><dd>{show(resident.email)}</dd></div>
-        <div><dt>MOM number</dt><dd>{show(resident.mom_number)}</dd></div>
-      </dl>
-      {resident.remarks && <p className="record-note">{resident.remarks}</p>}
-      {source(resident.source)}
-      <h3>Linked requests</h3>
-      {requests.length ? requests.map((request, index) => <div className="record" key={index}><p>{show(request.posting_request)}</p><p className="muted">{show(request.period)}{request.remarks && ` · ${request.remarks}`}</p>{source(request.source)}</div>) : <p className="muted">No safely matched requests in this workbook.</p>}
-      <div className="resident-tabs" role="group" aria-label="Resident records"><button type="button" className={`button ${tab === 'history' ? '' : 'button-secondary'}`} aria-pressed={tab === 'history'} onClick={() => setTab('history')}>Recorded history</button><button type="button" className={`button ${tab === 'requirements' ? '' : 'button-secondary'}`} aria-pressed={tab === 'requirements'} onClick={() => setTab('requirements')}>Requirements</button></div>
-      {tab === 'requirements' ? open && <ResidentRequirements resident={resident} workbook={workbook} onHistoryReview={onHistoryReview} /> : <>
-      <h3>Recorded history</h3>
-      <p className="muted">Workbook records only. These entries do not establish credited or completed training. Unresolved identity matches appear in Issues.</p>
-      {histories.length ? histories.map((history) => <div className="history-year" key={history.sheet}>
-        <h4>{history.year}–{history.year + 1}</h4>
-        {history.residents.map((person, index) => <div key={index}>{source(person.source)}<div className="history-months">{person.postings.map((posting) => <div key={posting.month}><span>{monthLabel(posting.month)}</span><p className={posting.status === 'loa' ? 'posting-value loa' : undefined}>{posting.status === 'loa' ? 'LOA' : posting.status === 'blank' ? 'No entry' : posting.value}</p>{source(posting.source)}</div>)}</div>{person.remarks && <p className="record-note">{person.remarks}</p>}</div>)}
-      </div>) : <p className="muted">No safely matched historical records in this workbook.</p>}
-      </>}
+      <div className="resident-detail-toolbar">
+        <div className="resident-tabs" role="group" aria-label="Resident records">
+          {['Overview', 'History', 'Requirements'].map(item =>
+            <button key={item} type="button" aria-pressed={tab === item} onClick={() => setTab(item)}>{item}</button>)}
+        </div>
+        <button className="resident-schedule-link" type="button" onClick={() => onFind(resident.source)}>
+          View schedule<span className="sr-only"> for {resident.name || resident.mcr || 'this resident'}</span>
+        </button>
+      </div>
+      {tab === 'Overview' && <div className="resident-overview">
+        <div>
+          <dl className="resident-facts">
+            <div><dt>MCR</dt><dd>{show(resident.mcr)}</dd></div>
+            <div><dt>Residency year</dt><dd>{show(resident.residency_year)}</dd></div>
+            <div><dt>Intake</dt><dd>{show(resident.intake)}</dd></div>
+            <div><dt>Email</dt><dd>{show(resident.email)}</dd></div>
+            <div><dt>MOM number</dt><dd>{show(resident.mom_number)}</dd></div>
+          </dl>
+          {resident.remarks && <p className="record-note">{resident.remarks}</p>}
+          {source(resident.source)}
+        </div>
+        <div className="resident-requests">
+          <h3>Requests</h3>
+          {requests.length ? requests.map((request, index) => <div className="record" key={index}><p>{show(request.posting_request)}</p><p className="muted">{show(request.period)}{request.remarks && ` · ${request.remarks}`}</p>{source(request.source)}</div>) : <p className="muted">No matching requests.</p>}
+        </div>
+      </div>}
+      {tab === 'Requirements' && open && <ResidentRequirements resident={resident} workbook={workbook} onHistoryReview={onHistoryReview} />}
+      {tab === 'History' && <div>
+        {histories.length ? histories.map((history) => <div className="history-year" key={history.sheet}>
+          <h4>{history.year}–{history.year + 1}</h4>
+          {history.residents.map((person, index) => <div key={index}>{source(person.source)}<div className="history-months">{person.postings.map((posting) => <div key={posting.month}><span>{monthLabel(posting.month)}</span><p className={posting.status === 'loa' ? 'posting-value loa' : undefined}>{posting.status === 'loa' ? 'LOA' : posting.status === 'blank' ? 'No entry' : posting.value}</p>{source(posting.source)}</div>)}</div>{person.remarks && <p className="record-note">{person.remarks}</p>}</div>)}
+        </div>) : <p className="muted">No matching history.</p>}
+      </div>}
     </div>
   </details>
-    <button className="absolute top-1 right-0 min-h-11 text-[13px] underline" type="button"
-      onClick={() => onFind(resident.source)}>View schedule<span className="sr-only"> for {resident.name || resident.mcr}</span></button>
-  </div>
 }
 
 function matchesResident(query: string, name: string | null, mcr: string | null) {
