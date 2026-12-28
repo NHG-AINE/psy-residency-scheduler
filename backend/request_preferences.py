@@ -19,18 +19,36 @@ else:
 MONTHS = {name: number for number, names in enumerate((('jan','january'), ('feb','february'), ('mar','march'), ('apr','april'), ('may',), ('jun','june'), ('jul','july'), ('aug','august'), ('sep','sept','september'), ('oct','october'), ('nov','november'), ('dec','december')), 1) for name in names}
 
 
+def parse_request_period(value, *, for_display=False):
+    """Parse month bounds, allowing single months for display."""
+    match = re.fullmatch(r'([A-Za-z]+)(?:\s+(\d{4}))?(?:\s*[-\u2013]\s*([A-Za-z]+)\s+(\d{4}))?', value.strip())
+    if not match:
+        return None
+    first, first_year, last, last_year = match.groups()
+    if not last and not for_display:
+        return None
+    first_month = MONTHS.get(first.lower())
+    last_month = MONTHS.get((last or first).lower())
+    first_year, last_year = first_year or last_year, last_year or first_year
+    if not (first_month and last_month and first_year and last_year):
+        return None
+    start = f'{int(first_year):04d}-{first_month:02d}'
+    end = f'{int(last_year):04d}-{last_month:02d}'
+    if for_display:
+        if not (first_year.isascii() and last_year.isascii()) or '0000' in (first_year, last_year) or end < start:
+            return None
+    return start, end
+
+
 def request_period(value, planning_months):
     if value is None or isinstance(value, str) and not value.strip():
         return list(range(len(planning_months)))
     if not isinstance(value, str):
         return None
-    match = re.fullmatch(r'\s*([A-Za-z]+)(?:\s+(\d{4}))?\s*[-\u2013]\s*([A-Za-z]+)\s+(\d{4})\s*', value)
-    if not match or match[1].casefold() not in MONTHS or match[3].casefold() not in MONTHS:
+    bounds = parse_request_period(value)
+    if bounds is None:
         return None
-    first, last, end_year = MONTHS[match[1].casefold()], MONTHS[match[3].casefold()], int(match[4])
-    start_year = int(match[2]) if match[2] else end_year
-    start = f'{start_year:04d}-{first:02d}'
-    end = f'{end_year:04d}-{last:02d}'
+    start, end = bounds
     months = [m['month'] for m in planning_months]
     if start not in months or end not in months:
         return None
@@ -63,6 +81,13 @@ def resolve_requests(person, requests, options, planning_months):
         raw = row['posting_request']
         item = {'request': deepcopy(row), 'status': 'pending', 'reason': None}
         outcomes.append(item)
+        raw_period = row.get('period')
+        # The browser's legacy parser does not recognize these whitespace characters.
+        if isinstance(raw_period, str) and not re.search(r'[\x1c-\x1f\x85]', raw_period):
+            bounds = parse_request_period(raw_period, for_display=True)
+            if bounds is not None:
+                start, end = bounds
+                item['requested_window'] = {'start': start, 'end': end}
         if not isinstance(raw, str):
             item['reason'] = 'Request must be text'
             continue
@@ -90,11 +115,12 @@ def resolve_requests(person, requests, options, planning_months):
             continue
         requirement_id, service, category = next(iter(identities))
         req = requirements[requirement_id]
-        period = request_period(row.get('period'), planning_months)
+        period = request_period(raw_period, planning_months)
         if period is None:
             item['reason'] = 'Period is unclear or outside the planning year'
+            item.pop('requested_window', None)
             continue
-        exact = bool((row.get('period') or '').strip())
+        exact = bool((raw_period or '').strip())
         lengths = {d for option in matches for d in _request_durations(option, req['required_months'])}
         if not lengths:
             item['reason'] = 'No unique eligible catalogue posting'

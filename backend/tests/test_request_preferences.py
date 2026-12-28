@@ -164,7 +164,10 @@ class RequestPreferenceTests(unittest.TestCase):
                                 ("Apr - Jun 2028", True), ("Not a period", False)):
             with self.subTest(period=period):
                 self.assertEqual(requests_need_r5_split(resolved(period=period)), enabled)
-        self.assertFalse(requests_need_r5_split(resolved("Unknown", "Jan - Mar 2028")))
+        unknown, = resolved("Unknown", "Jan - Mar 2028")
+        self.assertFalse(requests_need_r5_split([unknown]))
+        self.assertEqual(unknown["reason"], "No unique eligible catalogue posting")
+        self.assertEqual(unknown["requested_window"], {"start": "2028-01", "end": "2028-03"})
         six_only = [{**options[0], "remarks": [{"text": "(all required 6 months duration)"}]}]
         self.assertFalse(requests_need_r5_split(resolved(period="Apr - Jun 2028", catalogue=six_only)))
         three_only = [{**options[0], "remarks": [{"text": "(3 months- that can be paired with any other institution)"}]}]
@@ -175,10 +178,13 @@ class RequestPreferenceTests(unittest.TestCase):
                        "remarks": [{"text": "Needs clarification"}]}
         blank, = resolved(catalogue=[three_only[0], unsupported])
         self.assertEqual(blank["option_keys"], [("r5.elective", "IMH", "IMH A")])
+        self.assertNotIn("requested_window", blank)
 
         mismatch, = resolved(period="Jan - Jun 2028", catalogue=three_only)
         self.assertEqual((mismatch["status"], mismatch["reason_code"], mismatch["requested_months"]),
                          ("not_met", "duration_mismatch", 6))
+        self.assertEqual(mismatch["requested_window"], {"start": "2028-01", "end": "2028-06"})
+        self.assertEqual(mismatch["request"]["period"], "Jan - Jun 2028")
         pair = [{"matched_resident_source": source, "posting_request": service, "period": "Jan - Jun 2028"}
                 for service in ("A", "B")]
         self.assertFalse(requests_need_r5_split(resolve_requests(person, pair, options, months)))
