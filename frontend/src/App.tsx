@@ -41,6 +41,7 @@ import type { PostingBlock } from './lib/posting-blocks'
 
 import GlassNavigation, { WorkspaceLink } from './components/GlassNavigation'
 import { useWorkspace } from './lib/use-workspace'
+import { useDialogBackdrop } from './lib/use-dialog-backdrop'
 import { primaryView, views } from './lib/navigation'
 import type { View } from './lib/navigation'
 import './workspace.css'
@@ -934,6 +935,9 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
 export default function App({ onLogout }: { onLogout?: () => void }) {
   const input = useRef<HTMLInputElement>(null)
   const browse = useRef<HTMLButtonElement>(null)
+  const removeDialog = useRef<HTMLDialogElement>(null)
+  const removeBackdrop = useDialogBackdrop(() => removeDialog.current?.close())
+  const workbookMenu = useRef<HTMLDivElement>(null)
   const review = useRef<HTMLElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [workbook, setWorkbook] = useState<Workbook | null>(null)
@@ -963,12 +967,12 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [error, setError] = useState('')
   useEffect(() => {
     if (error && workbook) {
-      document.getElementById('workbook-menu')?.hidePopover()
       window.scrollTo(0, 0)
     }
   }, [error, workbook])
   const [dragging, setDragging] = useState(false)
   const { view, page, visit } = useWorkspace(file)
+  const managingWorkbook = !!workbook && view === 'Workbook'
   const [query, setQuery] = useState('')
   const [department, setDepartment] = useState('')
   const [institution, setInstitution] = useState('')
@@ -1193,7 +1197,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         draftMemory.discard('', result.remarks ?? {})
         setSessionId(id => id + 1)
         clearFilters(); setHistoryResident({ query: '', visit: 0 })
-        if (session) visit('Schedule')
+        if (session || view === 'Workbook') visit('Schedule')
+        if (managingWorkbook) page.current?.focus({ preventScroll: true })
       }
       delete result.remarks
       selectWorkbook(nextFile, result)
@@ -1224,6 +1229,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     }
   }
   function removeWorkbook() {
+    if (busy || exporting) return
+    removeDialog.current?.close()
     currentSession.current = null
     clearYearCache()
     setSelectedLabels(undefined)
@@ -1235,9 +1242,13 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const years = [...new Set(workbook?.available_years.map((item) => item.year) || [])].sort((a, b) => b - a)
   const issueCount = workbook && !openingWorkbook ? importIssueCount(workbook) : 0
   const issueLabel = `${issueCount} import ${issueCount === 1 ? 'issue' : 'issues'}`
-  function reviewIssues() {
-    document.getElementById('workbook-menu')?.hidePopover()
-    visit('Issues', true)
+  function visitFromMenu(destination: View) {
+    workbookMenu.current?.hidePopover()
+    visit(destination, true)
+    page.current?.focus({ preventScroll: true })
+  }
+  function visitSchedule() {
+    visit('Schedule')
     page.current?.focus({ preventScroll: true })
   }
   const fileSize = file && (file.size < 1024 * 1024 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / (1024 * 1024)).toFixed(1)} MB`)
@@ -1303,40 +1314,74 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   return <>
     <a href="#main" className="skip-link">Skip to workspace</a>
     <header inert={openingWorkbook} className={workspace ? 'site-header workspace-header' : 'site-header'}>
-      {onLogout
-        ? <button type="button" className="brand" disabled={!!exporting} onClick={onLogout} aria-label="Log out of Residency scheduler" title="Log out">{brand}</button>
-        : <WorkspaceLink view="Schedule" visit={workbook ? visit : undefined} className="brand" aria-label="PSY Residency Scheduler home">{brand}</WorkspaceLink>}
-      {workspace && <>
+      <WorkspaceLink view="Schedule" visit={visitSchedule} className="brand" aria-label="PSY Residency Scheduler home">{brand}</WorkspaceLink>
+      {workspace &&
         <div className="workspace-controls">
           <GlassNavigation current={openingWorkbook ? 'Schedule' : view} visit={visit} />
-        </div>
-        <button className="button button-secondary" aria-label={issueCount ? `Workbook, ${issueLabel}` : 'Workbook'} popoverTarget="workbook-menu" onClick={() => setError('')}>
+        </div>}
+      {!workspace && onLogout && <button type="button" className="button button-secondary min-h-11" disabled={!!exporting} onClick={onLogout}>Sign out</button>}
+      {workspace && <>
+        <button type="button" className="button button-secondary workbook-trigger" aria-label={issueCount ? `Workspace, ${issueLabel}` : 'Workspace'} popoverTarget="workbook-menu">
           <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.3" fill="none" aria-hidden="true"><rect x="2" y="1.5" width="12" height="13" rx="2"/><path d="M2 6h12M2 10h12M6 6v8"/></svg>
-          <span>Workbook</span>
+          <span>Workspace</span>
           <IssueBadge count={issueCount} />
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
         </button>
+        <div id="workbook-menu" ref={workbookMenu} popover="auto" className="workspace-panel">
+          {workbook && <>
+            <WorkspaceLink view="Workbook" visit={visitFromMenu} aria-current={managingWorkbook ? 'page' : undefined}>Manage workbook</WorkspaceLink>
+            <WorkspaceLink view="Issues" visit={visitFromMenu} aria-current={view === 'Issues' ? 'page' : undefined}>
+              Import issues <IssueBadge count={issueCount} />
+            </WorkspaceLink>
+          </>}
+          {onLogout && <button type="button" disabled={!!exporting} onClick={onLogout}>Sign out</button>}
+        </div>
       </>}
     </header>
-    <main id="main" ref={page} className={workspace ? 'workspace-main' : 'site-main'} aria-label={openingWorkbook ? 'Schedule' : workbook ? view : undefined} tabIndex={-1}>
-      {!workspace && <div className="page-heading"><h1>Posting schedule</h1><p>NHG Psychiatry Residency Programme</p></div>}
-      {!openingWorkbook && <section id={workbook ? 'workbook-menu' : undefined} popover={workbook ? 'auto' : undefined} className="workspace-panel" aria-labelledby="import-title">
-        <div className="panel-heading"><h2 id="import-title">Workbook import</h2></div>
-        <div className={`workbook-chooser ${dragging ? 'is-dragging' : ''}`} onDragOver={(event) => { event.preventDefault(); if (!busy) setDragging(true) }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }} onDrop={(event) => { event.preventDefault(); setDragging(false); choose(Array.from(event.dataTransfer.files)) }}>
-          <div className="upload-copy">{file ? <><h3 className="filename">{file.name}</h3><p>{fileSize} · Imported for {workbook?.target_year}–{workbook && workbook.target_year + 1}</p><p>Remove clears the workbook and draft. History review decisions are kept.</p></> : <><h3>Start with your programme workbook</h3><p>Choose or drop one .xlsx workbook, up to 10 MB.</p></>}</div>
-          {workbook && <WorkspaceLink view="Issues" visit={reviewIssues} className="flex min-h-11 items-center justify-between text-[13px] font-medium hover:underline">
-            Review import issues <IssueBadge count={issueCount} />
-          </WorkspaceLink>}
-          <div className="upload-actions"><input ref={input} type="file" accept=".xlsx" hidden disabled={busy || !!exporting} aria-label="Programme workbook" onChange={(event) => { choose(Array.from(event.target.files || [])); event.target.value = '' }} /><button ref={browse} className="button" type="button" disabled={busy || !!exporting} aria-describedby={error ? 'import-error' : undefined} onClick={() => input.current?.click()}>{file ? 'Replace workbook' : 'Choose workbook'}</button>{file && <button className="button button-secondary" type="button" disabled={busy || !!exporting} onClick={removeWorkbook}>Remove</button>}</div>
+    <main id="main" ref={page} className={workspace && !managingWorkbook ? 'workspace-main' : 'site-main workbook-entry'} aria-label={managingWorkbook ? 'Manage workbook' : openingWorkbook ? 'Schedule' : workbook ? view : undefined} tabIndex={-1}>
+      {(!workspace || managingWorkbook) && <section className="workspace-panel" aria-labelledby="import-title" aria-busy={busy}>
+        <div className={`workbook-chooser ${dragging ? 'is-dragging' : ''}`}
+          onDragOver={event => { event.preventDefault(); if (!busy && !exporting) setDragging(true) }}
+          onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false) }}
+          onDrop={event => { event.preventDefault(); setDragging(false); choose(Array.from(event.dataTransfer.files)) }}>
+          <h1 id="import-title" className="year-range">{managingWorkbook ? 'Manage workbook' : 'Import workbook'}</h1>
+          {file && workbook && <div className="upload-copy">
+            <h2 className="filename">{file.name}</h2>
+            <p>{fileSize} · Imported for {workbook.target_year}–{workbook.target_year + 1}</p>
+          </div>}
+          <div className="upload-actions">
+            <input ref={input} type="file" accept=".xlsx" hidden disabled={busy || !!exporting} aria-label="Programme workbook" onChange={event => {
+              choose(Array.from(event.currentTarget.files ?? []))
+              event.currentTarget.value = ''
+            }} />
+            <button ref={browse} className={`button${file ? ' button-secondary' : ''}`} type="button" disabled={busy || !!exporting}
+              aria-describedby={file ? error ? 'import-error' : undefined : error ? 'import-guidance import-error' : 'import-guidance'}
+              onClick={() => input.current?.click()}>{file ? 'Replace workbook' : 'Choose workbook'}</button>
+            {file && <button className="workbook-remove" type="button" disabled={busy || !!exporting} aria-haspopup="dialog" onClick={event => {
+              event.currentTarget.focus()
+              removeDialog.current?.showModal()
+            }}>Remove</button>}
+          </div>
+          {managingWorkbook && <WorkspaceLink view="Schedule" visit={visitSchedule} className="workbook-schedule-link">View schedule</WorkspaceLink>}
+          {!workspace && <p id="import-guidance">Or drop an .xlsx file here · Up to 10 MB</p>}
         </div>
       </section>}
+      {managingWorkbook && <dialog ref={removeDialog} className="draft-block-editor" aria-labelledby="remove-workbook-title" aria-describedby="remove-workbook-description" {...removeBackdrop}>
+        <h3 id="remove-workbook-title">Remove workbook?</h3>
+        <p id="remove-workbook-description" className="mt-3">This clears the workbook and its draft. Saved history review decisions will be kept.</p>
+        <form method="dialog"><footer className="gap-2">
+          <button className="button button-secondary">Cancel</button>
+          <button className="button workbook-remove-confirm" type="button" disabled={busy || !!exporting} onClick={removeWorkbook}>Remove workbook</button>
+        </footer></form>
+      </dialog>}
       <div className="import-feedback">
-        <p role="status" className={openingWorkbook ? 'sr-only' : 'whitespace-pre-wrap wrap-anywhere'}>{openingWorkbook ? 'Loading schedule' : draftMemory.notice}</p>
+        <p role="status" className={openingWorkbook && !managingWorkbook ? 'sr-only' : 'whitespace-pre-wrap wrap-anywhere'}>{openingWorkbook ? managingWorkbook ? 'Importing workbook…' : 'Loading schedule' : draftMemory.notice}</p>
         <span className="sr-only" role="status">{file && !busy && !error && `Loaded ${file.name}, ${fileSize}.${issueCount ? ` ${issueLabel}.` : ''}`}</span>
         {storageError && <p role="status" className="error-message">{storageError}</p>}
         {error && <p id="import-error" role="alert" className="error-message">{error}{file && ` Still using ${file.name} (${fileSize}).`}</p>}
       </div>
-      {(workbook || busy) && <section ref={review} key={sessionId} style={{ minHeight: loading === 'year' ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
-        {workbook && !openingWorkbook && view !== 'Schedule' && <div className="schedule-toolbar">
+      {(workbook || busy) && <section hidden={managingWorkbook} ref={review} key={sessionId} style={{ minHeight: loading === 'year' ? loadingHeight : undefined }} aria-label="Workbook review" aria-busy={busy}>
+        {workbook && !openingWorkbook && !managingWorkbook && view !== 'Schedule' && <div className="schedule-toolbar">
           <div className="year-navigation">
             <h1 className="year-range">{primaryView(view) ?? view}</h1>
             {primaryView(view) === 'Residents' && <nav className="resident-views" aria-label="Resident views">
@@ -1363,7 +1408,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           hideNonmatching={hideNonmatching}
           filters={filters} matchesPosting={matchesPosting} emptyState={emptyState}
         /> : busy && <><span className="sr-only" role="status">Loading workbook data</span><Skeleton /></>}
-        {workbook && views.filter(item => item !== 'Schedule').map(item =>
+        {workbook && views.filter(item => item !== 'Schedule' && item !== 'Workbook').map(item =>
           <ReviewPage key={item} active={!busy && view === item}>
             <Review workbook={editedWorkbook ?? workbook} view={item} onFind={findInSchedule}
               yearPicker={<label>Planning year<select value={year ?? ''} disabled={busy} onChange={event => selectYear(Number(event.target.value))}>{years.map(value => <option key={value} value={value}>Jul {value} - Jun {value + 1}</option>)}</select></label>}

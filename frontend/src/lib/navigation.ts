@@ -1,9 +1,9 @@
 export const primaryViews = ['Schedule', 'Residents', 'Requests', 'Postings'] as const
-export const views = [...primaryViews, 'History review', 'Issues'] as const
+export const views = [...primaryViews, 'History review', 'Issues', 'Workbook'] as const
 export type View = typeof views[number]
 
 export function primaryView(view: View) {
-  if (view === 'Issues') return undefined
+  if (view === 'Issues' || view === 'Workbook') return undefined
   return view === 'History review' ? 'Residents' : view
 }
 
