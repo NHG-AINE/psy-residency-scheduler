@@ -1,4 +1,4 @@
-import { requestTotals } from '../lib/draft-schedule'
+import { requestStatusLabels, requestTotals } from '../lib/draft-schedule'
 import type { DraftSchedule, RequestStatus } from '../lib/draft-schedule'
 
 export default function RequestOutcomeFilter({ draft, selected, onChange, disabled }: {
@@ -10,9 +10,9 @@ export default function RequestOutcomeFilter({ draft, selected, onChange, disabl
   return <label className="request-outcome-filter">Request outcome
     <select value={selected ?? ''} disabled={disabled} onChange={(event) => onChange((event.target.value || null) as RequestStatus | null)}>
       <option value="">All request outcomes ({total})</option>
-      <option value="met">Met ({met})</option>
-      <option value="not_met">Not met ({not_met})</option>
-      {(pending > 0 || selected === 'pending') && <option value="pending">Pending ({pending})</option>}
+      <option value="met">{requestStatusLabels.met} ({met})</option>
+      <option value="not_met">{requestStatusLabels.not_met} ({not_met})</option>
+      {(pending > 0 || selected === 'pending') && <option value="pending">{requestStatusLabels.pending} ({pending})</option>}
     </select>
   </label>
 }
