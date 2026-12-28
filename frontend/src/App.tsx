@@ -947,6 +947,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const restoring = loading === 'restore'
   const openingWorkbook = restoring || loading === 'file'
   const [exporting, setExporting] = useState<ExcelExport | null>(null)
+  const workbookActionsLocked = busy || exporting !== null
   const [exportError, setExportError] = useState<{ file: File; draft: DraftSchedule | null; message: string } | null>(null)
   const [storageError, setStorageError] = useState('')
   const currentSession = useRef<{ file: File; workbook: Workbook } | null>(null)
@@ -1212,7 +1213,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     }
   }
   function choose(files: File[]) {
-    if (busy || exporting || !files.length) return
+    if (workbookActionsLocked || !files.length) return
     const problem = workbookError(files)
     if (problem) { setError(problem); return }
     void load(files[0])
@@ -1229,7 +1230,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     }
   }
   function removeWorkbook() {
-    if (busy || exporting) return
+    if (workbookActionsLocked) return
     removeDialog.current?.close()
     currentSession.current = null
     clearYearCache()
@@ -1341,7 +1342,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     <main id="main" ref={page} className={workspace && !managingWorkbook ? 'workspace-main' : 'site-main workbook-entry'} aria-label={managingWorkbook ? 'Manage workbook' : openingWorkbook ? 'Schedule' : workbook ? view : undefined} tabIndex={-1}>
       {(!workspace || managingWorkbook) && <section className="workspace-panel" aria-labelledby="import-title" aria-busy={busy}>
         <div className={`workbook-chooser ${dragging ? 'is-dragging' : ''}`}
-          onDragOver={event => { event.preventDefault(); if (!busy && !exporting) setDragging(true) }}
+          onDragOver={event => { event.preventDefault(); if (!workbookActionsLocked) setDragging(true) }}
           onDragLeave={event => { if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false) }}
           onDrop={event => { event.preventDefault(); setDragging(false); choose(Array.from(event.dataTransfer.files)) }}>
           <h1 id="import-title" className="year-range">{managingWorkbook ? 'Manage workbook' : 'Import workbook'}</h1>
@@ -1350,14 +1351,14 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
             <p>{fileSize} · Imported for {workbook.target_year}–{workbook.target_year + 1}</p>
           </div>}
           <div className="upload-actions">
-            <input ref={input} type="file" accept=".xlsx" hidden disabled={busy || !!exporting} aria-label="Programme workbook" onChange={event => {
+            <input ref={input} type="file" accept=".xlsx" hidden disabled={workbookActionsLocked} aria-label="Programme workbook" onChange={event => {
               choose(Array.from(event.currentTarget.files ?? []))
               event.currentTarget.value = ''
             }} />
-            <button ref={browse} className={`button${file ? ' button-secondary' : ''}`} type="button" disabled={busy || !!exporting}
+            <button ref={browse} className={`button${file ? ' button-secondary' : ''}`} type="button" disabled={workbookActionsLocked}
               aria-describedby={file ? error ? 'import-error' : undefined : error ? 'import-guidance import-error' : 'import-guidance'}
               onClick={() => input.current?.click()}>{file ? 'Replace workbook' : 'Choose workbook'}</button>
-            {file && <button className="workbook-remove" type="button" disabled={busy || !!exporting} aria-haspopup="dialog" onClick={event => {
+            {file && <button className="workbook-remove" type="button" disabled={workbookActionsLocked} aria-haspopup="dialog" onClick={event => {
               event.currentTarget.focus()
               removeDialog.current?.showModal()
             }}>Remove</button>}
@@ -1371,7 +1372,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
         <p id="remove-workbook-description" className="mt-3">This clears the workbook and its draft. Saved history review decisions will be kept.</p>
         <form method="dialog"><footer className="gap-2">
           <button className="button button-secondary">Cancel</button>
-          <button className="button workbook-remove-confirm" type="button" disabled={busy || !!exporting} onClick={removeWorkbook}>Remove workbook</button>
+          <button className="button workbook-remove-confirm" type="button" disabled={workbookActionsLocked} onClick={removeWorkbook}>Remove workbook</button>
         </footer></form>
       </dialog>}
       <div className="import-feedback">
