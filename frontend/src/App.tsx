@@ -192,7 +192,7 @@ function ResidentDetail({ resident, workbook, onHistoryReview, onFind }: {
         </div>
         <div className="resident-requests">
           <h3>Requests</h3>
-          {requests.length ? requests.map((request, index) => <div className="record" key={index}><p>{show(request.posting_request)}</p><p className="muted">{show(request.period)}{request.remarks && ` · ${request.remarks}`}</p>{source(request.source)}</div>) : <p className="muted">No matching requests.</p>}
+          {requests.length ? requests.map((request, index) => <div className="record" key={index}><p>{show(request.posting_request)}</p><p className="muted">{show(request.period)}{request.remarks && ` · ${request.remarks}`}</p></div>) : <p className="muted">No matching requests.</p>}
         </div>
       </div>}
       {tab === 'Requirements' && open && <ResidentRequirements resident={resident} workbook={workbook} onHistoryReview={onHistoryReview} />}
