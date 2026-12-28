@@ -135,7 +135,7 @@
   .posting-value.core { background: #edf3f8; color: #315c7f; }
   .posting-value.unresolved { background: #f0efed; color: #4e4e4e; }
   .posting-value.elective { background: #f0ebf5; color: #6b527a; }
-  .posting-value.loa, .history-months p.loa { background: #f9ecdf; color: #835630; }
+  .posting-value.loa { background: #f9ecdf; color: #835630; }
   .posting-value.unallocated { @apply border border-dashed border-hairline-strong bg-surface text-muted; }
   .table-note { @apply px-6 py-4 text-xs leading-relaxed text-muted; }
   .empty-note { @apply px-6 py-10 text-sm leading-relaxed text-muted; }
@@ -150,13 +150,6 @@
   dd { @apply mt-1 text-sm; overflow-wrap: anywhere; }
   .record-note { @apply my-4 max-w-[75ch] whitespace-pre-line text-sm leading-relaxed text-body; }
   .record { @apply border-b border-hairline py-4 text-sm leading-relaxed; }
-  .history-year { @apply mt-5; }
-  .history-year + .history-year { @apply border-t border-hairline pt-4; }
-  .history-year h4 { @apply text-sm font-medium; }
-  .history-months { @apply mt-3 grid grid-cols-4 gap-4; }
-  .history-months > div { @apply border-b border-hairline pb-3 text-xs; }
-  .history-months span { @apply font-medium; }
-  .history-months p { @apply mt-2 whitespace-pre-line leading-relaxed text-body; }
   .issue-list { @apply divide-y divide-hairline; }
   .issue-list li { @apply text-sm leading-relaxed; }
   .import-issue summary { @apply flex items-center justify-between gap-6 py-5; list-style: none; }
@@ -230,7 +223,6 @@
   .site-header { @apply px-5; }
   .site-main { @apply px-5 py-7; }
   .workbook-chooser { @apply flex-col items-start gap-5; }
-  .history-months { @apply grid-cols-3; }
 }
 
 @media (max-width: 520px) {
@@ -249,7 +241,7 @@
   .request-outcome-filter { @apply grow; }
   .request-outcome-filter select { @apply w-full; }
   .view-nav button { @apply min-h-11 px-3; }
-  .resident-facts, .history-months { @apply grid-cols-2; }
+  .resident-facts { @apply grid-cols-2; }
   .upload-actions { @apply w-full; }
 }
 

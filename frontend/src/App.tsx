@@ -27,6 +27,7 @@ import MonthlyBreakdown, { type BreakdownFilters } from './components/MonthlyBre
 import ScrollToTop from './components/ScrollToTop'
 import { revealElement, revealScheduleCells } from './lib/scroll'
 import ResidentRequirements from './components/ResidentRequirements'
+import ResidentHistory from './components/ResidentHistory'
 import ImportIssues from './components/ImportIssues'
 import PostingReference from './components/PostingReference'
 import HistoricalPostingReview from './components/HistoricalPostingReview'
@@ -156,15 +157,14 @@ function ResidentDetail({ resident, workbook, onHistoryReview, onFind }: {
 }) {
   const [tab, setTab] = useState('Overview')
   const [open, setOpen] = useState(false)
-  const stopScroll = useRef<(() => void) | undefined>(undefined)
-  useLayoutEffect(() => () => stopScroll.current?.(), [])
+  const detailsRef = useRef<HTMLDetailsElement>(null)
+  useLayoutEffect(() => {
+    const details = detailsRef.current
+    if (open && details?.open) return revealElement(details)
+  }, [open, tab])
   const requests = workbook.requests.filter((request) => request.posting_request?.trim() && linked(resident.source, request.matched_resident_source))
-  const histories = workbook.histories.map((history) => ({ ...history, residents: history.residents.filter((person) => linked(resident.source, person.matched_resident_source)) })).filter((history) => history.residents.length)
-  return <details name="resident-reviews" className="resident-detail" onToggle={({ currentTarget }) => {
-    setOpen(currentTarget.open)
-    stopScroll.current?.()
-    if (currentTarget.open) stopScroll.current = revealElement(currentTarget)
-  }}>
+  return <details ref={detailsRef} name="resident-reviews" className="resident-detail"
+    onToggle={({ currentTarget }) => setOpen(currentTarget.open)}>
     <summary><span>
       <strong>{resident.name || resident.mcr || 'Unnamed resident'}</strong>
       <small>{[resident.residency_year, resident.mcr].filter(Boolean).join(' · ')}</small>
@@ -197,12 +197,7 @@ function ResidentDetail({ resident, workbook, onHistoryReview, onFind }: {
         </div>
       </div>}
       {tab === 'Requirements' && open && <ResidentRequirements resident={resident} workbook={workbook} onHistoryReview={onHistoryReview} />}
-      {tab === 'History' && <div>
-        {histories.length ? histories.map((history) => <div className="history-year" key={history.sheet}>
-          <h4>{history.year}–{history.year + 1}</h4>
-          {history.residents.map((person, index) => <div key={index}>{source(person.source)}<div className="history-months">{person.postings.map((posting) => <div key={posting.month}><span>{monthLabel(posting.month)}</span><p className={posting.status === 'loa' ? 'posting-value loa' : undefined}>{posting.status === 'loa' ? 'LOA' : posting.status === 'blank' ? 'No entry' : posting.value}</p>{source(posting.source)}</div>)}</div>{person.remarks && <p className="record-note">{person.remarks}</p>}</div>)}
-        </div>) : <p className="muted">No matching history.</p>}
-      </div>}
+      {tab === 'History' && <ResidentHistory histories={workbook.histories} residentSource={resident.source} />}
     </div>
   </details>
 }

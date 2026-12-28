@@ -5,14 +5,14 @@ import { resolvedCatalogueTarget } from './history-review.ts'
 export type PostingBlock = Resident['postings']
 const monthIndex = (month: string) => Number(month.slice(0, 4)) * 12 + Number(month.slice(5, 7))
 
-export function groupPostings(postings: Resident['postings'], remarks?: Record<string, string>): PostingBlock[] {
+export function groupPostings(postings: Resident['postings'], remarks?: Record<string, string>, valueMode: 'posting' | 'all' = 'posting'): PostingBlock[] {
   const blocks: PostingBlock[] = []
   for (const posting of postings) {
     const block = blocks[blocks.length - 1]
     const previous = block?.[block.length - 1]
     if (previous && !remarks?.[postingRemarkKey(posting.source, posting.month)]
       && previous.status === posting.status && previous.draft === posting.draft && previous.draftCategory === posting.draftCategory && previous.draftBlockStart === posting.draftBlockStart && previous.unresolvedDraft === posting.unresolvedDraft
-      && (posting.status !== 'posting' || previous.value === posting.value)
+      && (previous.value === posting.value || (valueMode === 'posting' && posting.status !== 'posting'))
       && monthIndex(posting.month) === monthIndex(previous.month) + 1) {
       block.push(posting)
     } else {
