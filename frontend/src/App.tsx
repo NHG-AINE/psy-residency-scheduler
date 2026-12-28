@@ -256,7 +256,6 @@ function Review({ workbook, view, yearPicker, onHistoryWarnings, hasHistoryWarni
       {levels.map(level => <option key={level}>{level}</option>)}
     </select></label>}
     {(query || selected) && <button className="clear-filters" type="button" onClick={() => { setQuery(''); setFilter('') }}>Clear filters</button>}
-    {requestsPage && <p className="sheet-label">Source: {workbook.target_sheet}</p>}
     {!requestsPage && <p className="resident-count" role="status">{residents.length} {residents.length === 1 ? 'resident' : 'residents'}</p>}
   </div>
   if (requestsPage) {
@@ -1391,7 +1390,6 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
           <div className="year-navigation">
             <h1 className="year-range">{primaryView(view) ?? view}</h1>
           </div>
-          <span className="muted">Jul {year} – Jun {(year ?? workbook.target_year) + 1}</span>
         </div>}
         {openingWorkbook ? <>
           <div className="schedule-toolbar" inert>

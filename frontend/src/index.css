@@ -77,13 +77,11 @@
   label { @apply block text-[13px] font-medium; }
   select, input[type='search'] { @apply mt-2 block min-h-10 rounded-lg border bg-surface px-3 py-2 text-sm font-normal text-ink; border-color: #938c84; }
   select:disabled { @apply opacity-50; }
-  .sheet-label { @apply max-w-[60ch] text-xs text-muted; overflow-wrap: anywhere; }
   .view-nav { @apply flex gap-1 overflow-x-auto border-y border-hairline px-6 py-2; }
   .view-nav button { @apply min-h-10 shrink-0 rounded-full px-4 text-[13px] text-body hover:bg-surface-strong disabled:opacity-50; }
   .view-nav button.active { @apply bg-primary text-white; }
   .search-toolbar { @apply flex flex-wrap items-end gap-4 px-6 py-5; }
   .search-toolbar .search-field { @apply min-w-0 flex-1; flex-basis: 220px; }
-  .search-toolbar .sheet-label { @apply ml-auto self-center; }
   input[type='search'] { @apply w-full max-w-sm; }
   input::placeholder { color: var(--color-muted); }
   .table-scroll { @apply relative max-w-full overflow-x-auto; }
