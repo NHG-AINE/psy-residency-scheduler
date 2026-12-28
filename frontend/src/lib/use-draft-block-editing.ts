@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { draftWarningLines } from './draft-warning-copy'
-import { applyDraftLoa, draftBaseline, prepareDraftEdit, type DraftLoa } from './draft-edit-history'
+import { draftBaseline, prepareDraftEdit } from './draft-edit-history'
 import { draftContinuation, draftContinuationText, draftDropEdges, draftInsertion, draftSwapLayout, draftSwapOutcome, monthRanges, uploadedMoveLayout, validateDraftChange } from './draft-schedule'
 import type { DraftChange, DraftChangeIssue, DraftChangeResult, DraftInsertionSide, DraftSchedule } from './draft-schedule'
 import { reviewScheduleChange } from './manual-schedule'
@@ -16,6 +16,7 @@ export type DraftBlock = DraftCell & { name: string; id: string; anchor: HTMLBut
   visibleMonths: string[]; uploadedMonths?: MoveMonth[]; offering?: Source; interrupted?: string }
 export type DraftDestination = DraftCell & { side?: DraftInsertionSide }
 type ReleasedMove = { from: DraftBlock; focus: DraftBlock; anchor: HTMLElement; keyboard: boolean; kind: 'insert' | 'swap'; blocks: (string | undefined)[] | null; description: string; crossesCutoff: boolean }
+type MoveChange = Extract<DraftChange, { kind: ReleasedMove['kind'] }> | UploadedSwap
 
 function sameBlock(a: DraftCell | null | undefined, b: DraftCell | null | undefined) {
   return !!a && !!b && sameSource(a.source, b.source) && a.start === b.start
@@ -66,8 +67,8 @@ export function useDraftBlockEditing(workbook: Workbook, draft: DraftSchedule | 
   // Verification replaces the schedule but preserves the planner's last operation.
   const revision = draft && (savedResult?.undoChanges?.at(-1) ?? draft)
   const [context, setContext] = useState({ workbook, revision, disabled })
-  const active = useRef<{ controller: AbortController; leave?: DraftLoa
-    waiting?: [DraftChange, DraftCell[], ReleasedMove?]
+  const active = useRef<{ controller: AbortController
+    waiting?: [MoveChange, DraftCell[], ReleasedMove]
     upload?: { change: UploadedSwap; result: ManualReview }
     prepared?: { previous: SavedDraft; next: SavedDraft; issues: DraftChangeIssue[] } } | null>(null)
   if (context.workbook !== workbook || context.revision !== revision || context.disabled !== disabled) {
@@ -153,18 +154,13 @@ export function useDraftBlockEditing(workbook: Workbook, draft: DraftSchedule | 
     announce(name ? `Undid ${action ? `the posting ${action}` : 'the last change'} to ${name}’s draft.` : 'Undid the selected schedule change.')
   }
 
-  function check(change: DraftChange | UploadedSwap, affected: DraftCell[], release?: ReleasedMove) {
+  function check(change: MoveChange, affected: DraftCell[], release: ReleasedMove) {
     clearPreview()
     const previous = getSavedResult()
     const uploaded = 'action' in change
     if (disabled || !uploaded && (!draft || previous?.data !== draft)) return
     const operation: NonNullable<typeof active.current> = { controller: new AbortController() }
     active.current = operation
-    if (!uploaded && change.kind === 'loa') {
-      operation.leave = change
-      setPreview({ draft, issues: [] })
-      return
-    }
     if (!uploaded && previous?.pendingLoa) {
       if (loaFailed) {
         setPreview({ draft: null, issues: [{ severity: 'hard', code: 'validation_error', affected: [],
@@ -177,7 +173,7 @@ export function useDraftBlockEditing(workbook: Workbook, draft: DraftSchedule | 
     }
     setChecking(true)
     const action = (uploaded ? change.side : change.kind === 'insert') ? 'move' : 'swap'
-    if (release) announce(`Checking the ${action}.`)
+    announce(`Checking the ${action}.`)
     const { signal } = operation.controller
     void (async () => {
       let result: DraftChangeResult
@@ -203,15 +199,13 @@ export function useDraftBlockEditing(workbook: Workbook, draft: DraftSchedule | 
       }
       if (signal.aborted || active.current !== operation) return
       const outcome = draftSwapOutcome(result)
-      if (release && outcome === 'clean') {
+      if (outcome === 'clean') {
         if (await applyReleased(release) || signal.aborted || active.current !== operation) return
       }
-      if (release?.blocks && outcome !== 'warning') setReturning(release)
+      if (release.blocks && outcome !== 'warning') setReturning(release)
       setPreview(result); setChecking(false)
-      if (release) {
-        announce(outcome === 'warning' ? `Review the ${action} warning before applying.`
-          : result.issues.map((issue) => issue.message).join(' ') || `Could not apply this ${action}. Try again.`)
-      }
+      announce(outcome === 'warning' ? `Review the ${action} warning before applying.`
+        : result.issues.map((issue) => issue.message).join(' ') || `Could not apply this ${action}. Try again.`)
     })()
   }
 
@@ -225,15 +219,12 @@ export function useDraftBlockEditing(workbook: Workbook, draft: DraftSchedule | 
     }
   }
 
-  function apply(block: DraftBlock, release?: ReleasedMove) {
-    const leave = active.current?.leave
-    const previous = getSavedResult()
-    const prepared = leave && previous
-      ? { previous, next: applyDraftLoa(previous, leave), issues: [] }
-      : active.current?.prepared
+  function apply(release: ReleasedMove) {
+    const block = release.focus
+    const prepared = active.current?.prepared
     const upload = active.current?.upload
     if (upload ? !saveManualChange(upload.change, upload.result)
-      : !prepared || !applyChange(prepared.previous, prepared.next, release && { resident: release.from.source, positions: release.blocks })) return false
+      : !prepared || !applyChange(prepared.previous, prepared.next, { resident: release.from.source, positions: release.blocks })) return false
     cancelMove(); setEditor(null); setReturning(null)
     const warnings = draftWarningLines(upload?.result.issues ?? prepared!.issues).map(({ title, description }) => title ? `${title}: ${description}` : description)
     announce([`${block.name}’s draft updated.`, ...warnings].join(' '))
@@ -248,7 +239,7 @@ export function useDraftBlockEditing(workbook: Workbook, draft: DraftSchedule | 
     await new Promise(requestAnimationFrame)
     const layer = release.anchor.closest('tr')?.querySelector('.draft-move-preview')
     await Promise.allSettled(layer?.getAnimations({ subtree: true }).map((animation) => animation.finished) ?? [])
-    return release.anchor.isConnected && active.current === operation && apply(release.focus, release)
+    return release.anchor.isConnected && active.current === operation && apply(release)
   }
 
   function finishDrag() {
