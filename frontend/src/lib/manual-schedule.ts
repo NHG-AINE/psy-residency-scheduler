@@ -1,4 +1,5 @@
 import { apiFetch } from './auth.ts'
+import { monthRanges } from './draft-schedule.ts'
 import type { DraftChangeIssue, DraftEditOption, DraftInsertionSide, DraftSchedule } from './draft-schedule'
 import type { DraftUndoEntry } from './draft-edit-history.ts'
 import type { ReviewStore } from './history-review'
@@ -15,6 +16,10 @@ type ManualUndoEntry = {
 }
 export type ManualSchedule = { corrections: ScheduleCorrections; reviews: Record<number, DraftSchedule>; undo?: Record<number, ManualUndoEntry[]> }
 export const emptyManualSchedule: ManualSchedule = { corrections: {}, reviews: {} }
+
+export function clearPostingMonths(months: string[], first: string, last: string, blankMonths: string[]) {
+  return months.filter(month => month >= first && month <= last && !blankMonths.includes(month))
+}
 
 export function rangeRemarkEdit(first: string, last: string, original: string, moving: boolean,
   stored: (month: string) => string | undefined, drafts: Record<string, string>) {
@@ -162,8 +167,9 @@ export function recordManualEdit(manual: ManualSchedule, workbook: Workbook, cha
   const first = change.action === 'swap' && change.other_start < change.start ? change.other_start : change.start
   const last = change.action === 'swap' && change.other_through > change.through ? change.other_through : change.through
   const remarkChanges = manualRemarkChanges(before, after)
-  const affected = [...new Set([...workbook.months.filter(({ month }) => month >= first && month <= last)
-    .map(({ month }) => postingRemarkKey(change.resident, month)), ...Object.keys(remarkChanges)])]
+  const dates = change.action === 'clear' && change.clear_months
+    ? change.clear_months : workbook.months.filter(({ month }) => month >= first && month <= last).map(({ month }) => month)
+  const affected = [...new Set([...dates.map(month => postingRemarkKey(change.resident, month)), ...Object.keys(remarkChanges)])]
   const remarkMove = review.positions && Object.fromEntries(review.positions.flatMap((from, index) => {
     const to = workbook.months[index].month
     return from === to ? [] : [[postingRemarkKey(change.resident, to), postingRemarkKey(change.resident, from)]]
@@ -207,7 +213,7 @@ export async function undoEarlierManualEdit(manual: ManualSchedule, year: number
 export type ManualChange = {
   resident: Source; start: string; through: string
   action: 'posting' | 'custom' | 'loa' | 'clear' | 'restore' | 'remarks'
-  offering?: Source; custom?: string
+  offering?: Source; custom?: string; clear_months?: string[]
 }
 
 export type UploadedSwap = Omit<ManualChange, 'action'> & { action: 'swap'; other_start: string; other_through: string; side?: DraftInsertionSide }
@@ -225,7 +231,8 @@ export function describeManualEdit(change: ManualChange | UploadedSwap, review: 
   }
   const label = change.action === 'loa' ? 'LOA' : change.action === 'clear' ? 'Clear posting'
     : change.action === 'restore' ? 'Restore posting' : review.changes?.[change.start]?.value || 'Posting edit'
-  return { name, detail: `${label} · ${datesLabel(change.start, change.through)}` }
+  const dates = change.action === 'clear' && change.clear_months ? monthRanges(change.clear_months, datesLabel) : datesLabel(change.start, change.through)
+  return { name, detail: `${label} · ${dates}` }
 }
 
 export async function reviewScheduleChange(workbook: Workbook, store: ReviewStore, draft: DraftSchedule | null,

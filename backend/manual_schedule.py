@@ -365,6 +365,11 @@ def review_manual_change(workbook, store, draft, change):
     if first not in dates or last not in dates or first > last:
         raise ValueError("Choose consecutive months in this schedule.")
     selected = dates[dates.index(first):dates.index(last) + 1]
+    clear_months = change.get("clear_months")
+    if clear_months is not None:
+        if change["action"] != "clear" or not clear_months or not set(clear_months).issubset(selected):
+            raise ValueError("Choose months to clear within the selected range.")
+        selected = [month for month in selected if month in clear_months]
     identity = _resident_key(change["resident"])
     pair = next(((raw, person) for raw, person in zip(workbook["residents"], prepared["residents"])
                  if _resident_key(raw["source"]) == identity), None)

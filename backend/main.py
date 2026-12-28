@@ -254,6 +254,7 @@ class ManualRange(DraftBlockChange):
     side: Literal["before", "after"] | None = None
     offering: dict | None = None
     custom: str | None = Field(default=None, max_length=255)
+    clear_months: list[str] | None = Field(default=None, max_length=12)
 
 
 class ManualScheduleRequest(RequirementLedgerRequest):
