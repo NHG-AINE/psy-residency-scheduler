@@ -545,7 +545,6 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                                    and o['residency_year'] == target.get('residency_year') and o['label'] == label), None)
                     if option is None:
                         raise WorkbookError('Draft posting references do not match the workbook catalogue.')
-                    coord = f"{months[month['month']]}{row}"
                     assignments[coord] = 'LOA' if interrupted_target else label + (' (Elective)' if option['category'] == 'elective' else '')
                     for merged in sheet.merged_cells.ranges:
                         if coord not in merged:
@@ -572,9 +571,6 @@ def export_workbook(content, target_year, draft, breakdown=None, remarks=None, r
                         if coord not in merged:
                             continue
                         anchor = sheet.cell(merged.min_row, merged.min_col)
-                        if (anchor.value is not None or merged.min_row != row or merged.max_row != row
-                                or not all(get_column_letter(c) in months.values() for c in range(merged.min_col, merged.max_col + 1))):
-                            raise WorkbookError('A generated posting overlaps a preserved merged note.')
                         if sheet[coord].style_id == 0:
                             inherited_style = anchor.style_id
                         unmerged.add(str(merged))

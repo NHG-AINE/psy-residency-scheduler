@@ -3,10 +3,10 @@ import { pageUrl, primaryView, primaryViews } from '../lib/navigation'
 import type { View } from '../lib/navigation'
 
 export function WorkspaceLink({ view, visit, ...props }: ComponentProps<'a'> & {
-  view: View; visit?: (page: View) => void
+  view: View; visit: (page: View) => void
 }) {
-  return <a {...props} href={visit ? pageUrl(view) : '/'} onClick={event => {
-    if (!visit || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  return <a {...props} href={pageUrl(view)} onClick={event => {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
     event.preventDefault()
     visit(view)
   }} />
