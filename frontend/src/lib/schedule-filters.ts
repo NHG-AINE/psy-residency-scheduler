@@ -44,7 +44,7 @@ export function scheduleChoices(catalogue: Workbook['postings'] | undefined, ins
 export function filterAssignedResidents(residents: Resident[], draft: DraftSchedule | null, review?: HistoryReview, matches?: PostingMatcher) {
   if (!matches) return residents
   return residents.filter(resident => groupPostings(draftPostings(resident, draft, review?.completed_months)).some(block => {
-    const display = postingDisplay(block, 'catalogue', review?.entries)
+    const display = postingDisplay(block, review?.entries)
     return matches(display.label, block[0].status, display.catalogueSource)
   }))
 }
