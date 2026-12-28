@@ -1,6 +1,7 @@
 import json
 import os
 import zlib
+from contextlib import asynccontextmanager
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
@@ -81,20 +82,26 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/import")
-async def import_workbook(file: UploadFile = File(...), target_year: int | None = Form(None)) -> dict:
+@asynccontextmanager
+async def _workbook_upload(file: UploadFile):
     try:
         if not file.filename or not file.filename.lower().endswith(".xlsx"):
             raise HTTPException(400, "Choose an .xlsx workbook")
         content = await file.read(MAX_UPLOAD_BYTES + 1)
         if len(content) > MAX_UPLOAD_BYTES:
             raise HTTPException(413, "Workbook exceeds the 10 MB upload limit")
+        yield content
+    finally:
+        await file.close()
+
+
+@app.post("/api/import")
+async def import_workbook(file: UploadFile = File(...), target_year: int | None = Form(None)) -> dict:
+    async with _workbook_upload(file) as content:
         try:
             return await run_in_threadpool(parse_workbook, content, target_year)
         except WorkbookError as exc:
             raise HTTPException(400, str(exc)) from exc
-    finally:
-        await file.close()
 
 
 class HistoryReviewRequest(BaseModel):
@@ -392,12 +399,7 @@ class ExportRoute(APIRoute):
 async def export_current(originalFile: UploadFile = File(...), target_year: int = Form(...),
                          breakdown: str = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None),
                          row_filter: str | None = Form(None), corrections: str | None = Form(None)):
-    try:
-        if not originalFile.filename or not originalFile.filename.lower().endswith(".xlsx"):
-            raise HTTPException(400, "Choose an .xlsx workbook")
-        content = await originalFile.read(MAX_UPLOAD_BYTES + 1)
-        if len(content) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, "Workbook exceeds the 10 MB upload limit")
+    async with _workbook_upload(originalFile) as content:
         try:
             data = json.loads(draft) if draft else None
             snapshot = json.loads(breakdown)
@@ -413,20 +415,13 @@ async def export_current(originalFile: UploadFile = File(...), target_year: int 
         return Response(output, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename),
                                  "X-Export-Retained-Residents": json.dumps(retained, ensure_ascii=True)})
-    finally:
-        await originalFile.close()
 
 
 app.router.add_api_route("/api/export", export_current, methods=["POST"], route_class_override=ExportRoute)
 
 
 async def export_next_year(originalFile: UploadFile = File(...), target_year: int = Form(...), draft: str | None = Form(None), remarks: str | None = Form(None), corrections: str | None = Form(None)):
-    try:
-        if not originalFile.filename or not originalFile.filename.lower().endswith(".xlsx"):
-            raise HTTPException(400, "Choose an .xlsx workbook")
-        content = await originalFile.read(MAX_UPLOAD_BYTES + 1)
-        if len(content) > MAX_UPLOAD_BYTES:
-            raise HTTPException(413, "Workbook exceeds the 10 MB upload limit")
+    async with _workbook_upload(originalFile) as content:
         try:
             data = json.loads(draft) if draft is not None else None
             output, target_year, warnings = await run_in_threadpool(prepare_next_workbook, content, data, target_year=target_year, remarks=json.loads(remarks) if remarks else None,
@@ -438,8 +433,6 @@ async def export_next_year(originalFile: UploadFile = File(...), target_year: in
         return Response(output, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(filename),
                                  "X-Preparation-Review": json.dumps(warnings, separators=(",", ":"))})
-    finally:
-        await originalFile.close()
 
 
 app.router.add_api_route("/api/export/prepare-next-year", export_next_year, methods=["POST"], route_class_override=ExportRoute)
