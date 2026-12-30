@@ -13,7 +13,7 @@ import type { PostingMatcher } from './lib/schedule-filters'
 import RequestOutcomeFilter from './components/RequestOutcomeFilter'
 import RequestsTable from './components/RequestsTable'
 import type { DraftChange, DraftChangeIssue, DraftSchedule, RequestStatus } from './lib/draft-schedule'
-import { blockStarts, draftBlockerLabel, draftContinuation, draftInsertion, uploadedMoveLayout, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestSummary, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
+import { blockStarts, draftBlockerLabel, draftContinuation, draftInsertion, uploadedMoveLayout, draftPostings, draftPreviewIssuesForRow, draftResidentYear, groupDraftResidents, requestStatusLabels, requestSummary, filterRequestResidents, isUsableDraft, validateDraftChange } from './lib/draft-schedule'
 import { draftDestinationError, issuesForCell, useDraftBlockEditing } from './lib/use-draft-block-editing'
 import { createMonthSelection } from './lib/month-range-drag'
 import type { HeldMonthControl } from './lib/month-range-drag'
@@ -56,6 +56,7 @@ const show = (value: string | null | undefined) => value || '—'
 function RequestIndicatorIcon({ status }: { status: RequestStatus }) {
   return <svg viewBox="0 0 16 16" aria-hidden="true">{status === 'met'
     ? <path d="m3 8 3 3 7-7" fill="none" stroke="currentColor" strokeWidth="2" />
+    : status === 'partially_met' ? <path d="M4 8h8" stroke="currentColor" strokeWidth="2" />
     : <path d="m4 4 8 8m0-8-8 8" fill="none" stroke="currentColor" strokeWidth="2" />}</svg>
 }
 
@@ -823,9 +824,9 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
                 <DraftWarningDetails issues={training} />
               </div></>}
             <small>{words(`${show(resident.mcr)} · ${show(draftResidentYear(resident, draft))}`)}</small>
-            {rows.length > 0 && <div className="request-counts">{(['met', 'not_met', 'pending'] as const).map((status) => {
+            {rows.length > 0 && <div className="request-counts">{(Object.keys(requestStatusLabels) as RequestStatus[]).map((status) => {
               const count = counts[status]
-              const label = status === 'not_met' ? 'not met' : status
+              const label = requestStatusLabels[status].toLowerCase()
               return count > 0 && <RequestDetails className={`request-count ${status}`} key={status} name={show(resident.name)} rows={rows.filter((row) => row.status === status)} hint={`${count} ${label} - click for details`}>{count} {label}</RequestDetails>
             })}</div>}
           </th>

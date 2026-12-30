@@ -294,15 +294,18 @@ test('request summaries and markers share draft outcomes and exclude duplicates'
     { request, status: 'met' as const, matched_months: ['2027-07'] },
     { request, status: 'not_met' as const, replacement_months: ['2027-10'], reason: 'R4 Inpatient must be outside IMH.', reason_code: 'r1_imh_exclusion' },
     { request, status: 'pending' as const, reason: 'Clarify' },
+    { request, status: 'partially_met' as const, matched_months: ['2028-06'], fulfilled_months: 1, fulfilment_duration: 3 },
     { request, status: 'met' as const, duplicate_of: 0, matched_months: ['2027-07'] },
   ]
   const summary = requestSummary(resident, draftWithRequests(rows))
-  assert.deepEqual(summary.counts, { met: 1, not_met: 1, pending: 1 })
+  assert.deepEqual(summary.counts, { met: 1, partially_met: 1, not_met: 1, pending: 1 })
+  assert.equal(summary.indicator(['2028-06'])?.status, 'partially_met')
+  assert.deepEqual(filterRequestResidents([resident], draftWithRequests(rows), 'partially_met'), [resident])
   assert.equal(summary.indicator(['2027-07'])?.status, 'met')
   assert.equal(summary.indicator(['2027-10'])?.status, 'not_met')
   assert.equal(summary.indicator(['2027-10'])?.reason, 'R4 Inpatient must be outside IMH.')
   assert.equal(summary.indicator(['2027-08']), undefined)
-  assert.deepEqual(requestSummary(resident, null).counts, { met: 0, not_met: 0, pending: 0 })
+  assert.deepEqual(requestSummary(resident, null).counts, { met: 0, partially_met: 0, not_met: 0, pending: 0 })
 })
 
 
@@ -341,12 +344,12 @@ test('alternative outcomes count once and mark only the selected months', () => 
   ]
   const group = { request, status: 'met' as const, alternatives, matched_months: ['2028-04'], replacement_months: [] }
   const groupedDraft = draftWithRequests([group])
-  assert.deepEqual(requestTotals(groupedDraft), { met: 1, not_met: 0, pending: 0 })
+  assert.deepEqual(requestTotals(groupedDraft), { met: 1, partially_met: 0, not_met: 0, pending: 0 })
   assert.equal(requestSummary(resident, groupedDraft).indicator(['2028-01']), undefined)
   assert.equal(requestSummary(resident, groupedDraft).indicator(['2028-04'])?.status, 'met')
   assert.deepEqual(filterRequestResidents([resident], groupedDraft, 'not_met'), [])
   groupedDraft.residents[0].requests = [{ ...group, status: 'not_met', matched_months: [], replacement_months: ['2028-01'] }]
-  assert.deepEqual(requestTotals(groupedDraft), { met: 0, not_met: 1, pending: 0 })
+  assert.deepEqual(requestTotals(groupedDraft), { met: 0, partially_met: 0, not_met: 1, pending: 0 })
   assert.equal(filterRequestResidents([resident], groupedDraft, 'not_met').length, 1)
 })
 
@@ -600,16 +603,16 @@ test('request totals count distinct requests across the draft while filters comb
     { ...draft.residents[0], source: other.source, requests: [{ request, status: 'pending' }] },
   ] }
   const people = [resident, other, skipped]
-  assert.deepEqual(requestTotals(data), { met: 2, not_met: 1, pending: 1 })
+  assert.deepEqual(requestTotals(data), { met: 2, partially_met: 0, not_met: 1, pending: 1 })
   for (const status of ['met', 'not_met', 'pending'] as const) {
     assert.deepEqual(filterRequestResidents(people, data, status), [status === 'pending' ? other : resident])
   }
   assert.equal(filterRequestResidents(people, data, null), people)
   assert.deepEqual(filterRequestResidents([other], data, 'not_met'), []) // Name search applied first.
-  assert.deepEqual(requestTotals(data), { met: 2, not_met: 1, pending: 1 }) // Search never changes totals.
+  assert.deepEqual(requestTotals(data), { met: 2, partially_met: 0, not_met: 1, pending: 1 }) // Search never changes totals.
   assert.equal(filterRequestResidents(people, null, 'not_met'), people)
-  assert.deepEqual(requestTotals(null), { met: 0, not_met: 0, pending: 0 })
-  assert.deepEqual(requestTotals({ ...data, status: 'blocked' }), { met: 0, not_met: 0, pending: 0 })
+  assert.deepEqual(requestTotals(null), { met: 0, partially_met: 0, not_met: 0, pending: 0 })
+  assert.deepEqual(requestTotals({ ...data, status: 'blocked' }), { met: 0, partially_met: 0, not_met: 0, pending: 0 })
 })
 
 

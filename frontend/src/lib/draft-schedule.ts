@@ -8,11 +8,13 @@ import type { SavedDraft } from './workbook-session.ts'
 
 export type RequestOutcome = {
   request: { posting_request: string | null; period: string | null; source: Source }
-  status: 'met' | 'not_met' | 'pending'; reason?: string | null; reason_code?: string; duplicate_of?: number
+  status: 'met' | 'partially_met' | 'not_met' | 'pending'; reason?: string | null; reason_code?: string; duplicate_of?: number
   alternatives?: RequestOutcome[]
   requested_months?: number
   requested_window?: { start: string; end: string }
   requested_durations?: number[]
+  fulfilled_months?: number
+  fulfilment_duration?: number
   assigned?: { label: string; months: string[] }[]; matched_months?: string[]; replacement_months?: string[]
   capacity?: CapacityRow[]
 }
@@ -221,7 +223,7 @@ export function settleDraftAttempt(current: DraftResult, attempt: SavedDraft, op
 export function requestSummary(resident: Resident, draft: DraftSchedule | null) {
   const rows = isUsableDraft(draft)
     ? draft.residents.find((person) => sameSource(person.source, resident.source))?.requests?.filter((row) => row.duplicate_of === undefined) || [] : []
-  const counts = { met: 0, not_met: 0, pending: 0 }
+  const counts = { met: 0, partially_met: 0, not_met: 0, pending: 0 }
   for (const row of rows) counts[row.status]++
   const indicator = (months: readonly string[], leave = false) => {
     const relevantMonths = leave ? months : months.slice(0, 1)
@@ -232,7 +234,8 @@ export function requestSummary(resident: Resident, draft: DraftSchedule | null) 
     }))
     if (leave || fixedMiss) return fixedMiss
     const [month] = months
-    return rows.find(row => row.matched_months?.includes(month)) ?? rows.find(row => row.replacement_months?.includes(month))
+    return rows.find(row => row.status === 'met' && row.matched_months?.includes(month))
+      ?? rows.find(row => row.matched_months?.includes(month)) ?? rows.find(row => row.replacement_months?.includes(month))
   }
   return { rows, counts, indicator }
 }
@@ -241,12 +244,13 @@ export type RequestStatus = RequestOutcome['status']
 
 export const requestStatusLabels: Record<RequestStatus, string> = {
   met: 'Met',
+  partially_met: 'Partially met',
   not_met: 'Not met',
   pending: 'Pending',
 }
 
 export function requestTotals(draft: DraftSchedule | null) {
-  const counts = { met: 0, not_met: 0, pending: 0 }
+  const counts = { met: 0, partially_met: 0, not_met: 0, pending: 0 }
   if (isUsableDraft(draft)) {
     for (const person of draft.residents) {
       for (const row of person.requests || []) {
@@ -261,12 +265,18 @@ export function filterRequestRows(requests: Workbook['requests'], outcomes: Requ
   // Each workbook row keeps its own source, but an OR group earns a single outcome.
   const rows = outcomes.flatMap(outcome => (outcome.alternatives ?? [outcome]).map(option => ({
     source: option.request.source, outcome,
-    selected: outcome.alternatives ? option.status === 'met' : undefined,
+    selected: outcome.alternatives ? requestCredit(option) > 0 && requestCredit(option) === requestCredit(outcome) : undefined,
   })))
   return requests.map(request => {
     const row = rows.find(item => sameSource(item.source, request.source))
     return { request, outcome: row?.outcome, selected: row?.selected }
   }).filter(({ outcome }) => !status || outcome?.status === status)
+}
+
+export function requestCredit(row: RequestOutcome) {
+  if (row.status === 'met') return 1
+  if (row.status === 'partially_met' && row.fulfilment_duration) return (row.fulfilled_months ?? 0) / row.fulfilment_duration
+  return 0
 }
 
 export function filterRequestResidents(residents: Resident[], draft: DraftSchedule | null, status: RequestStatus | null) {
