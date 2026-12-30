@@ -12,7 +12,7 @@ export function groupPostings(postings: Resident['postings'], remarks?: Record<s
     const previous = block?.[block.length - 1]
     if (previous && !remarks?.[postingRemarkKey(posting.source, posting.month)]
       && previous.status === posting.status && previous.draft === posting.draft && previous.draftCategory === posting.draftCategory && previous.unresolvedDraft === posting.unresolvedDraft
-      && (previous.draftBlockStart === posting.draftBlockStart || (posting.status === 'loa' && previous.draftBlockStart && posting.draftBlockStart))
+      && (previous.draftBlockStart === posting.draftBlockStart || posting.status === 'loa')
       && (previous.value === posting.value || (valueMode === 'posting' && posting.status !== 'posting'))
       && monthIndex(posting.month) === monthIndex(previous.month) + 1) {
       block.push(posting)
