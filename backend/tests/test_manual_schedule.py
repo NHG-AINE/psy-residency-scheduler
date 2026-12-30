@@ -22,6 +22,73 @@ from tests.workbook_fixtures import structured_workbook_bytes
 
 
 class ManualScheduleTests(unittest.TestCase):
+    def test_manual_leave_and_restore_refresh_capacity_scores(self):
+        workbook = r3_book(size=3)
+        core = workbook["postings"]["core"]
+        clinic = next(row for row in core if row["posting"] == "TTSH Continuity Clinic")
+        clinic["max"] = 1
+        workbook["postings"]["core"] = [row for row in core if row["residency_year"] != "R3"] + [clinic]
+        draft = draft_schedule(workbook)
+        first, second, _ = (row["source"] for row in workbook["residents"])
+        change = {"start": "2027-07", "through": "2028-06"}
+        edited = draft
+
+        for source, action, overflow, rows in (
+            (first, "loa", 12, 12),
+            (second, "loa", 0, 0),
+            (first, "restore", 12, 12),
+            (second, "restore", 24, 12),
+        ):
+            with self.subTest(action=action, overflow=overflow):
+                edited = review_manual_change(workbook, edited, {
+                    **change, "resident": source, "action": action,
+                })["draft"]
+                self.assertEqual(len(edited["capacity_overflows"]), rows)
+                self.assertEqual(edited["preference_scores"]["capacity_overflow"], overflow)
+                self.assertEqual(edited["soft_results"]["capacity_overflow"], overflow)
+
+        self.assertEqual(draft["preference_scores"]["capacity_overflow"], 24)
+        self.assertEqual(draft["soft_results"]["capacity_overflow"], 24)
+        for original, restored in zip(draft["residents"][:2], edited["residents"][:2]):
+            self.assertEqual(restored["manual_baseline"], original["months"])
+
+    def test_manual_site_transfer_matches_generated_edits_with_retained_occupancy(self):
+        workbook = r5_book()
+        cgh = next(option for option in workbook["postings"]["core"]
+                   if option["residency_year"] == "R5" and option["posting"] == "CGH Geriatric Psychiatry")
+        cgh["max"] = 0
+        next(row for row in workbook["postings"]["electives"] if row["residency_year"] == "R5")["max"] = ""
+        skipped = resident([(month["month"], "CGH Geriatric Psychiatry") for month in workbook["months"]],
+                           "R5", "Planning", 100)
+        skipped.update(name="Skipped Resident", mcr="M100")
+        workbook["residents"].append(skipped)
+        source = workbook["residents"][0]["source"]
+        draft = draft_schedule(workbook)
+        self.assertEqual([row["source"] for row in draft["skipped_residents"]], [skipped["source"]])
+        months = draft["residents"][0]["months"]
+        child = next(month["month"] for month in months if "Child & Adolescent Psychiatry" in month["label"])
+        geri = [month["month"] for month in months if "Geriatric Psychiatry" in month["label"]]
+        edited = validate_draft_change(workbook, draft, {
+            "kind": "loa", "resident": source, "start": child, "from_month": child, "through": child,
+        })["draft"]
+        baseline = edited["edit_baseline"]
+        self.assertEqual(edited["preference_scores"]["capacity_overflow"], 12)
+
+        generated = validate_draft_change(workbook, edited, {
+            "kind": "edit", "resident": source, "start": geri[0], "institution": "CGH",
+            "posting": "Geriatric Psychiatry", "offering": cgh["source"],
+        })["draft"]
+        manual = review_manual_change(workbook, edited, {
+            "resident": source, "start": geri[0], "through": geri[-1], "action": "posting", "offering": cgh["source"],
+        })["draft"]
+
+        for result in (generated, manual):
+            self.assertEqual(result["edit_baseline"], baseline)
+            self.assertEqual(result["preference_scores"]["capacity_overflow"], 15)
+            self.assertEqual(result["soft_results"]["capacity_overflow"], 15)
+            self.assertEqual({row["month"]: row["assigned"] for row in result["capacity_overflows"]},
+                             {month["month"]: 2 if month["month"] in geri else 1 for month in workbook["months"]})
+
     def test_clearing_a_middle_month_of_a_dated_posting_keeps_credit_for_both_sides(self):
         workbook = r5_book()
         source = workbook['residents'][0]['source']
@@ -243,6 +310,8 @@ class ManualScheduleTests(unittest.TestCase):
         self.assertEqual({cell["month"] for cell in capacity[0]["affected"]}, {"2028-01", "2028-02"})
         self.assertEqual({item["month"] for item in review["draft"]["capacity_overflows"]},
                          {"2027-11", "2027-12", "2028-01", "2028-02"})
+        for key in ("preference_scores", "soft_results"):
+            self.assertNotIn(key, review["draft"])
         repeated = review_manual_change(workbook, review["draft"], change)
         self.assertFalse([issue for issue in repeated["issues"] if issue["code"] == "capacity_overflow"])
 
