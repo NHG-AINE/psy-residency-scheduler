@@ -631,6 +631,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
 
     const actions = element.previousElementSibling
     const navigation = document.querySelector('.workspace-controls .glass-nav')
+    const root = document.documentElement
     let stickyTop = NaN
     const updatePinned = () => {
       const top = toolbar.getBoundingClientRect().top
@@ -638,7 +639,12 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
         && element.getBoundingClientRect().top < top)
     }
     const measure = () => {
-      if (actions && navigation) {
+      const pinHeader = !!actions && window.innerHeight >= 650 && getComputedStyle(toolbar).position === 'sticky'
+      root.toggleAttribute('data-schedule-header-pinned', pinHeader)
+      root.style.setProperty('--schedule-actions-height', pinHeader ? `${actions.getBoundingClientRect().height}px` : '')
+      if (pinHeader) {
+        actions.removeAttribute('data-beside-nav')
+      } else if (actions && navigation) {
         const nav = navigation.getBoundingClientRect()
         const year = actions.firstElementChild?.getBoundingClientRect()
         const buttons = actions.lastElementChild?.getBoundingClientRect()
@@ -652,12 +658,15 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     observer.observe(toolbar)
+    if (actions) observer.observe(actions)
     if (navigation) observer.observe(navigation)
     for (const group of actions?.children ?? []) observer.observe(group)
     window.addEventListener('scroll', updatePinned, { passive: true })
     window.addEventListener('resize', measure)
     return () => {
       observer.disconnect()
+      root.removeAttribute('data-schedule-header-pinned')
+      root.style.removeProperty('--schedule-actions-height')
       window.removeEventListener('scroll', updatePinned)
       window.removeEventListener('resize', measure)
     }
