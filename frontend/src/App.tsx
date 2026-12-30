@@ -804,7 +804,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
             const cell = { source: resident.source, start: start ?? block[0].month, leave: status === 'loa', label: value,
               months: !draft ? status === 'posting' ? cellMonths : [] : start ? draftMonths.filter((month) => month.block_start === start).map((month) => month.month) : [],
               continuation: start ? draftContinuation(draftMonths, carryforward, start) : undefined }
-            const issueMonths = cell.months.length ? cell.months : cellMonths
+            const issueMonths = status !== 'loa' && cell.months.length ? cell.months : cellMonths
             const atDestination = destination && sameSource(resident.source, destination.source) && cell.start === destination.start
             const swapping = atDestination && canSwap
             const aimed = atDestination && editing.released
@@ -812,8 +812,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
             const savedIssues = issuesForCell(blockWarnings, resident.source, cellMonths)
             const issueStyle = draftIssueStyle(changedIssues.length ? changedIssues : savedIssues)
             const picked = held && cell.start === held.start
-            const interrupted = (draftRow ?? importedReview?.residents.find(person => sameSource(person.source, resident.source)))
-              ?.months.find(month => month.month === cellMonths[0])?.interrupted?.label
+            const interrupted = draftRow?.months.find(month => month.month === cellMonths[0])?.interrupted
             const remark = remarks[postingRemarkKey(resident.source, cellMonths[0])] ?? ''
             const tip = remark || indicator || savedIssues.length ? `${blockId}-details` : undefined
             const editable = canRemark && !editing.released
@@ -822,7 +821,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
             const blockClass = `posting-value ${category}${match === false ? ' muted-posting' : ''}`
             const blockLabel = `${match ? 'Match, ' : ''}${name} - ${range(block)} - ${draftPrefix}${value}${classification}${qualifiers.length ? ` - ${qualifiers.join(', ')}` : ''}`
             const makeBlock = (anchor: HTMLButtonElement, movingUpload = false): DraftBlock => ({ ...cell, months: issueMonths, name, label: value, id: blockId, anchor,
-              visibleMonths: cellMonths, interrupted, offering: display.catalogueSource, uploadedMonths: movingUpload ? uploadMonths() : undefined })
+              visibleMonths: cellMonths, offering: display.catalogueSource, uploadedMonths: movingUpload ? uploadMonths() : undefined })
             if (status === 'requirements_completed' && !editable) return <td key={block[0].month} colSpan={block.length}
               onDragOver={(event) => dragOver(event, cell)} onDrop={(event) => dropOnCell(event, cell)}
               className={`draft-static-destination ${issueStyle}`}><div className={blockClass} role="group"
@@ -879,6 +878,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
       crossesCutoff={editing.released.crossesCutoff}
       onApply={editing.confirmDrop} onDismiss={() => editing.dismissDrop()} />}
     {editor && selection && <DraftBlockEditor key={editor.id} block={editor} months={dates} selection={selection} onHold={holdMonthControl}
+      reviewedMonths={(editorResident ?? importedReview?.residents.find(person => sameSource(person.source, editor.source)))?.months ?? []}
       blankMonths={(editorRecord ? draftPostings(editorRecord, draft, resolution?.completed_months) : [])
         .filter(month => month.status === 'blank').map(month => month.month)}
       current={editorResident?.months.find(month => month.month === editor.visibleMonths[0])?.target?.source ?? editor.offering}

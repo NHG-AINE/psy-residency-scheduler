@@ -46,6 +46,15 @@ test('adjacent generated blocks with the same label retain their own editing bou
   assert.deepEqual(groupPostings(postings), [postings.slice(0, 2), postings.slice(2)])
 })
 
+test('draft LOA spans interrupted postings and retains an explicit remark boundary', () => {
+  const postings = ['2027-12', '2028-01', '2028-02', '2028-03', '2028-04', '2028-05', '2028-06'].map((month, index) => ({
+    ...posting(month, 'LOA', String(index), 'loa'), draft: true as const,
+    draftBlockStart: index === 0 ? '2027-12' : '2028-01',
+  }))
+  assert.deepEqual(groupPostings(postings), [postings])
+  assert.deepEqual(groupPostings(postings, { '7:2028-03': 'Leave extended' }), [postings.slice(0, 3), postings.slice(3)])
+})
+
 
 function resolved(postings: Resident['postings'], status = 'automatic_match', label = 'SITE Department'): HistoryEntry {
   return {
