@@ -304,6 +304,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
   const importedReview = draftState.manual.reviews[workbook.target_year] ?? null
   const requestSchedule = draft ?? importedReview
   const blockWarnings = requestSchedule?.edit_warnings?.filter(issue => issue.code !== 'incomplete_training') ?? []
+  const panel = useRef<HTMLDivElement>(null)
   const schedule = useRef<HTMLDivElement>(null)
   const breakdown = useRef<HTMLDivElement>(null)
   const focusedSource = useRef<Source | null>(null)
@@ -624,6 +625,44 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
       side: event.shiftKey ? (right ? 'after' : 'before') : undefined })
   }
   useLayoutEffect(() => {
+    const element = panel.current
+    const toolbar = element?.querySelector<HTMLElement>('.schedule-filters')
+    if (!element || !toolbar) return
+
+    const actions = element.previousElementSibling
+    const navigation = document.querySelector('.workspace-controls .glass-nav')
+    let stickyTop = NaN
+    const updatePinned = () => {
+      const top = toolbar.getBoundingClientRect().top
+      element.toggleAttribute('data-filters-pinned', Math.abs(top - stickyTop) < 0.5
+        && element.getBoundingClientRect().top < top)
+    }
+    const measure = () => {
+      if (actions && navigation) {
+        const nav = navigation.getBoundingClientRect()
+        const year = actions.firstElementChild?.getBoundingClientRect()
+        const buttons = actions.lastElementChild?.getBoundingClientRect()
+        actions.toggleAttribute('data-beside-nav', !!year && !!buttons && year.right + 12 <= nav.left && buttons.left >= nav.right + 12)
+      }
+      element.style.setProperty('--schedule-filters-height', `${toolbar.getBoundingClientRect().height}px`)
+      stickyTop = parseFloat(getComputedStyle(toolbar).top)
+      updatePinned()
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    observer.observe(toolbar)
+    if (navigation) observer.observe(navigation)
+    for (const group of actions?.children ?? []) observer.observe(group)
+    window.addEventListener('scroll', updatePinned, { passive: true })
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('scroll', updatePinned)
+      window.removeEventListener('resize', measure)
+    }
+  }, [])
+  useLayoutEffect(() => {
     if (scheduleBusy || !focusSource || focusedSource.current === focusSource) return
     const target = document.getElementById(residentRowId(focusSource))
     if (target && schedule.current?.contains(target)) {
@@ -699,7 +738,7 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
         exporting={exporting} checkingUndo={checkingUndo || !!editing.released} loading={importLoading} onUndo={undoLastChange} onExport={onExport}
         onDiscard={() => { discardRequested.current = true; onDiscard() }} onFind={onFind} />
     </div>
-    <div className="workspace-panel schedule-panel">
+    <div className="workspace-panel schedule-panel" ref={panel}>
     {filters}
     <p className={hiddenUndo || checkingUndo ? 'table-note' : undoError?.draft === requestSchedule ? 'draft-error' : 'sr-only'} role="status">
       {checkingUndo ? 'Checking which later changes can be kept…' : undoError?.draft === requestSchedule ? undoError.message
@@ -1287,7 +1326,8 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
     </div>
   return <>
     <a href="#main" className="skip-link">Skip to workspace</a>
-    <header inert={openingWorkbook} className={workspace ? 'site-header workspace-header' : 'site-header'}>
+    <header inert={openingWorkbook} className={workspace ? 'site-header workspace-header' : 'site-header'}
+      data-schedule={workspace && !managingWorkbook && (openingWorkbook || view === 'Schedule') ? '' : undefined}>
       <WorkspaceLink view="Schedule" visit={visitSchedule} className="brand" aria-label="PSY Residency Scheduler home">{brand}</WorkspaceLink>
       {workspace &&
         <div className="workspace-controls">
