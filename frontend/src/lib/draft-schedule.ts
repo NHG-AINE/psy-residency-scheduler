@@ -302,7 +302,9 @@ const DRAFT_CONTROL_TIMEOUT_MS = 15_000
 export async function startDraft(): Promise<string> {
   const response = await apiFetch('/api/draft/start', { method: 'POST', signal: AbortSignal.timeout(DRAFT_CONTROL_TIMEOUT_MS) })
   const data = await response.json().catch(() => null)
-  if (!response.ok || typeof data?.token !== 'string') throw new Error('Could not start draft generation. Check the connection and retry.')
+  if (!response.ok || typeof data?.token !== 'string') {
+    throw new Error(typeof data?.detail === 'string' ? data.detail : 'Could not start draft generation. Check the connection and retry.')
+  }
   return data.token
 }
 
@@ -316,6 +318,7 @@ export async function checkDraftStatus(token: string, signal: AbortSignal) {
     signal: AbortSignal.any([signal, AbortSignal.timeout(DRAFT_CONTROL_TIMEOUT_MS)]),
   })
   const data = response.ok ? await response.json() : null
+  if (typeof data?.ready !== 'boolean') return null
   return {
     ready: data?.ready === true,
     priority: typeof data?.priority === 'string' ? data.priority : undefined,

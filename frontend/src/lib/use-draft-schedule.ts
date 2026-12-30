@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DEFAULT_SEARCH_SECONDS, MAX_SEARCH_SECONDS, canGenerateDraft, cancelDraft, checkDraftStatus, finishDraft, generateDraft, settleDraftAttempt, startDraft, validateDraftChange } from './draft-schedule'
 import type { DraftChange, DraftResult } from './draft-schedule'
-import { draftPhase } from './draft-timing'
+import { draftPhase, draftProgressLabel } from './draft-timing'
 import { detachDraftRemarks } from './workbook-session'
 import type { SavedDraft, WorkbookSession } from './workbook-session'
 import { movePostingRemarks, draftBaseline, pendingDraftLoa, undoMixedDraftStep, verifyDraftLoa } from './draft-edit-history'
@@ -260,12 +260,12 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
       async function pollStatus() {
         const status = await checkDraftStatus(token, signal).catch(() => null)
         if (signal.aborted || active.current !== operation) return
-        if (status?.priority) setPhase(draftPhase(status.priority, status.hasRequests).active)
+        setPhase(draftProgressLabel(status, operation.ready))
         if (status?.ready && !operation.ready) {
           operation.ready = true
           setReady(true)
         }
-        statusTimeout = setTimeout(() => void pollStatus(), 500)
+        statusTimeout = setTimeout(() => void pollStatus(), 1000)
       }
       void pollStatus()
       const data = await request
