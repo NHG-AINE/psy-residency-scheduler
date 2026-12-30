@@ -3,7 +3,7 @@ import { dragMonthRange, gripMonthAt, gripRange, nearestMonth } from '../lib/mon
 import type { HeldMonthControl, MonthSelectionStore } from '../lib/month-range-drag'
 import './ScheduleEditor.css'
 import { draftPostingChoices, draftSwapOutcome, monthRanges } from '../lib/draft-schedule'
-import type { DraftChangeIssue, DraftChangeResult, DraftEditOption } from '../lib/draft-schedule'
+import type { DraftChangeIssue, DraftChangeResult, DraftEditOption, DraftSchedule } from '../lib/draft-schedule'
 import type { ManualChange, ManualReview } from '../lib/manual-schedule'
 import { clearPostingMonths, rangeRemarkEdit } from '../lib/manual-schedule'
 import type { DraftBlock } from '../lib/use-draft-block-editing'
@@ -170,10 +170,11 @@ export function ScheduleRangeSelection({ selection, dates, months, onHold }: {
   )}</div>
 }
 
-export default function DraftBlockEditor({ block, months, blankMonths, selection, onHold, options, current, years, checking, preview, error,
+export default function DraftBlockEditor({ block, months, reviewedMonths, blankMonths, selection, onHold, options, current, years, checking, preview, error,
   remarkAt, onReview, onRemark, onApply, onClose }: {
   block: DraftBlock; months: string[]; selection: MonthSelectionStore; onHold: (held: HeldMonthControl | null) => void
   blankMonths: string[]
+  reviewedMonths: DraftSchedule['residents'][number]['months']
   options: DraftEditOption[]; current?: Source; years: string; checking: boolean; preview: ManualReview | null; error: string
   remarkAt: (month: string) => string | undefined; onRemark: (remarks: Record<string, string>) => void
   onReview: (change: ManualChange) => void; onApply: (change: ManualChange, remarks: Record<string, string>, review: ManualReview) => void; onClose: () => void
@@ -191,6 +192,8 @@ export default function DraftBlockEditor({ block, months, blankMonths, selection
   const [remarkDrafts, setRemarkDrafts] = useState<Record<string, string>>({})
   const keyboardAnchor = useRef<string | null>(null)
   const { range: [first, last], held } = useSyncExternalStore(selection.subscribe, selection.snapshot)
+  const interrupted = [...new Set(reviewedMonths.flatMap(({ month, interrupted }) =>
+    interrupted && month >= first && month <= last ? [interrupted.label] : []))]
   const dragging = held !== null
   const brushEnd = held && !held.edge ? (first === held.anchor ? last : first) : null
   const selectedPosting = posting ?? original?.key ?? ''
@@ -214,7 +217,7 @@ export default function DraftBlockEditor({ block, months, blankMonths, selection
   const remarkOnly = change.action === 'remarks'
   const remark = rangeRemarkEdit(first, last, block.visibleMonths[0], !remarkOnly && action !== 'clear', remarkAt, remarkDrafts)
   const ready = (remarkOnly ? Object.keys(remark.updates).length > 0
-    : change.action === 'posting' ? !!option : change.action === 'custom' ? !!change.custom : true)
+    : change.action === 'posting' ? !!option : change.action === 'custom' ? !!change.custom : change.action !== 'restore' || interrupted.length > 0)
   const signature = ready && !remarkOnly && !dragging ? JSON.stringify(change) : ''
   const submit = useRef(onReview)
   useLayoutEffect(() => { submit.current = onReview })
@@ -302,7 +305,7 @@ export default function DraftBlockEditor({ block, months, blankMonths, selection
           }}>{type === 'loa' ? 'LOA' : type === 'clear' ? 'Clear' : 'Posting'}</button>)}
       </div>
       {mode === 'posting' && <>
-        {action === 'restore' ? <p className="text-sm">{block.interrupted}</p> : <>
+        {action === 'restore' ? <p className="text-sm">{interrupted.join(', ') || 'The selected months have no interrupted postings.'}</p> : <>
           <label>Posting<select value={selectedPosting} onChange={event => {
             setPosting(event.target.value); setSite(''); setAction(event.target.value === 'custom' ? 'custom' : 'posting')
           }}>
@@ -319,7 +322,9 @@ export default function DraftBlockEditor({ block, months, blankMonths, selection
           </select></label>}
         </>}
       </>}
-      {mode === 'loa' && block.interrupted && <button type="button" className="button button-secondary" onClick={() => setAction('restore')}>Restore interrupted posting</button>}
+      {mode === 'loa' && interrupted.length > 0 && <button type="button" className="button button-secondary" onClick={() => setAction('restore')}>
+        Restore interrupted {interrupted.length === 1 ? 'posting' : 'postings'}
+      </button>}
       <label>Remarks<textarea rows={4} placeholder="Add a remark…" value={remark.text}
         onChange={event => { const text = event.target.value; setRemarkDrafts(drafts => ({ ...drafts, [remark.month]: text })) }} /></label>
       <div className="draft-editor-feedback" role="status">

@@ -13,7 +13,7 @@ import type { SavedDraft } from './workbook-session'
 export type DraftCell = { source: Source; start: string; months: string[]; continuation?: { months: number; ambiguous: boolean }; leave?: boolean; label: string }
 export type MoveMonth = DraftSchedule['residents'][number]['months'][number] & { displayCategory?: string }
 export type DraftBlock = DraftCell & { name: string; id: string; anchor: HTMLButtonElement
-  visibleMonths: string[]; uploadedMonths?: MoveMonth[]; offering?: Source; interrupted?: string }
+  visibleMonths: string[]; uploadedMonths?: MoveMonth[]; offering?: Source }
 export type DraftDestination = DraftCell & { side?: DraftInsertionSide }
 type ReleasedMove = { from: DraftBlock; focus: DraftBlock; anchor: HTMLElement; keyboard: boolean; kind: 'insert' | 'swap'; blocks: (string | undefined)[] | null; description: string; crossesCutoff: boolean }
 type MoveChange = Extract<DraftChange, { kind: ReleasedMove['kind'] }> | UploadedSwap
