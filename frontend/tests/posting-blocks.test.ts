@@ -55,6 +55,14 @@ test('draft LOA spans interrupted postings and retains an explicit remark bounda
   assert.deepEqual(groupPostings(postings, { '7:2028-03': 'Leave extended' }), [postings.slice(0, 3), postings.slice(3)])
 })
 
+test('draft LOA groups months covering interrupted postings and unallocated time', () => {
+  const postings = [
+    { ...posting('2027-07', 'LOA', 'E', 'loa'), draft: true as const, draftBlockStart: '2027-07' },
+    { ...posting('2027-08', 'LOA', 'F', 'loa'), draft: true as const },
+    { ...posting('2027-09', 'LOA', 'G', 'loa'), draft: true as const, draftBlockStart: '2027-09' },
+  ]
+  assert.deepEqual(groupPostings(postings), [postings])
+})
 
 function resolved(postings: Resident['postings'], status = 'automatic_match', label = 'SITE Department'): HistoryEntry {
   return {
