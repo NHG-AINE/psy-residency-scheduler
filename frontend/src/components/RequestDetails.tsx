@@ -58,7 +58,8 @@ export function RequestOutcomeDetails({ row, compact = false, inTable = false, r
 }) {
   const metGroupInTable = inTable && row.status === 'met' && !!row.alternatives
   const statusLabel = { met: 'Request met', partially_met: 'Request partially met', not_met: 'Request not met', pending: 'Pending clarification' }[row.status]
-  const progress = row.status === 'partially_met' && `${row.fulfilled_months} of ${row.fulfilment_duration} training months in the planning year`
+  const period = String(row.request.period ?? '').trim() ? 'the requested period' : 'the planning year'
+  const progress = row.status === 'partially_met' && `${row.fulfilled_months} of ${row.fulfilment_duration} training months in ${period}`
   const capacity = groupedCapacityRows(row.capacity ?? [])
   const periods = capacity.map(({ key, label, periods }) => <div className="request-capacity-posting" key={key}>
     <p>{label}</p>

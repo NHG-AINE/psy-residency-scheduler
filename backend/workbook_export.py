@@ -207,7 +207,8 @@ def _notes(person):
             fulfilled, duration = outcome.get('fulfilled_months'), outcome.get('fulfilment_duration')
             if type(fulfilled) is not int or type(duration) is not int or not 0 < fulfilled < duration:
                 raise WorkbookError('Invalid partial request credit.')
-            progress = f"{fulfilled} of {duration} training months in the planning year"
+            period = 'the requested period' if str(outcome['request'].get('period') or '').strip() else 'the planning year'
+            progress = f"{fulfilled} of {duration} training months in {period}"
             result.append(f"Request partially met: {requested}\nAssigned: {assigned}\nCredit: {progress}")
             if outcome.get('reason'):
                 result[-1] += f"\nReason: {outcome['reason']}"

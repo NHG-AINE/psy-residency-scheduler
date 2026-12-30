@@ -22,6 +22,21 @@ from tests.workbook_fixtures import structured_workbook_bytes
 
 
 class ManualScheduleTests(unittest.TestCase):
+    def test_clearing_a_middle_month_of_a_dated_posting_keeps_credit_for_both_sides(self):
+        workbook = r5_book()
+        source = workbook['residents'][0]['source']
+        workbook['requests'] = [{'matched_resident_source': source, 'posting_request': 'IMH Forensic Psychiatry (Elective)',
+                                 'period': 'Jul - Dec 2027'}]
+        draft = draft_schedule(workbook)
+        result = review_manual_change(workbook, draft, {
+            'resident': source, 'start': '2027-09', 'through': '2027-09', 'action': 'clear',
+        })
+
+        request, = result['draft']['residents'][0]['requests']
+        self.assertEqual((request['status'], request['fulfilled_months'], request['fulfilment_duration']),
+                         ('partially_met', 5, 6))
+        self.assertEqual(request['matched_months'], ['2027-07', '2027-08', '2027-10', '2027-11', '2027-12'])
+
     def test_unrelated_edit_preserves_partial_credit_for_a_historical_r5_block(self):
         workbook = r5_book()
         label = 'IMH Geriatric Psychiatry'
@@ -186,7 +201,9 @@ class ManualScheduleTests(unittest.TestCase):
         self.assertEqual(updated["months"][:2], original["months"][:2])
         self.assertEqual([m["status"] for m in updated["months"][2:4]], ["loa", "loa"])
         self.assertEqual([m["label"] for m in updated["months"][4:]], [m["label"] for m in original["months"][4:]])
-        self.assertEqual(updated["requests"][0]["status"], "not_met")
+        request = updated["requests"][0]
+        self.assertEqual((request["status"], request["matched_months"]), ("partially_met", ["2027-07", "2027-08"]))
+        self.assertEqual(request["replacement_months"], ["2027-09"])
         self.assertTrue(any(issue["code"] == "incomplete_training" for issue in result["issues"]))
 
     def test_review_preserves_an_undated_request_for_a_block_continuing_next_year(self):

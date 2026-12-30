@@ -235,8 +235,9 @@ export function requestSummary(resident: Resident, draft: DraftSchedule | null) 
     }))
     if (leave || fixedMiss) return fixedMiss
     const [month] = months
-    return rows.find(row => row.status === 'met' && row.matched_months?.includes(month))
-      ?? rows.find(row => row.matched_months?.includes(month)) ?? rows.find(row => row.replacement_months?.includes(month))
+    const matches = (row: RequestOutcome) => months.some(month => row.matched_months?.includes(month))
+    return rows.find(row => row.status === 'met' && matches(row))
+      ?? rows.find(matches) ?? rows.find(row => row.replacement_months?.includes(month))
   }
   return { rows, counts, indicator }
 }

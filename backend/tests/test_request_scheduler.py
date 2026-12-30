@@ -101,7 +101,7 @@ class RequestSchedulerTests(unittest.TestCase):
                 self.assertEqual(len(group['alternatives']), 2)
                 self.assertEqual(pending['status'], 'pending')
                 stage = next(s for s in draft['optimisation_stages'] if s['priority'] == 'resident_requests')
-                self.assertEqual(stage['score'], 0 if met else 1)
+                self.assertEqual(stage['score'], 0 if met else 3)
                 self.assertEqual(draft['soft_results']['capacity_overflow'], 0)
                 if met:
                     expected = [f'2028-{m:02d}' for m in ((1, 2, 3) if selected == 'ANDS' else (4, 5, 6))]
@@ -226,13 +226,17 @@ class RequestSchedulerTests(unittest.TestCase):
                     book['residents'][0]['postings'][0].update(status='loa', value='LOA')
                 result = draft_schedule(book, max_seconds=20)
                 self.assertIn(result['status'], {'optimal', 'feasible'}, result['blockers'])
-                expected = 'met' if scenario == 'met' else 'pending' if scenario == 'pending' else 'not_met'
+                expected = {'met': 'met', 'pending': 'pending', 'loa': 'partially_met'}.get(scenario, 'not_met')
                 outcome = result['residents'][0]['requests'][0]
                 self.assertEqual(outcome['status'], expected)
-                if scenario in ('capacity', 'occupied', 'loa', 'mixed'):
+                if scenario == 'loa':
+                    self.assertEqual((outcome['fulfilled_months'], outcome['fulfilment_duration']), (2, 3))
+                    self.assertEqual(outcome['matched_months'], ['2027-08', '2027-09'])
+                    self.assertEqual(result['preference_scores']['resident_requests'], 1)
+                if scenario in ('capacity', 'occupied', 'mixed'):
                     self.assertEqual(outcome['reason_code'], {'capacity': 'not_selected', 'occupied': 'not_selected',
-                                     'loa': 'loa_start', 'mixed': 'training_progression'}[scenario])
-                elif scenario == 'met':
+                                     'mixed': 'training_progression'}[scenario])
+                elif scenario in ('met', 'loa'):
                     self.assertIsNone(outcome['reason'])
                 else:
                     self.assertEqual(outcome['reason'], 'No unique eligible catalogue posting')
@@ -257,7 +261,7 @@ class RequestSchedulerTests(unittest.TestCase):
                 else:
                     self.assertEqual(priorities.index('resident_requests'), 3)
                     stage = next(stage for stage in result['optimisation_stages'] if stage['priority'] == 'resident_requests')
-                    self.assertEqual(stage['score'], 0 if scenario == 'met' else 1)
+                    self.assertEqual(stage['score'], {'met': 0, 'loa': 1}.get(scenario, 3))
 
     def test_mixed_year_clinic_start_earns_credit_only_for_scheduled_training_months(self):
         for scenario in ('blank', 'explicit', 'loa', 'wrong_start', 'wrong_institution'):
@@ -396,8 +400,8 @@ class RequestSchedulerTests(unittest.TestCase):
                                                    dict(request, period="Jul - Oct 2027")], [option], months)
         self.assertEqual(invalid["reason_code"], "duration_mismatch")
         self.assertTrue(placement_earns_request_credit(three, narrow))
-        self.assertFalse(placement_earns_request_credit({**three, "months": [0, 1, 3]}, narrow))
-        self.assertFalse(placement_earns_request_credit({**three, "remaining": 3, "block_duration": 6}, narrow))
+        self.assertTrue(placement_earns_request_credit({**three, "months": [0, 1, 3]}, narrow))
+        self.assertTrue(placement_earns_request_credit({**three, "remaining": 3, "block_duration": 6}, narrow))
 
         option["allowed_block_lengths"] = [6]
         person["months"] = [{"month": f"2027-{m:02d}", "status": "expected", "requirement_id": "r5.elective",
@@ -415,10 +419,12 @@ class RequestSchedulerTests(unittest.TestCase):
             book["postings"]["electives"].append({**book["postings"]["electives"][-1],
                 "institution": "TTSH", "source": {"sheet": "Postings", "row": 920}})
             source = book["residents"][0]["source"]
-            periods = ["Jan - Mar 2028", "Apr - Jun 2028"] if split else ["Jan - Jun 2028"]
             pairs = [("IMH Geriatric Psychiatry", "Jul - Sep 2027"),
-                     ("IMH Child & Adolescent Psychiatry", "Oct - Dec 2027")]
-            pairs += [("TTSH Forensic Psychiatry", period) for period in periods]
+                     ("IMH Child & Adolescent Psychiatry", "Oct - Dec 2027"),
+                     ("TTSH Forensic Psychiatry", "Jan - Jun 2028")]
+            if split:
+                book["postings"]["electives"][-2]["max"] = 0
+                pairs.append(("IMH Forensic Psychiatry (Elective)", "Jan - Mar 2028"))
             book["requests"] = [{"posting_request": label, "period": period, "matched_resident_source": source}
                                 for label, period in pairs]
             def selected_routes(*args, **kwargs):
@@ -428,6 +434,11 @@ class RequestSchedulerTests(unittest.TestCase):
                 result = draft_schedule(book, max_seconds=10)
             self.assertIn(result["status"], {"optimal", "feasible"}, result)
             self.assertTrue(all(o["status"] == "met" for o in result["residents"][0]["requests"]))
+            if split:
+                group = result["residents"][0]["requests"][-1]
+                six_month_request = next(o for o in group["alternatives"] if o["requested_months"] == 6)
+                self.assertEqual((six_month_request["status"], six_month_request["fulfilled_months"]), ("met", 6))
+                self.assertTrue(six_month_request["selected"])
             self.assertEqual([m["label"] for m in result["residents"][0]["months"][6:]], ["TTSH Forensic Psychiatry"] * 6)
             scores.append(result["soft_results"]["r5_allocation_deviation"])
         self.assertEqual(scores, [2, 2])

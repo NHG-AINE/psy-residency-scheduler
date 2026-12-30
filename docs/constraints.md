@@ -120,7 +120,8 @@ See [programme-structure.md](programme-structure.md) for the programme overview.
 - **Give each resident equal weight when scoring requests.** Average the credit
   across each resident's eligible request groups. A blank-period request earns
   credit for the fraction of its applicable block assigned in the planning year.
-  A dated request requires an exact match. Use the highest credit among a group's
+  A dated request with an eligible duration earns credit for the fraction of
+  requested months assigned to the matching posting. Use the highest credit among a group's
   alternatives. Duplicate requests count once, and requests pending
   clarification stay out of the score. All assignments must still meet the hard
   constraints.

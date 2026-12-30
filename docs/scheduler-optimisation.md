@@ -81,9 +81,13 @@ change. The smaller search and check share up to ten seconds. If the check
 cannot reach the bound, the full search continues with that bound.
 
 For flexible R5 routes, the smaller model can limit its search to low-cost
-monthly count combinations. Once it finds a solution within that limit, every
-better solution is also within the limit. If the trial finds no solution, the
-scheduler discards the trial and continues the full search.
+monthly count combinations, up to four times the sum of the separate monthly
+minima. A single search worker uses the linear relaxation of these combinations
+to prove the weighted balance bound. Dated requests track the months covered
+across route choices so the search can use each month's credit bound. Once it
+finds a solution within the count limit, every better solution is also within
+the limit. If the trial finds no solution, the scheduler discards it and
+continues the full search.
 
 In the same search, an R2 year model with four posting types first tries monthly
 counts within four points of the year's count minimum, before applying the

@@ -350,6 +350,10 @@ class ExportTests(unittest.TestCase):
         sheet = reopen_request_export(outcome, [None] * 5 + [clinic, clinic, None, clinic] + [None] * 3)
         self.assertIn('Assigned: NUH Continuity Clinic (Dec 2027–Jan 2028, Mar 2028)', sheet['D3'].comment.text)
         self.assertEqual([c.column_letter for c in sheet['G3:R3'][0] if c.fill.fgColor.rgb == 'FFFBE1DF'], ['N'])
+        outcome.update(status='partially_met', fulfilled_months=3, fulfilment_duration=4)
+        sheet = reopen_request_export(outcome, [None] * 5 + [clinic, clinic, None, clinic] + [None] * 3)
+        self.assertIn('Request partially met', sheet['D3'].comment.text)
+        self.assertIn('Credit: 3 of 4 training months in the requested period', sheet['D3'].comment.text)
 
     def test_pending_and_met_alternative_are_not_red_and_new_notes_are_readable(self):
         content, draft = fixture()

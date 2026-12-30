@@ -27,11 +27,12 @@ none at all, the request stays pending and the draft can proceed.
 | Period in the Requests tab | How the scheduler reads it |
 | --- | --- |
 | Blank | Allow the requested posting at any valid point in the planning year. Give credit for the training months assigned in that year divided by the applicable block length. For example, one month in June of a three-month NUH Women's Emotional Health Service elective earns one-third credit. |
-| Jan–Mar 2028 | Start in January and cover January, February and March. A six-month posting starting in January does not fulfil this three-month request. |
-| Jan–Jun 2028 | Start in January and cover all six months through June. Either a January–March or an April–June posting alone falls short. |
+| Jan–Mar 2028 | Count matching training months in January, February and March. A matching posting covering February and March earns two-thirds credit. |
+| Jan–Jun 2028 | Count matching training months from January through June. A matching January–March block earns half credit. Two matching three-month blocks covering all six months earn full credit. |
 
-LOA still pauses training. For a dated request, every requested month must be
-covered by the matching placement. If the period is unclear or falls outside the
+LOA still pauses training. A valid dated request earns credit for the fraction of
+its requested months covered by the matching posting. Count each training month
+once, including when a posting spans several blocks. If the period is unclear or falls outside the
 planning year, flag it for clarification. If the dates are clear but the posting
 cannot take that duration, show “Request not met” with the duration reason.
 
@@ -72,7 +73,7 @@ constraints and the higher-priority capacity and R1 targets still apply.
 
 | Outcome | Meaning |
 | --- | --- |
-| Request met | The draft includes a placement that fulfils the request or one of its alternatives. Training credit is assessed separately. |
-| Request partially met | The draft assigns some of the requested block's training months in the planning year for a request with a blank period. The details show the assigned months and the applicable block length. |
+| Request met | The draft covers all requested months, or the full applicable block for a blank period. An alternative can fulfil the group. Training credit is assessed separately. |
+| Request partially met | The draft covers some months in a valid requested period, or some of the applicable block in the planning year for a blank period. The details show the assigned months and the request credit. |
 | Request not met | The scheduler understood the request, but the draft does not fulfil it. Open the details to see what was assigned and the reason available. |
 | Pending clarification | The scheduler could not interpret the posting or period well enough to score it. The resident can still receive a draft schedule. |
