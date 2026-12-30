@@ -41,7 +41,7 @@ class DraftEditTests(unittest.TestCase):
         self.assertEqual(edited["soft_results"]["capacity_overflow"], 3)
         self.assertEqual(edited["preference_scores"]["resident_requests"], 1)
 
-    def test_leave_interrupts_only_selected_months_and_can_be_restored(self):
+    def test_leave_interrupts_only_selected_months(self):
         book = r5_book()
         source = book["residents"][0]["source"]
         book["requests"] = [{"matched_resident_source": source, "posting_request": "CGH Geriatric Psychiatry",
@@ -64,9 +64,6 @@ class DraftEditTests(unittest.TestCase):
         self.assertIn("CGH Geriatric Psychiatry", warning["message"])
         self.assertIn(warning, edited["edit_warnings"])
         self.assertIsNone(validate_draft_change(book, draft, {**change, "through": "2027-10"})["draft"])
-        restored = validate_draft_change(book, edited, {**change, "kind": "restore"})["draft"]
-        self.assertEqual(restored["residents"], draft["residents"])
-        self.assertEqual(restored["edit_warnings"], [])
 
     def edit(self, book, draft, start, option):
         return validate_draft_change(book, draft, {

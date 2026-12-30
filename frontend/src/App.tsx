@@ -878,7 +878,6 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
       crossesCutoff={editing.released.crossesCutoff}
       onApply={editing.confirmDrop} onDismiss={() => editing.dismissDrop()} />}
     {editor && selection && <DraftBlockEditor key={editor.id} block={editor} months={dates} selection={selection} onHold={holdMonthControl}
-      reviewedMonths={(editorResident ?? importedReview?.residents.find(person => sameSource(person.source, editor.source)))?.months ?? []}
       blankMonths={(editorRecord ? draftPostings(editorRecord, draft, resolution?.completed_months) : [])
         .filter(month => month.status === 'blank').map(month => month.month)}
       current={editorResident?.months.find(month => month.month === editor.visibleMonths[0])?.target?.source ?? editor.offering}
