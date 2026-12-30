@@ -85,7 +85,14 @@ monthly count combinations. Once it finds a solution within that limit, every
 better solution is also within the limit. If the trial finds no solution, the
 scheduler discards the trial and continues the full search.
 
-The scheduler tests the suggested R5 choices on a copy of the full timetable
+In the same search, an R2 year model with four posting types first tries monthly
+counts within four points of the year's count minimum, before applying the
+shared-credit scale. The trial preserves the proven capacity and request
+scores. If it proves the best balance within that range, the result also proves
+the year minimum because every better set of monthly counts lies within the
+range. Otherwise, the R2 search continues with the original objective.
+
+The scheduler tests the suggested R2 and R5 choices on a copy of the full timetable
 model. A valid timetable matching the proven lower bound completes posting
 balance. Later preferences can still change individual placements. The
 route calculation and check share a budget based on the time left when the

@@ -4,15 +4,50 @@ import unittest
 from threading import Event
 from copy import deepcopy
 from collections import Counter
+from time import perf_counter
 from unittest.mock import patch
 
 from ortools.sat.python import cp_model
 from scheduler import (_posting_balance_relaxation, _posting_block_relaxation, _solve_priorities,
-                       draft_schedule, DraftCancelled)
+                       _route_balance_relaxation, draft_schedule, DraftCancelled)
+from rules.r2_rules import add_blocks
 from tests.schedule_fixtures import COMBINED, COMBINED_LABEL, combined_book, r5_book, resident
 
 
 class PostingBoundTests(unittest.TestCase):
+    def test_r2_balance_keeps_capacity_and_request_scores_inside_and_outside_the_trial(self):
+        for forced, request_score, expected in ((2, 1, 32), (3, 0, 36)):
+            with self.subTest(forced=forced):
+                people = [{'availability': [{'available': True}] * 4} for _ in range(3)]
+                candidates = [[{'credited_r1_months': 12, 'schedule': [None] * 4}] for _ in people]
+                ids = [f'r2.{letter}' for letter in 'abcd']
+                options = [{'requirement_id': key, 'institution': 'IMH', 'label': key,
+                            'capacity': None, 'residency_year': 'R2'} for key in ids]
+                retained = dict(options[0], institution='NUH', label='Retained', capacity=1)
+                by_key = {(o['requirement_id'], o['institution'], o['label']): o for o in [*options, retained]}
+                blocks = [({'requirement_id': key, 'remaining_months': 1}, [option], False)
+                          for key, option in zip(ids, options)]
+                full = cp_model.CpModel()
+                placements = [add_blocks(full, person, blocks, 0, i) for i, person in enumerate(people)]
+                outcomes = [[{'status': 'evaluable', 'requirement_id': ids[0], 'exact_period': True,
+                              'duration': 1, 'starts': [month], 'period_months': [month],
+                              'option_keys': [(ids[0], 'IMH', ids[0])]}]
+                            for month in [0] * forced + [4] * (len(people) - forced)]
+
+                bound, excluded, projections = _route_balance_relaxation(
+                    1, request_score, perf_counter() + 10, people=people, candidates=candidates,
+                    block_years=([blocks] * 3, [[] for _ in people], [[] for _ in people]),
+                    routes=[[[]] for _ in people], outcomes=outcomes, placements=placements, by_key=by_key,
+                    fixed_occupancy={(0, ids[0], 'NUH', 'Retained'): [{}, {}]},
+                    totals={'r2': [3] * 4, 'r4': [0] * 4, 'r5': [0] * 4}, ids={'r2': ids, 'r4': []},
+                    weights={}, scale=2, cancel=None, search=None)
+
+                # Each month costs at least 3. An opening count of 2/1/0/0
+                # costs 7, and 3/0/0/0 costs 9. The other months can reach 3.
+                self.assertEqual(bound, expected)
+                self.assertEqual(projections.posting_balance_minima['r2'], expected)
+                self.assertEqual(bool(excluded), forced == 2)
+
     def test_weighted_count_bound_matches_exhaustive_small_distributions(self):
         for weights, totals in (({'a': 1, 'b': 2}, [1, 3, 1]),
                                 ({'a': 2, 'b': 3, 'c': 5}, [0, 2, 4, 2]),
