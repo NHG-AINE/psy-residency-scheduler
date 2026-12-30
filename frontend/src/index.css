@@ -222,7 +222,8 @@
 .requirement-evidence div { margin-top: 8px; overflow-wrap: anywhere; }
 .requirements-toolbar { margin: 20px 0 16px; }
 .requirements-toolbar label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.requirements-toolbar select { height: 32px; min-height: 0; margin-top: 0; padding: 0 8px; font-size: 13px; }
+.requirements-toolbar select, .breakdown-toolbar select { height: 32px; min-height: 0; padding: 0 8px; font-size: 13px; }
+.requirements-toolbar select { margin-top: 0; }
 .requirements-table .requirement-missing { background: #fff1dc; color: #0c0a09; }
 .requirements-pending { margin-top: 24px; }
 
@@ -291,7 +292,8 @@
 .monthly-breakdown { margin-top: 1.5rem; }
 .breakdown-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; padding: 1.5rem; }
 .breakdown-toolbar h2 { font-size: 1.125rem; font-weight: 500; }
-.breakdown-toolbar p { font-size: .75rem; margin-top: .25rem; }
+.breakdown-toolbar select { width: 100%; }
+@media (pointer: coarse) { .breakdown-toolbar select { min-width: 44px; min-height: 44px; } }
 .monthly-breakdown table { min-width: 960px; }
 .monthly-breakdown th, .monthly-breakdown td { min-width: 64px; padding: .75rem; text-align: center; }
 .monthly-breakdown tr > :first-child { position: sticky; left: 0; z-index: 1; min-width: 260px; text-align: left; background: white; }
