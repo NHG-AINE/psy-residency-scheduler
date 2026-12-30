@@ -4,6 +4,7 @@ from collections import Counter, defaultdict
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
+from itertools import product
 from math import isfinite, gcd, floor
 from time import perf_counter as monotonic
 from threading import Event, Thread
@@ -424,6 +425,44 @@ def _route_balance_terms(placements, year, scale):
     return terms
 
 
+def _r2_balance_trial(model, terms, totals, ids, extra_limit):
+    """Keep all monthly splits within a small allowance above the count bound."""
+    tables = {}
+    kinds = len(ids)
+    for total in set(totals):
+        minimum = _minimum_pairwise_difference(total, kinds)
+        span = minimum + extra_limit
+        rows = []
+        # |kinds * count - total| is at most the sum of differences
+        # between this count and every other count in the month.
+        low = max(0, (total - span + kinds - 1) // kinds)
+        high = min(total, (total + span) // kinds)
+        for counts in product(range(low, high + 1), repeat=kinds):
+            if sum(counts) != total:
+                continue
+            cost = sum(_posting_balance(None, counts, total, "")) - minimum
+            if cost <= extra_limit:
+                rows.append((*counts, cost))
+        tables[total] = rows
+    costs = []
+    for month, total in enumerate(totals):
+        counts = [_posting_count(model, sum(terms[month, key]), total, f"r2_trial_{month}_{key}") for key in ids]
+        cost = model.new_int_var(0, extra_limit, f"r2_trial_cost_{month}")
+        model.add_allowed_assignments([*counts, cost], tables[total])
+        costs.append(cost)
+    model.add(sum(costs) <= extra_limit)
+    return sum(costs)
+
+
+def _exclude_other_placements(placements, local_placements, solver, year):
+    excluded = []
+    for full, local in zip(placements, local_placements):
+        chosen = {_route_placement_key(p) for p in local if solver.value(p["variable"])}
+        excluded.extend(p["variable"] for p in full if p["option"]["residency_year"] == year.upper()
+                        and _route_placement_key(p) not in chosen)
+    return excluded
+
+
 def _route_balance_relaxation(capacity_score, request_score, deadline, *, people, candidates, block_years,
                               routes, outcomes, placements, by_key, fixed_occupancy, totals, ids, weights,
                               scale, cancel, search):
@@ -546,12 +585,26 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
         return None, [], None
 
     minima = {}
-    active_r5 = []
+    excluded = []
     all_optimal = True
     for year in ("r2", "r4", "r5"):
         projection = years[year]
         model = projection.model
         terms = _route_balance_terms(projection.placements, year, scale)
+        if year == "r2" and len(ids[year]) == 4:
+            trial = model.clone()
+            extra = _r2_balance_trial(trial, terms, totals[year], ids[year], extra_limit=4)
+            solver, status = solve(trial, extra, 5)
+            if status == cp_model.OPTIMAL:
+                # A feasible solution inside the trial allowance leaves every
+                # better score inside it, so this is also the unbounded minimum.
+                minimum = sum(_minimum_pairwise_difference(total, len(ids[year])) for total in totals[year])
+                extra_score = solver.value(extra)
+                minima[year] = scale * (minimum + extra_score)
+                trial.add(extra == extra_score)
+                projection.model = trial
+                excluded.extend(_exclude_other_placements(placements, projection.placements, solver, year))
+                continue
         if year == "r5":
             score = _r5_route_balance(model, terms, totals[year], weights, scale)
         else:
@@ -564,8 +617,7 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
         minima[year] = floor(solver.best_objective_bound)
         if status == cp_model.OPTIMAL:
             if year == "r5":
-                active_r5 = [{_route_placement_key(p) for p in ps if solver.value(p["variable"])}
-                             for ps in projection.placements]
+                excluded.extend(_exclude_other_placements(placements, projection.placements, solver, year))
             else:
                 model.add(score == minima[year])
         else:
@@ -573,10 +625,8 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
             # models can be reused only when each one attained its minimum.
             all_optimal = False
 
-    excluded_r5 = [p["variable"] for ps, active in zip(placements, active_r5)
-                   for p in ps if p["option"]["residency_year"] == "R5" and _route_placement_key(p) not in active]
     projections = _PostingProjections(years, minima, r1_choices, rebuild_r5) if all_optimal else None
-    return sum(minima.values()), excluded_r5, projections
+    return sum(minima.values()), excluded, projections
 
 
 def _route_placement_key(placement):
@@ -932,14 +982,14 @@ def _solve_priorities(model, objectives, variables, max_seconds, cancel=None, r1
             if posting_route_bound:
                 scores = proven_scores()
                 route_deadline = bound_started + min(remaining / 2, max(ROUTE_BALANCE_BOUND_SECONDS, remaining / 4))
-                block_bound, excluded_r5, posting_projections = posting_route_bound(
+                block_bound, excluded_postings, posting_projections = posting_route_bound(
                     scores["capacity_overflow"], scores.get("resident_requests", 0), route_deadline)
                 if stopping():
                     break
                 if block_bound is not None:
                     bound = max(bound or 0, block_bound)
-                    if excluded_r5 and best_scores[objective_index] > bound and monotonic() < route_deadline:
-                        verified = _verify_bound(model, objective, bound, sum(excluded_r5) == 0,
+                    if excluded_postings and best_scores[objective_index] > bound and monotonic() < route_deadline:
+                        verified = _verify_bound(model, objective, bound, sum(excluded_postings) == 0,
                                                  route_deadline, cancel, search)
                         verified_score = bound
                         if verified is None and stopping():
