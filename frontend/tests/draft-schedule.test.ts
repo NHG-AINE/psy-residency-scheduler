@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
-import { canGenerateDraft, cancelDraft, startDraft, draftBlockerLabel, draftContinuation, draftDropEdges, draftInsertion, draftPostings, draftPostingChoices, draftPreviewIssuesForRow, draftResidentYear, draftSwapLayout, draftSwapOutcome, generateDraft, groupDraftResidents, groupedDraftWarnings, groupedCapacityRows, requestSummary, requestTotals, filterRequestRows, filterRequestResidents, settleDraftAttempt } from '../src/lib/draft-schedule.ts'
+import { canGenerateDraft, cancelDraft, checkDraftStatus, startDraft, draftBlockerLabel, draftContinuation, draftDropEdges, draftInsertion, draftPostings, draftPostingChoices, draftPreviewIssuesForRow, draftResidentYear, draftSwapLayout, draftSwapOutcome, generateDraft, groupDraftResidents, groupedDraftWarnings, groupedCapacityRows, requestSummary, requestTotals, filterRequestRows, filterRequestResidents, settleDraftAttempt } from '../src/lib/draft-schedule.ts'
 import type { SavedDraft } from '../src/lib/workbook-session.ts'
 import { uploadedMoveLayout } from '../src/lib/draft-schedule.ts'
 import type { HistoryEntry } from '../src/lib/history-review.ts'
@@ -268,6 +268,19 @@ test('generation controls follow the selected year immediately during navigation
   assert.equal(canGenerateDraft(workbook, 2027), true)
   assert.equal(canGenerateDraft(workbook, 2026), false)
   assert.equal(canGenerateDraft(workbook, 2027, true), false)
+})
+
+test('a progress outage is distinct from a solver still looking for a draft', async (context) => {
+  const signal = new AbortController().signal
+  const responses = [new Response(null, { status: 503 }), Response.json({ ready: false })]
+  context.mock.method(globalThis, 'fetch', async () => responses.shift())
+  assert.equal(await checkDraftStatus('operation', signal), null)
+  assert.equal((await checkDraftStatus('operation', signal))?.ready, false)
+})
+
+test('draft registration surfaces the service configuration error', async (context) => {
+  context.mock.method(globalThis, 'fetch', async () => Response.json({ detail: 'Draft controls unavailable.' }, { status: 503 }))
+  await assert.rejects(startDraft(), /Draft controls unavailable/)
 })
 
 test('draft cancellation uses the registered operation and reports failures', async (context) => {

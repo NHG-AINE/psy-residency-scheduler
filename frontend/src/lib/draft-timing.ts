@@ -1,4 +1,4 @@
-import type { DraftSchedule } from './draft-schedule.ts'
+import type { checkDraftStatus, DraftSchedule } from './draft-schedule.ts'
 
 export function draftPhase(priority = 'initial_feasibility', hasRequests = false) {
   switch (priority) {
@@ -16,6 +16,12 @@ export function draftPhase(priority = 'initial_feasibility', hasRequests = false
     default:
       return { id: 'refining', active: 'Refining placements', done: 'Placements refined' }
   }
+}
+
+export function draftProgressLabel(status: Awaited<ReturnType<typeof checkDraftStatus>>, wasReady: boolean) {
+  if (!status) return 'Reconnecting to draft progress…'
+  const phase = draftPhase(status.priority, status.hasRequests)
+  return phase.id === 'finding' && (wasReady || status.ready) ? phase.done : phase.active
 }
 
 export function draftTiming(draft: DraftSchedule) {

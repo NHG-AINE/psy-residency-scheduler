@@ -1,13 +1,13 @@
 import json
 import os
 import zlib
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import quote
 from fastapi.responses import JSONResponse, Response
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 from typing import Annotated, Literal
@@ -20,6 +20,7 @@ from starlette.middleware.gzip import GZipMiddleware
 
 if __package__:
     from . import auth
+    from .draft_store import REGISTRATION_SECONDS, draft_status_data, draft_store
     from .workbook_export import export_workbook
     from .workbook_rollover import prepare_next_workbook
     from .scheduler import DEFAULT_SOLVE_SECONDS, SOLVER_WORKERS, DraftCancelled, DraftSearch, draft_progress, draft_schedule
@@ -30,6 +31,7 @@ if __package__:
     from .workbook_import import MAX_UPLOAD_BYTES, WorkbookError, parse_workbook, prepare_year
 else:
     import auth
+    from draft_store import REGISTRATION_SECONDS, draft_status_data, draft_store
     from workbook_export import export_workbook
     from workbook_rollover import prepare_next_workbook
     from scheduler import DEFAULT_SOLVE_SECONDS, SOLVER_WORKERS, DraftCancelled, DraftSearch, draft_progress, draft_schedule
@@ -160,8 +162,7 @@ async def requirement_ledger(request: RequirementLedgerRequest):
         raise HTTPException(422, "The workbook or planning period is incomplete. Import the workbook again for the selected planning year.") from exc
 
 
-# ponytail: process-local operations; shared storage is needed if multiple backend workers are deployed.
-DRAFT_REGISTRATION_TTL_SECONDS = 180
+# Single-process development without Redis.
 _draft_operations = {}
 _process_id = uuid4().hex[:12]
 
@@ -193,51 +194,63 @@ def _log_status(draft_id, found):
 
 
 @app.post("/api/draft/start")
-async def start_draft():
-    now = monotonic()
-    for token, operation in list(_draft_operations.items()):
-        if not operation["running"] and now - operation["created"] > DRAFT_REGISTRATION_TTL_SECONDS:
-            del _draft_operations[token]
+async def start_draft(store=Depends(draft_store)):
     token = uuid4().hex
-    _draft_operations[token] = {"cancel": Event(), "search": DraftSearch(), "running": False, "created": now}
+    if store:
+        await store.register(token)
+    else:
+        now = monotonic()
+        for key, operation in list(_draft_operations.items()):
+            if not operation["running"] and now - operation["created"] > REGISTRATION_SECONDS:
+                del _draft_operations[key]
+        _draft_operations[token] = {"cancel": Event(), "search": DraftSearch(), "running": False, "created": now}
     _log_draft(_draft_id(token), "registered")
     return {"token": token}
 
 
 @app.get("/api/draft/{token}/status")
-async def draft_status(token: str):
-    operation = _draft_operations.get(token)
-    _log_status(_draft_id(token), operation is not None)
-    search = operation["search"] if operation and not operation["cancel"].is_set() else None
-    status = {"ready": bool(search and search.ready.is_set())}
-    if search and (priority := search.priority):
-        status.update(priority=priority, has_requests=search.has_requests)
-    return JSONResponse(status, headers={"Cache-Control": "no-store"})
+async def draft_status(token: str, store=Depends(draft_store)):
+    if store:
+        status = await store.status(token)
+        _log_status(_draft_id(token), status is not None)
+    else:
+        operation = _draft_operations.get(token)
+        _log_status(_draft_id(token), operation is not None)
+        search = operation["search"] if operation and not operation["cancel"].is_set() else None
+        status = draft_status_data(search)
+    return JSONResponse(status or {"ready": False}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/draft/{token}/finish")
-async def finish_draft(token: str):
-    operation = _draft_operations.get(token)
-    accepted = False
-    if operation and not operation["cancel"].is_set():
-        if not operation["search"].ready.is_set():
-            _log_draft(_draft_id(token), "finish", found=True, accepted=False)
-            raise HTTPException(409, "A feasible draft is not available yet.")
-        operation["search"].finish.set()
-        accepted = True
-    _log_draft(_draft_id(token), "finish", found=operation is not None, accepted=accepted)
+async def finish_draft(token: str, store=Depends(draft_store)):
+    if store:
+        result = await store.finish(token)
+    else:
+        operation = _draft_operations.get(token)
+        result = 0
+        if operation and not operation["cancel"].is_set():
+            result = 1 if operation["search"].ready.is_set() else -1
+            if result == 1:
+                operation["search"].finish.set()
+    _log_draft(_draft_id(token), "finish", found=bool(result), accepted=result == 1)
+    if result == -1:
+        raise HTTPException(409, "A feasible draft is not available yet.")
     # An operation that already returned has no remaining search to stop.
     return Response(status_code=204)
 
 
 @app.delete("/api/draft/{token}")
-async def cancel_draft(token: str):
-    operation = _draft_operations.get(token)
-    _log_draft(_draft_id(token), "cancel", found=operation is not None)
-    if operation:
-        operation["cancel"].set()
-        if not operation["running"]:
-            del _draft_operations[token]
+async def cancel_draft(token: str, store=Depends(draft_store)):
+    if store:
+        found = bool(await store.remove(token))
+    else:
+        operation = _draft_operations.get(token)
+        found = operation is not None
+        if operation:
+            operation["cancel"].set()
+            if not operation["running"]:
+                del _draft_operations[token]
+    _log_draft(_draft_id(token), "cancel", found=found)
     return {"cancelled": True}
 
 
@@ -323,7 +336,7 @@ async def validate_change(request: DraftChangeRequest):
 
 
 @app.post("/api/draft")
-async def generate_draft(request: DraftRequest, token: str | None = None):
+async def generate_draft(request: DraftRequest, token: str | None = None, store=Depends(draft_store)):
     started = monotonic()
     draft_id = _draft_id(token or uuid4().hex)
     active_stage = None
@@ -337,28 +350,32 @@ async def generate_draft(request: DraftRequest, token: str | None = None):
             active_stage = None
         _log_draft(draft_id, event, elapsed_s=round(now - started, 3), **fields)
 
-    operation = _draft_operations.get(token) if token else None
-    if token and (not operation or operation["running"]):
-        report("rejected", reason="running" if operation else "missing")
-        raise HTTPException(409, "Draft operation is no longer available.")
-    if operation:
+    controls = {}
+    if token and store:
+        if not await store.claim(token):
+            report("rejected", reason="unavailable")
+            raise HTTPException(409, "Draft operation is no longer available.")
+        controls = {"cancel": Event(), "search": DraftSearch()}
+    elif token:
+        operation = _draft_operations.get(token)
+        if not operation or operation["running"]:
+            report("rejected", reason="running" if operation else "missing")
+            raise HTTPException(409, "Draft operation is no longer available.")
         operation["running"] = True
+        controls = {"cancel": operation["cancel"], "search": operation["search"]}
     report("generate", budget_s=request.max_seconds, workers=SOLVER_WORKERS or "auto", timing_scope="handler",
            visible_cpus=os.cpu_count(), cpu_quota=_cpu_quota())
     context = draft_progress.set(report)
     outcome = "error"
     solve_s = None
     try:
-        latest_year = max(item["year"] for item in request.workbook["available_years"])
-        if request.workbook["target_year"] != latest_year:
-            raise HTTPException(422, "Draft generation is available only for the latest planning year in this workbook.")
-        if operation:
-            result = await run_in_threadpool(draft_schedule, request.workbook, max_seconds=request.max_seconds,
-                                             cancel=operation["cancel"], search=operation["search"])
-            if operation["cancel"].is_set():
-                raise DraftCancelled()
-        else:
-            result = await run_in_threadpool(draft_schedule, request.workbook, max_seconds=request.max_seconds)
+        async with store.track(token, **controls) if store and token else nullcontext():
+            latest_year = max(item["year"] for item in request.workbook["available_years"])
+            if request.workbook["target_year"] != latest_year:
+                raise HTTPException(422, "Draft generation is available only for the latest planning year in this workbook.")
+            result = await run_in_threadpool(draft_schedule, request.workbook, max_seconds=request.max_seconds, **controls)
+        if controls and controls["cancel"].is_set():
+            raise DraftCancelled()
         outcome = result["status"]
         solve_s = result.get("wall_time_seconds")
         return result
@@ -369,7 +386,7 @@ async def generate_draft(request: DraftRequest, token: str | None = None):
         raise HTTPException(422, "The draft inputs are incomplete. Re-import the workbook and retry.") from exc
     finally:
         draft_progress.reset(context)
-        if token:
+        if token and not store:
             _draft_operations.pop(token, None)
         if active_stage:
             stage, since = active_stage
