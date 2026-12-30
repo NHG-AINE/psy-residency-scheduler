@@ -185,7 +185,7 @@ def requests_need_r5_split(outcomes):
                and 3 in row.get('requested_durations', [row['duration']]) and row['fresh_duration'] for row in outcomes)
 
 
-def placement_fulfils_request(placement, request):
+def placement_earns_request_credit(placement, request):
     """Whether the placement earns any credit towards the request."""
     return bool(_placement_request_credit(placement, request)[0])
 
@@ -247,6 +247,15 @@ def request_groups(rows):
     return list(groups.values())
 
 
+def copy_duplicate_request_outcomes(rows):
+    fields = ('status', 'reason', 'reason_code', 'assigned', 'matched_months', 'replacement_months',
+              'fulfilled_months', 'fulfilment_duration')
+    for row in rows:
+        if 'duplicate_of' in row:
+            primary = rows[row['duplicate_of']]
+            row.update({field: deepcopy(primary[field]) for field in fields if field in primary})
+
+
 def request_outcome_credit(row):
     if isinstance(row, str):  # Older edit baselines saved just the status.
         return int(row == 'met')
@@ -275,7 +284,8 @@ def grouped_request_outcomes(rows):
         best = [row for row in group if request_outcome_credit(row) == best_credit]
         representative = deepcopy(best[0])
         met = representative['status'] == 'met'
-        representative['alternatives'] = deepcopy(group)
+        representative['alternatives'] = [dict(deepcopy(row), selected=bool(best_credit) and row in best)
+                                          for row in group]
         representative['matched_months'] = sorted({m for row in best for m in row.get('matched_months', [])})
         representative['replacement_months'] = [] if best_credit else sorted({m for row in group for m in row.get('replacement_months', [])})
         if not best_credit and len({row.get('reason') for row in group}) > 1:
@@ -337,7 +347,7 @@ def unmet_request_reason(person, request, placements, options, stages, *, edited
     """Explain proven individual restrictions; do not infer global conflicts."""
     key = request['requirement_id']
     requirement = next(r for r in person['requirements'] if r['requirement_id'] == key)
-    if not requirement['remaining_months'] and not any(placement_fulfils_request(p, request) for p in placements):
+    if not requirement['remaining_months'] and not any(placement_earns_request_credit(p, request) for p in placements):
         return 'requirement_completed', 'This requirement was already completed before the planning year.'
     requested = [o for o in options if (o['requirement_id'], o['institution'], o['label']) in request['option_keys']]
     if (key == 'r4.inpatient_psychiatry' and requested
@@ -357,7 +367,7 @@ def unmet_request_reason(person, request, placements, options, stages, *, edited
         posting, institution = partial
         return 'partial_posting_continuation', f'This requirement must continue as {institution} {posting}, where it was started.'
     # Use the scheduler's actual placement choices, including history and LOA.
-    possible = [p for p in placements if placement_fulfils_request(p, request)]
+    possible = [p for p in placements if placement_earns_request_credit(p, request)]
     if not possible:
         if all(not person['availability'][m]['available'] for m in request['starts']):
             return 'loa_start', 'Recorded LOA prevents the posting from starting on any permitted date in the requested period.'

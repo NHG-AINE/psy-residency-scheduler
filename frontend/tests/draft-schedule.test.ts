@@ -589,6 +589,9 @@ test('Requests filters both alternatives by their shared outcome and identifies 
   assert.deepEqual(met.map(({ request, outcome, selected }) => [request.source.row, outcome?.status, selected]),
     [[2, 'met', false], [3, 'met', true]])
   assert.deepEqual(filterRequestRows(requests, outcomes, 'not_met').map(row => row.request.source.row), [4])
+  const partial: RequestOutcome = { request: second, status: 'partially_met', fulfilled_months: 2, fulfilment_duration: 3 }
+  const partialGroup = { ...partial, alternatives: [outcomes[0].alternatives![0], { ...partial, selected: true }] }
+  assert.deepEqual(filterRequestRows(requests, [partialGroup], 'partially_met').map(row => row.selected), [false, true])
 })
 
 test('request totals count distinct requests across the draft while filters combine with resident search', () => {
