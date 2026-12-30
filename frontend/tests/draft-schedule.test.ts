@@ -284,6 +284,10 @@ test('draft cancellation uses the registered operation and reports failures', as
 })
 
 
+function draftWithRequests(requests: RequestOutcome[]): DraftSchedule {
+  return { ...draft, residents: [{ ...draft.residents[0], requests }] }
+}
+
 test('request summaries and markers share draft outcomes and exclude duplicates', () => {
   const request = { posting_request: 'IMH Example', period: null, source: { sheet: 'Request', row: 2 } }
   const rows = [
@@ -292,16 +296,42 @@ test('request summaries and markers share draft outcomes and exclude duplicates'
     { request, status: 'pending' as const, reason: 'Clarify' },
     { request, status: 'met' as const, duplicate_of: 0, matched_months: ['2027-07'] },
   ]
-  const withRequests = { ...draft, residents: [{ ...draft.residents[0], requests: rows }] }
-  const summary = requestSummary(resident, withRequests)
+  const summary = requestSummary(resident, draftWithRequests(rows))
   assert.deepEqual(summary.counts, { met: 1, not_met: 1, pending: 1 })
-  assert.equal(summary.indicator('2027-07')?.status, 'met')
-  assert.equal(summary.indicator('2027-10')?.status, 'not_met')
-  assert.equal(summary.indicator('2027-10')?.reason, 'R4 Inpatient must be outside IMH.')
-  assert.equal(summary.indicator('2027-08'), undefined)
+  assert.equal(summary.indicator(['2027-07'])?.status, 'met')
+  assert.equal(summary.indicator(['2027-10'])?.status, 'not_met')
+  assert.equal(summary.indicator(['2027-10'])?.reason, 'R4 Inpatient must be outside IMH.')
+  assert.equal(summary.indicator(['2027-08']), undefined)
   assert.deepEqual(requestSummary(resident, null).counts, { met: 0, not_met: 0, pending: 0 })
 })
 
+
+test('leave blocks show missed fixed requests anywhere in the visible block', () => {
+  const leave = ['2027-12', '2028-01', '2028-02', '2028-03', '2028-04', '2028-05', '2028-06']
+  const request = { posting_request: 'IMH Elective', period: null, source: { sheet: 'Requests', row: 2 } }
+  const anytime: RequestOutcome = { request, status: 'not_met', replacement_months: leave }
+  const fixed: RequestOutcome = {
+    ...anytime, request: { ...request, period: 'Jan–Jun 2028', source: { ...request.source, row: 3 } },
+    requested_window: { start: '2028-01', end: '2028-06' }, replacement_months: [],
+  }
+  const { indicator } = requestSummary(resident, draftWithRequests([anytime, fixed]))
+  assert.equal(indicator(leave, true), fixed)
+  assert.equal(indicator(leave.slice(0, 1), true), undefined)
+})
+
+test('an unmet anytime request does not hide a met posting request', () => {
+  const posting = ['2027-10', '2027-11']
+  const missed: RequestOutcome = {
+    request: { posting_request: 'IMH Elective', period: '  ', source: { sheet: 'Requests', row: 2 } },
+    status: 'not_met', replacement_months: [...posting, '2028-01'],
+  }
+  const met: RequestOutcome = {
+    request: { posting_request: 'IMH EPIP', period: null, source: { sheet: 'Requests', row: 3 } },
+    status: 'met', matched_months: posting,
+  }
+  const { indicator } = requestSummary(resident, draftWithRequests([missed, met]))
+  assert.equal(indicator(posting), met)
+})
 
 test('alternative outcomes count once and mark only the selected months', () => {
   const request = { posting_request: 'Option A', period: null, source: { sheet: 'Requests', row: 2 } }
@@ -310,10 +340,10 @@ test('alternative outcomes count once and mark only the selected months', () => 
     { request: { ...request, posting_request: 'Option B' }, status: 'met' as const, matched_months: ['2028-04'] },
   ]
   const group = { request, status: 'met' as const, alternatives, matched_months: ['2028-04'], replacement_months: [] }
-  const groupedDraft: DraftSchedule = { ...draft, residents: [{ ...draft.residents[0], requests: [group] }] }
+  const groupedDraft = draftWithRequests([group])
   assert.deepEqual(requestTotals(groupedDraft), { met: 1, not_met: 0, pending: 0 })
-  assert.equal(requestSummary(resident, groupedDraft).indicator('2028-01'), undefined)
-  assert.equal(requestSummary(resident, groupedDraft).indicator('2028-04')?.status, 'met')
+  assert.equal(requestSummary(resident, groupedDraft).indicator(['2028-01']), undefined)
+  assert.equal(requestSummary(resident, groupedDraft).indicator(['2028-04'])?.status, 'met')
   assert.deepEqual(filterRequestResidents([resident], groupedDraft, 'not_met'), [])
   groupedDraft.residents[0].requests = [{ ...group, status: 'not_met', matched_months: [], replacement_months: ['2028-01'] }]
   assert.deepEqual(requestTotals(groupedDraft), { met: 0, not_met: 1, pending: 0 })

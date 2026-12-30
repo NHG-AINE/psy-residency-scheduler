@@ -223,7 +223,17 @@ export function requestSummary(resident: Resident, draft: DraftSchedule | null) 
     ? draft.residents.find((person) => sameSource(person.source, resident.source))?.requests?.filter((row) => row.duplicate_of === undefined) || [] : []
   const counts = { met: 0, not_met: 0, pending: 0 }
   for (const row of rows) counts[row.status]++
-  const indicator = (month: string) => rows.find((row) => row.replacement_months?.includes(month)) || rows.find((row) => row.matched_months?.includes(month))
+  const indicator = (months: readonly string[], leave = false) => {
+    const relevantMonths = leave ? months : months.slice(0, 1)
+    const fixedMiss = rows.find(row => row.status === 'not_met' && (row.alternatives ?? [row]).some(option => {
+      const window = option.requested_window
+      if (leave && window) return months.some(month => window.start <= month && month <= window.end)
+      return (window || option.request.period?.trim()) && relevantMonths.some(month => option.replacement_months?.includes(month))
+    }))
+    if (leave || fixedMiss) return fixedMiss
+    const [month] = months
+    return rows.find(row => row.matched_months?.includes(month)) ?? rows.find(row => row.replacement_months?.includes(month))
+  }
   return { rows, counts, indicator }
 }
 
