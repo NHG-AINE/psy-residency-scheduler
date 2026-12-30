@@ -1009,7 +1009,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   const [focusSource, setFocusSource] = useState<Source | null>(null)
   if (view !== 'Schedule' && focusSource) setFocusSource(null)
   const [historyResident, setHistoryResident] = useState({ query: '', visit: 0 })
-  const [breakdownFilters, setBreakdownFilters] = useState<BreakdownFilters>({ year: 'R1', expanded: [] })
+  const [breakdownFilters, setBreakdownFilters] = useState<BreakdownFilters>({ year: 'All', expanded: [] })
   const draftState = useDraftSchedule(workbook, busy, year)
   const { getSavedResult, getLegacyDraft, getRemarks, getManual, restore: restoreDraft } = draftState
   const editedWorkbook = draftState.editedWorkbook
@@ -1190,7 +1190,7 @@ export default function App({ onLogout }: { onLogout?: () => void }) {
   }, [prepareCachedYear])
 
   function selectWorkbook(nextFile: File, result: Workbook) {
-    setBreakdownFilters({ year: 'R1', expanded: [] })
+    setBreakdownFilters({ year: 'All', expanded: [] })
     currentSession.current = { file: nextFile, workbook: result }
     workbookYears.current.set(result.target_year, result)
     const labels = scheduleLabels.current.get(result)

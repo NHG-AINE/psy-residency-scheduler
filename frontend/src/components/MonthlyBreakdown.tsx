@@ -23,15 +23,16 @@ export default function MonthlyBreakdown({ workbook, draft, entries, completions
     openingGroup.current = null
     if (target) return revealElement(target, true)
   }, [expanded, year])
-  const years = ['R1', 'R2', 'R3', 'R4', 'R5']
-  const selectedYear = years.includes(year) ? year : 'R1'
-  const groups = useMemo(() => monthlyBreakdown(workbook, draft, entries, selectedYear, completions, matchesPosting), [workbook, draft, entries, selectedYear, completions, matchesPosting])
+  const years = ['All', 'R1', 'R2', 'R3', 'R4', 'R5']
+  const selectedYear = years.includes(year) ? year : 'All'
+  const yearFilter = selectedYear === 'All' ? '' : selectedYear
+  const groups = useMemo(() => monthlyBreakdown(workbook, draft, entries, yearFilter, completions, matchesPosting), [workbook, draft, entries, yearFilter, completions, matchesPosting])
   return <section className="workspace-panel monthly-breakdown" aria-labelledby="breakdown-heading">
     <div className="breakdown-toolbar"><div><h2 id="breakdown-heading">Monthly breakdown</h2><p className="muted">Jul {workbook.target_year} - Jun {workbook.target_year + 1} &middot; Postings count by requirement year. LOA, unallocated months, unresolved postings and older draft assignments without a requirement year count by resident cohort.</p></div>
       <label>Programme year<select value={selectedYear} onChange={(event) => { setCapacityFocus(null); onChange({ ...filters, year: event.target.value }) }}>{years.map((value) => <option key={value}>{value}</option>)}</select></label>
     </div>
     {groups.length ? <div className="table-scroll"><table>
-      <caption className="sr-only">Monthly counts for programme year {selectedYear} across all residents, independent of resident search. LOA, unallocated months, unresolved postings and older draft assignments without a requirement year are grouped by resident cohort.</caption>
+      <caption className="sr-only">Monthly counts for {yearFilter ? `programme year ${yearFilter}` : 'all programme years'} across all residents, independent of resident search. LOA, unallocated months, unresolved postings and older draft assignments without a requirement year are grouped by resident cohort.</caption>
       <thead><tr><th scope="col">Posting / Institution</th>{workbook.months.map(({ month }) => <th key={month} scope="col">{monthLabel(month)}</th>)}</tr></thead>
       {groups.map((group) => <tbody key={group.key}>
         <tr className="breakdown-group"><th scope="row">{group.institutions.length ? <button type="button" aria-expanded={expanded.includes(group.key)} onClick={(event) => {
