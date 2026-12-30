@@ -23,8 +23,8 @@ See [programme-structure.md](programme-structure.md) for the programme overview.
   When a planner records LOA in a draft, replace only the selected months.
   Keep all other postings on their existing dates, even if a later posting
   now starts before the interrupted block is complete. Warn the planner
-  about the outstanding training and allow the edit. Restoring the original
-  posting removes the corresponding leave and updates the warning.
+  about the outstanding training and allow the edit. Undoing the leave edit
+  restores the original posting and updates the warning.
 
   Combine R3 Continuity Clinic months from the same clinic and institution.
   A resident with 4 months at one clinic, then LOA, then 6 months at that clinic

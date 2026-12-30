@@ -172,15 +172,6 @@ class ManualScheduleTests(unittest.TestCase):
         self.assertEqual([m["label"] for m in updated["months"][4:]], [m["label"] for m in original["months"][4:]])
         self.assertEqual(updated["requests"][0]["status"], "not_met")
         self.assertTrue(any(issue["code"] == "incomplete_training" for issue in result["issues"]))
-        restored = review_manual_change(workbook, result["draft"], {
-            "resident": source, "start": "2027-09", "through": "2027-10", "action": "restore",
-        })["draft"]
-        self.assertEqual(
-            [(m["status"], m["label"], m["target"]) for m in restored["residents"][0]["months"][2:4]],
-            [(m["status"], m["label"], m["target"]) for m in original["months"][2:4]],
-        )
-        self.assertEqual(restored["residents"][0]["requests"][0]["status"], "met")
-        self.assertFalse(restored["edit_warnings"])
 
     def test_review_preserves_an_undated_request_for_a_block_continuing_next_year(self):
         workbook = r3_book(complete_r2=False)

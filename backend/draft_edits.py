@@ -393,7 +393,7 @@ def validate_draft_change(workbook, draft, change, baseline_residents=None):
     blocks = []
     continuation = None
     if not leave_change and any(m.get("interrupted") for m in span):
-        return blocked("leave", "Restore the interrupted posting before moving or changing this block.")
+        return blocked("leave", "This block includes an interrupted posting. Undo the leave edit before moving or changing the block.")
     for key, months in order:
         if not months[0].get("target"):
             return blocked("catalogue_offering", "Choose a catalogue posting block to move.")

@@ -3,7 +3,7 @@ import { dragMonthRange, gripMonthAt, gripRange, nearestMonth } from '../lib/mon
 import type { HeldMonthControl, MonthSelectionStore } from '../lib/month-range-drag'
 import './ScheduleEditor.css'
 import { draftPostingChoices, draftSwapOutcome, monthRanges } from '../lib/draft-schedule'
-import type { DraftChangeIssue, DraftChangeResult, DraftEditOption, DraftSchedule } from '../lib/draft-schedule'
+import type { DraftChangeIssue, DraftChangeResult, DraftEditOption } from '../lib/draft-schedule'
 import type { ManualChange, ManualReview } from '../lib/manual-schedule'
 import { clearPostingMonths, rangeRemarkEdit } from '../lib/manual-schedule'
 import type { DraftBlock } from '../lib/use-draft-block-editing'
@@ -170,11 +170,10 @@ export function ScheduleRangeSelection({ selection, dates, months, onHold }: {
   )}</div>
 }
 
-export default function DraftBlockEditor({ block, months, reviewedMonths, blankMonths, selection, onHold, options, current, years, checking, preview, error,
+export default function DraftBlockEditor({ block, months, blankMonths, selection, onHold, options, current, years, checking, preview, error,
   remarkAt, onReview, onRemark, onApply, onClose }: {
   block: DraftBlock; months: string[]; selection: MonthSelectionStore; onHold: (held: HeldMonthControl | null) => void
   blankMonths: string[]
-  reviewedMonths: DraftSchedule['residents'][number]['months']
   options: DraftEditOption[]; current?: Source; years: string; checking: boolean; preview: ManualReview | null; error: string
   remarkAt: (month: string) => string | undefined; onRemark: (remarks: Record<string, string>) => void
   onReview: (change: ManualChange) => void; onApply: (change: ManualChange, remarks: Record<string, string>, review: ManualReview) => void; onClose: () => void
@@ -184,16 +183,14 @@ export default function DraftBlockEditor({ block, months, reviewedMonths, blankM
   const choices = draftPostingChoices(options, years)
   const original = choices.find(choice => choice.offers.some(offer => sameSource(offer.source, current) && offer.source.column === current?.column))
   const initialSite = original ? JSON.stringify(current) : ''
-  const [action, setAction] = useState<ManualChange['action']>('remarks')
-  const mode = action === 'remarks' ? block.leave ? 'loa' : 'posting' : action === 'custom' || action === 'restore' ? 'posting' : action
+  const [action, setAction] = useState<Exclude<ManualChange['action'], 'restore'>>('remarks')
+  const mode = action === 'remarks' ? block.leave ? 'loa' : 'posting' : action === 'custom' ? 'posting' : action
   const [posting, setPosting] = useState<string | null>(null)
   const [site, setSite] = useState<string | null>(null)
   const [custom, setCustom] = useState('')
   const [remarkDrafts, setRemarkDrafts] = useState<Record<string, string>>({})
   const keyboardAnchor = useRef<string | null>(null)
   const { range: [first, last], held } = useSyncExternalStore(selection.subscribe, selection.snapshot)
-  const interrupted = [...new Set(reviewedMonths.flatMap(({ month, interrupted }) =>
-    interrupted && month >= first && month <= last ? [interrupted.label] : []))]
   const dragging = held !== null
   const brushEnd = held && !held.edge ? (first === held.anchor ? last : first) : null
   const selectedPosting = posting ?? original?.key ?? ''
@@ -217,7 +214,7 @@ export default function DraftBlockEditor({ block, months, reviewedMonths, blankM
   const remarkOnly = change.action === 'remarks'
   const remark = rangeRemarkEdit(first, last, block.visibleMonths[0], !remarkOnly && action !== 'clear', remarkAt, remarkDrafts)
   const ready = (remarkOnly ? Object.keys(remark.updates).length > 0
-    : change.action === 'posting' ? !!option : change.action === 'custom' ? !!change.custom : change.action !== 'restore' || interrupted.length > 0)
+    : change.action === 'posting' ? !!option : change.action === 'custom' ? !!change.custom : true)
   const signature = ready && !remarkOnly && !dragging ? JSON.stringify(change) : ''
   const submit = useRef(onReview)
   useLayoutEffect(() => { submit.current = onReview })
@@ -305,26 +302,21 @@ export default function DraftBlockEditor({ block, months, reviewedMonths, blankM
           }}>{type === 'loa' ? 'LOA' : type === 'clear' ? 'Clear' : 'Posting'}</button>)}
       </div>
       {mode === 'posting' && <>
-        {action === 'restore' ? <p className="text-sm">{interrupted.join(', ') || 'The selected months have no interrupted postings.'}</p> : <>
-          <label>Posting<select value={selectedPosting} onChange={event => {
-            setPosting(event.target.value); setSite(''); setAction(event.target.value === 'custom' ? 'custom' : 'posting')
-          }}>
-            <option value="">Choose a posting</option>
-            {choices.map(choice => <option key={choice.key} value={choice.key}>{choice.label}</option>)}
-            <option value="custom">Custom posting…</option>
-          </select></label>
-          {selectedPosting === 'custom' && <label>Posting label<input value={custom} onChange={event => setCustom(event.target.value)} maxLength={255} /></label>}
-          {!!offers.length && <label>Institution<select value={selectedSite} onChange={event => { setSite(event.target.value); setAction('posting') }}>
-            <option value="">Choose an institution</option>
-            {offers.map(offer => <option key={JSON.stringify(offer.source)} value={JSON.stringify(offer.source)}>
-              {offer.institution}{offers.filter(other => other.institution === offer.institution).length > 1 ? ` (${offer.residency_year})` : ''}
-            </option>)}
-          </select></label>}
-        </>}
+        <label>Posting<select value={selectedPosting} onChange={event => {
+          setPosting(event.target.value); setSite(''); setAction(event.target.value === 'custom' ? 'custom' : 'posting')
+        }}>
+          <option value="">Choose a posting</option>
+          {choices.map(choice => <option key={choice.key} value={choice.key}>{choice.label}</option>)}
+          <option value="custom">Custom posting…</option>
+        </select></label>
+        {selectedPosting === 'custom' && <label>Posting label<input value={custom} onChange={event => setCustom(event.target.value)} maxLength={255} /></label>}
+        {!!offers.length && <label>Institution<select value={selectedSite} onChange={event => { setSite(event.target.value); setAction('posting') }}>
+          <option value="">Choose an institution</option>
+          {offers.map(offer => <option key={JSON.stringify(offer.source)} value={JSON.stringify(offer.source)}>
+            {offer.institution}{offers.filter(other => other.institution === offer.institution).length > 1 ? ` (${offer.residency_year})` : ''}
+          </option>)}
+        </select></label>}
       </>}
-      {mode === 'loa' && interrupted.length > 0 && <button type="button" className="button button-secondary" onClick={() => setAction('restore')}>
-        Restore interrupted {interrupted.length === 1 ? 'posting' : 'postings'}
-      </button>}
       <label>Remarks<textarea rows={4} placeholder="Add a remark…" value={remark.text}
         onChange={event => { const text = event.target.value; setRemarkDrafts(drafts => ({ ...drafts, [remark.month]: text })) }} /></label>
       <div className="draft-editor-feedback" role="status">
