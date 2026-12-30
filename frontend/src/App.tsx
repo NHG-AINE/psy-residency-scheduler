@@ -124,7 +124,7 @@ function DraftMovePreview({ months, preview, placeholderStart, anchorIndex, anch
       const placeholder = start === placeholderStart
       const issueStyle = placeholder ? '' : draftIssueStyle(issuesForCell(warnings, source, block.map((month) => month.month)))
       const precedingMonths = positions.slice(0, index).filter((position) => position === start).length
-      const request = placeholder ? undefined : requestIndicator((block[precedingMonths] ?? block[0]).month)
+      const request = placeholder ? undefined : requestIndicator([(block[precedingMonths] ?? block[0]).month])
       const restored = undo && !undo.positions && !restacking && undo.months.includes(months[index].month) ? undo.restored[index] : undefined
       return <DraftPreviewCard key={key} style={cardStyle(index, length)} category={block[0].displayCategory ?? block[0].target?.category ?? 'core'} issueStyle={issueStyle}
         placeholder={placeholder} request={request?.status} label={block[0].label} restored={restored} undoReady={undoReady}
@@ -794,13 +794,13 @@ function Schedule({ residents, workbook, originalWorkbook, year, years, onYearCh
             const qualifiers = display.markers.filter((marker) => marker !== 'Elective')
             const hoverName = category === 'elective' && !/\(\s*elective\s*\)/i.test(value) ? `${value} (Elective)` : value
             const hoverRange = range(block).replaceAll('Sept ', 'Sep ').replace('–', '-')
-            const indicator = requestIndicator(block[0].month)
             const projection = category === 'requirements_completed' && block[0].draft ? 'Draft projection - ' : ''
             const draftPrefix = projection || (block[0].draft ? 'Draft assignment - ' : '')
             const start = block[0].draftBlockStart
             const blockId = `${rowId}-${block[0].month}`
             const name = show(resident.name)
             const cellMonths = block.map((month) => month.month)
+            const indicator = requestIndicator(cellMonths, status === 'loa')
             const cell = { source: resident.source, start: start ?? block[0].month, leave: status === 'loa', label: value,
               months: !draft ? status === 'posting' ? cellMonths : [] : start ? draftMonths.filter((month) => month.block_start === start).map((month) => month.month) : [],
               continuation: start ? draftContinuation(draftMonths, carryforward, start) : undefined }
