@@ -6,7 +6,8 @@ from itertools import groupby
 
 if __package__:
     from .cluster_coverage import CLUSTERS, cluster_coverage
-    from .request_preferences import grouped_request_outcomes, placement_fulfils_request, request_placement_details, resolve_requests
+    from .request_preferences import (grouped_request_outcomes, placement_fulfils_request, record_request_outcome, reduced_request_credit_message,
+                                      request_outcome_credit, request_placement_details, resolve_requests)
     from .requirement_ledger import _allocation, _summaries, source_key
     from .history_review import evaluate_review
     from .rules.r1_rules import inpatient_before_medicine, medicine_routes
@@ -16,7 +17,8 @@ if __package__:
     from .workbook_import import match_posting, month_number, normalized_posting_label
 else:
     from cluster_coverage import CLUSTERS, cluster_coverage
-    from request_preferences import grouped_request_outcomes, placement_fulfils_request, request_placement_details, resolve_requests
+    from request_preferences import (grouped_request_outcomes, placement_fulfils_request, record_request_outcome, reduced_request_credit_message,
+                                     request_outcome_credit, request_placement_details, resolve_requests)
     from requirement_ledger import _allocation, _summaries, source_key
     from history_review import evaluate_review
     from rules.r1_rules import inpatient_before_medicine, medicine_routes
@@ -142,7 +144,8 @@ def _requests(person, months, carryforward, prepared, options):
                       (future["requirement_id"], future["institution"]) == (option["requirement_id"], option["institution"])]
             if len(legacy) == 1:
                 remaining = legacy[0]
-        return {"option": option, "months": indexes, "remaining": remaining, "block_duration": len(indexes) + remaining}
+        return {"option": option, "months": indexes, "remaining": remaining, "block_duration": len(indexes) + remaining,
+                "inferred_duration": True}
 
     def key(item):
         month = item[1]
@@ -159,15 +162,16 @@ def _requests(person, months, carryforward, prepared, options):
     for row in rows:
         if "duplicate_of" in row:
             primary = rows[row["duplicate_of"]]
-            row.update({k: primary[k] for k in ("status", "reason", "reason_code", "assigned", "matched_months", "replacement_months") if k in primary})
+            row.update({k: primary[k] for k in ("status", "reason", "reason_code", "assigned", "matched_months", "replacement_months",
+                        "fulfilled_months", "fulfilment_duration") if k in primary})
         elif row["status"] in {"evaluable", "not_met"}:
             if row["status"] == "evaluable":
-                row["status"] = "met" if any(placement_fulfils_request(p, row) for p in chosen) else "not_met"
+                record_request_outcome(row, chosen)
                 if row["status"] == "not_met":
                     row["reason_code"] = "not_selected"
                     row["reason"] = "The edited schedule does not match the requested posting, duration and dates."
             row.update(request_placement_details(row, chosen, dates))
-            if row["status"] == "not_met":
+            if row["status"] in {"not_met", "partially_met"}:
                 interrupted = {i for p in original if placement_fulfils_request(p, row) for i in p["months"] if i in leave}
                 if interrupted:
                     row["replacement_months"] = sorted(set(row["replacement_months"]).union(dates[i] for i in interrupted))
@@ -475,14 +479,18 @@ def _refresh_review(result, workbook, person, row, before, selected, prepared, o
                     not any(_resident_key(cell["source"]) == identity for cell in issue["affected"])]
     row_warnings = _saved_training_issues(person, row, options)
     result.update(status="edited", edit_warnings=[*old_warnings, *row_warnings], manual_edits=True)
-    previous_requests = {source_key(r["request"].get("source") or {}): r["status"] for r in row.get("requests", [])}
+    def request_key(outcome):
+        return tuple((source_key(row["request"].get("source") or {}), row["request"]["posting_request"], row["request"].get("period"))
+                     for row in outcome.get("alternatives", [outcome]))
+
+    previous_requests = {request_key(r): request_outcome_credit(r) for r in row.get("requests", [])}
     capacity, saved_capacity = _capacity_summary(result, workbook, options, person, row, prepared, before)
     result["edit_warnings"] = [issue for issue in result["edit_warnings"] if issue["code"] != "capacity_overflow"] + saved_capacity
     issues.extend(capacity)
     for request in row["requests"]:
-        if request["status"] == "not_met" and previous_requests.get(source_key(request["request"].get("source") or {})) == "met":
+        if "duplicate_of" not in request and request_outcome_credit(request) < previous_requests.get(request_key(request), 0):
             issues.append({"code": "resident_requests", "severity": "soft",
-                           "message": f"The request for {request['request']['posting_request']} would no longer be met.",
+                           "message": reduced_request_credit_message(request),
                            "affected": [{"source": person["source"], "month": month} for month in selected]})
     return issues
 

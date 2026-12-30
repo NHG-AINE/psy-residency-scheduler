@@ -72,7 +72,7 @@ class R5Tests(unittest.TestCase):
         self.assertIn(result["status"], {"optimal", "feasible"}, result["blockers"])
         person, = result["residents"]
         self.assertEqual(person["months"][3]["label"], "NUH Continuity Clinic")
-        self.assertEqual(person["requests"][0]["status"], "met")
+        self.assertEqual(person["requests"][0]["status"], "partially_met")
         self.assertEqual(person["projected_year"], "R2,R3")
         carry, = person["carryforward"]
         self.assertEqual((carry["requirement_id"], carry["institution"], carry["months"]), ("r3.continuity_clinic", "NUH", 11))

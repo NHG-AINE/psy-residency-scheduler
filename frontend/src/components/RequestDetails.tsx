@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { groupedCapacityRows, monthRanges } from '../lib/draft-schedule'
+import { groupedCapacityRows, monthRanges, requestCredit } from '../lib/draft-schedule'
 import type { RequestOutcome } from '../lib/draft-schedule'
 import { monthIndex } from '../lib/workbook'
 import DetailsPopover from './DetailsPopover'
@@ -57,6 +57,8 @@ export function RequestOutcomeDetails({ row, compact = false, inTable = false, r
   row: RequestOutcome; compact?: boolean; inTable?: boolean; remarks?: string | null
 }) {
   const metGroupInTable = inTable && row.status === 'met' && !!row.alternatives
+  const statusLabel = { met: 'Request met', partially_met: 'Request partially met', not_met: 'Request not met', pending: 'Pending clarification' }[row.status]
+  const progress = row.status === 'partially_met' && `${row.fulfilled_months} of ${row.fulfilment_duration} training months in the planning year`
   const capacity = groupedCapacityRows(row.capacity ?? [])
   const periods = capacity.map(({ key, label, periods }) => <div className="request-capacity-posting" key={key}>
     <p>{label}</p>
@@ -68,9 +70,10 @@ export function RequestOutcomeDetails({ row, compact = false, inTable = false, r
     </ul>
   </div>)
   return <article>
-        {!inTable && <p className={`request-status ${row.status}`}>{row.status === 'met' ? 'Request met' : row.status === 'not_met' ? 'Request not met' : 'Pending clarification'}</p>}
+        {!inTable && <p className={`request-status ${row.status}`}>{statusLabel}</p>}
         {compact && !row.alternatives ? <>
           <p>{row.request.posting_request} · {requestedTiming(row)}</p>
+          {progress && <p>{progress}</p>}
           {row.reason && <p className="text-muted">{row.reason}</p>}
         </> : <dl>{(!inTable || row.alternatives) && <><dt>{row.alternatives ? 'Requested alternatives' : 'Requested'}</dt><dd>{(row.alternatives || [row]).map((option, i) => <div key={i}>
           {i > 0 && <small>OR</small>}
@@ -78,14 +81,15 @@ export function RequestOutcomeDetails({ row, compact = false, inTable = false, r
           {metGroupInTable ? <span className="text-muted"> ({option.status === 'met' && option.matched_months?.length
             ? monthRanges(option.matched_months, formatRequestRange) : requestedTiming(option)})</span> : <small>{requestedTiming(option)}</small>}
           {metGroupInTable && option.status === 'met' && <span className="request-status met"> · Assigned</span>}
-          {!inTable && row.alternatives && option.status === 'met' && <small className="request-status met">Selected</small>}
+          {!inTable && row.alternatives && requestCredit(option) > 0 && requestCredit(option) === requestCredit(row) && <small className={`request-status ${option.status}`}>Selected</small>}
           {row.alternatives && row.status === 'not_met' && option.reason !== row.reason && <small>{option.reason}</small>}
         </div>)}</dd></>}
           {!metGroupInTable && !!row.assigned?.length && <><dt>Assigned</dt><dd>{row.assigned.map((item, i) => {
             const range = monthRanges(item.months, formatRequestRange)
             return <div key={i}>{item.label}{inTable ? range && <span className="text-muted"> ({range})</span> : <small>{range}</small>}</div>
           })}</dd></>}
-          {row.reason && <><dt>{inTable ? 'Reason' : row.status === 'not_met' ? "Why this wasn't met" : 'Clarification needed'}</dt><dd>{row.reason}</dd></>}
+          {progress && <><dt>Request credit</dt><dd>{progress}</dd></>}
+          {row.reason && <><dt>{inTable || row.status === 'partially_met' ? 'Reason' : row.status === 'not_met' ? "Why this wasn't met" : 'Clarification needed'}</dt><dd>{row.reason}</dd></>}
           {inTable && remarks?.trim() && <><dt>Remarks</dt><dd className="request-row-remarks">{remarks}</dd></>}
         </dl>}
         {row.status === 'not_met' && !!capacity.length && <details className="request-capacity">

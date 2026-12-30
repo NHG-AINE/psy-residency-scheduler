@@ -1,6 +1,7 @@
 """Resolve request text conservatively against the uploaded catalogue."""
 import re
 from copy import deepcopy
+from fractions import Fraction
 from math import lcm
 
 if __package__:
@@ -185,17 +186,39 @@ def requests_need_r5_split(outcomes):
 
 
 def placement_fulfils_request(placement, request):
-    """A dated request needs the exact start and training months in its period."""
+    """Whether the placement earns any credit towards the request."""
+    return bool(_placement_request_credit(placement, request)[0])
+
+
+def _placement_request_credit(placement, request):
     option = placement['option']
     months = placement['months']
     if not months or (option['requirement_id'], option['institution'], option['label']) not in request['option_keys']:
-        return False
+        return 0, 1
     if months[0] not in request['starts']:
-        return False
+        return 0, 1
     if request.get('exact_period'):
-        return len(months) == request['duration'] and not placement.get('remaining') and months == request['period_months']
+        return int(len(months) == request['duration'] and not placement.get('remaining')
+                   and months == request['period_months']), 1
     duration = placement.get('block_duration')
-    return duration is None or duration in _request_durations(option, request.get('duration', duration))
+    if duration is None:
+        return 1, 1
+    allowed = _request_durations(option, request.get('duration', duration))
+    if placement.get('inferred_duration'):
+        duration = min((length for length in allowed if length >= duration), default=duration)
+    if duration in allowed:
+        return min(len(months), duration), duration
+    return 0, 1
+
+
+def record_request_outcome(request, placements):
+    if request['status'] != 'evaluable':
+        return
+    fulfilled, duration = max((_placement_request_credit(p, request) for p in placements),
+                              key=lambda credit: Fraction(*credit), default=(0, 1))
+    request['status'] = 'not_met' if not fulfilled else 'partially_met' if fulfilled < duration else 'met'
+    if fulfilled and not request.get('exact_period'):
+        request.update(fulfilled_months=fulfilled, fulfilment_duration=duration)
 
 
 def request_placement_details(request, placements, dates):
@@ -206,8 +229,9 @@ def request_placement_details(request, placements, dates):
         alternatives = COMBINED['credits'] if key == COMBINED['id'] else (COMBINED['id'],)
         matching = [p for p in placements if p['months'] and p['option']['requirement_id'] in alternatives]
     assigned = [{'label': p['option']['label'], 'months': [dates[m] for m in p['months']]} for p in matching]
-    matched = [dates[m] for p in matching
-               if request['status'] == 'met' and placement_fulfils_request(p, request) for m in p['months']]
+    credit = request_outcome_credit(request)
+    matched = [dates[m] for p in matching if credit and Fraction(*_placement_request_credit(p, request)) == credit
+               for m in p['months']]
     # Overlap uses the requested calendar window, even when it has no valid start.
     replacement = (request['status'] == 'not_met' and len(matching) == 1
                    and any(m in request['period_months'] for m in matching[0]['months']))
@@ -223,6 +247,21 @@ def request_groups(rows):
     return list(groups.values())
 
 
+def request_outcome_credit(row):
+    if isinstance(row, str):  # Older edit baselines saved just the status.
+        return int(row == 'met')
+    if row['status'] == 'partially_met':
+        return Fraction(row['fulfilled_months'], row['fulfilment_duration'])
+    return int(row['status'] == 'met')
+
+
+def reduced_request_credit_message(request):
+    names = ' or '.join(row['request']['posting_request'] for row in request.get('alternatives', [request]))
+    if request['status'] == 'partially_met':
+        return f'The request for {names} would earn less credit.'
+    return f'The request for {names} would no longer be met.'
+
+
 def grouped_request_outcomes(rows):
     """Expose one outcome and marker per OR group; retain its original options."""
     if not any('alternative_group' in row for row in rows):
@@ -232,13 +271,14 @@ def grouped_request_outcomes(rows):
         if len(group) == 1:
             result.append(group[0])
             continue
-        met = [row for row in group if row['status'] == 'met']
-        representative = deepcopy((met or group)[0])
+        best_credit = max(map(request_outcome_credit, group))
+        best = [row for row in group if request_outcome_credit(row) == best_credit]
+        representative = deepcopy(best[0])
+        met = representative['status'] == 'met'
         representative['alternatives'] = deepcopy(group)
-        representative['status'] = 'met' if met else 'not_met'
-        representative['matched_months'] = sorted({m for row in met for m in row.get('matched_months', [])})
-        representative['replacement_months'] = [] if met else sorted({m for row in group for m in row.get('replacement_months', [])})
-        if not met and len({row.get('reason') for row in group}) > 1:
+        representative['matched_months'] = sorted({m for row in best for m in row.get('matched_months', [])})
+        representative['replacement_months'] = [] if best_credit else sorted({m for row in group for m in row.get('replacement_months', [])})
+        if not best_credit and len({row.get('reason') for row in group}) > 1:
             representative.update(reason='None of these alternatives was met in the selected schedule.',
                                   reason_code='alternatives_not_met')
         if met:
@@ -254,6 +294,10 @@ def grouped_request_outcomes(rows):
 
 
 def add_request_objective(model, outcomes, placements, value=lambda variable: variable, *, year=None):
+    # Keep a common scale across the full model and every year projection.
+    credit_scale = lcm(*(duration for rows in outcomes for row in rows
+                         if row['status'] == 'evaluable' and not row.get('exact_period')
+                         for duration in row.get('requested_durations', ())))
     groups = []
     for i, rows in enumerate(outcomes):
         evaluable = [row for row in rows if row['status'] == 'evaluable' and 'duplicate_of' not in row]
@@ -266,14 +310,24 @@ def add_request_objective(model, outcomes, placements, value=lambda variable: va
             # so a resident's weight still uses their groups across all years.
             if year is not None and not group[0]['requirement_id'].startswith(year + '.'):
                 continue
-            candidates = [value(p['variable']) for p in placements[i]
-                          if any(placement_fulfils_request(p, row) for row in group)]
-            if model is None:
-                flag = max(candidates, default=0)
-            else:
+            candidates = []
+            for placement in placements[i]:
+                credit = max(fulfilled * credit_scale // duration for fulfilled, duration in
+                             (_placement_request_credit(placement, row) for row in group))
+                if credit:
+                    candidates.append((credit, value(placement['variable'])))
+            if not candidates:
+                earned = 0
+            elif model is None:
+                earned = max(credit * variable for credit, variable in candidates)
+            elif all(credit == candidates[0][0] for credit, _ in candidates):
                 flag = model.new_bool_var(f'request_{i}_{n}')
-                model.add_max_equality(flag, candidates or [0])
-            penalties.append(1 - flag)
+                model.add_max_equality(flag, [variable for _, variable in candidates])
+                earned = candidates[0][0] * flag
+            else:
+                earned = model.new_int_var(0, credit_scale, f'request_{i}_{n}')
+                model.add_max_equality(earned, [credit * variable for credit, variable in candidates])
+            penalties.append(credit_scale - earned)
         groups.append((len(resident_groups), sum(penalties)))
     scale = lcm(*(count for count, _ in groups))
     return sum((scale // count) * score for count, score in groups)

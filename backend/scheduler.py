@@ -13,7 +13,7 @@ from ortools.sat.python import cp_model
 if __package__:
     from .request_preferences import (
         resolve_requests, add_request_objective, unmet_request_reason, placement_fulfils_request,
-        requests_need_r5_split, grouped_request_outcomes, request_placement_details,
+        requests_need_r5_split, grouped_request_outcomes, record_request_outcome, request_placement_details,
     )
     from .cluster_coverage import CLUSTERS, cluster_coverage
     from .rules import r1_rules, r2_rules, r3_rules, r4_rules, r5_rules
@@ -25,7 +25,7 @@ if __package__:
 else:
     from request_preferences import (
         resolve_requests, add_request_objective, unmet_request_reason, placement_fulfils_request,
-        requests_need_r5_split, grouped_request_outcomes, request_placement_details,
+        requests_need_r5_split, grouped_request_outcomes, record_request_outcome, request_placement_details,
     )
     from cluster_coverage import CLUSTERS, cluster_coverage
     from rules import r1_rules, r2_rules, r3_rules, r4_rules, r5_rules
@@ -1764,12 +1764,12 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
         for outcome in outcomes:
             if outcome['status'] in {'evaluable', 'not_met'} and 'duplicate_of' not in outcome:
                 if outcome['status'] == 'evaluable':
-                    outcome['status'] = 'met' if any(placement_fulfils_request(p, outcome) for p in chosen) else 'not_met'
+                    record_request_outcome(outcome, chosen)
                     if outcome['status'] == 'not_met':
                         outcome['reason_code'], outcome['reason'] = unmet_request_reason(
                             person, outcome, placements[i], options, stages, edited=fixed is not None)
                 outcome.update(request_placement_details(outcome, chosen, dates))
-                if leave and outcome['status'] == 'not_met':
+                if leave and outcome['status'] in {'not_met', 'partially_met'}:
                     missed = [m for p in original_placements if placement_fulfils_request(p, outcome)
                               for m in p['months'] if m in leave]
                     if missed:
@@ -1780,7 +1780,8 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
         for outcome in outcomes:
             if 'duplicate_of' in outcome:
                 original = outcomes[outcome['duplicate_of']]
-                outcome.update({key: deepcopy(original[key]) for key in ('status', 'reason', 'reason_code', 'assigned', 'matched_months') if key in original})
+                outcome.update({key: deepcopy(original[key]) for key in ('status', 'reason', 'reason_code', 'assigned', 'matched_months',
+                                'fulfilled_months', 'fulfilment_duration') if key in original})
         recorded_max = max(person["recorded_years"])
         advanced = sorted({o["residency_year"] for o in choice["schedule"]
                            if o and o["residency_year"].lower() > recorded_max})

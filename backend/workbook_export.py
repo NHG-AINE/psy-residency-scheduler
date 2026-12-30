@@ -195,7 +195,7 @@ def _notes(person):
         if any(row.get('status') == 'met' for row in alternatives):
             continue
         status = outcome.get('status')
-        if status not in {'not_met', 'pending'}:
+        if status not in {'partially_met', 'not_met', 'pending'}:
             raise WorkbookError('Invalid request outcome.')
         unmet |= status == 'not_met'
         requested = ' OR '.join(
@@ -203,7 +203,16 @@ def _notes(person):
             for row in alternatives)
         assigned = '; '.join(f"{row['label']} ({_month_ranges(row['months'])})"
                              for row in outcome.get('assigned', [])) or 'No matching assignment'
-        result.append(f"Request {'not met' if status == 'not_met' else 'pending review'}: {requested}\nAssigned: {assigned}\nReason: {outcome.get('reason') or 'Requires staff review.'}")
+        if status == 'partially_met':
+            fulfilled, duration = outcome.get('fulfilled_months'), outcome.get('fulfilment_duration')
+            if type(fulfilled) is not int or type(duration) is not int or not 0 < fulfilled < duration:
+                raise WorkbookError('Invalid partial request credit.')
+            progress = f"{fulfilled} of {duration} training months in the planning year"
+            result.append(f"Request partially met: {requested}\nAssigned: {assigned}\nCredit: {progress}")
+            if outcome.get('reason'):
+                result[-1] += f"\nReason: {outcome['reason']}"
+        else:
+            result.append(f"Request {'not met' if status == 'not_met' else 'pending review'}: {requested}\nAssigned: {assigned}\nReason: {outcome.get('reason') or 'Requires staff review.'}")
         if status == 'not_met':
             missed = set().union(*(_missed_months(row, person['months']) for row in alternatives))
             if missed:

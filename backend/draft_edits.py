@@ -7,6 +7,7 @@ from itertools import groupby
 if __package__:
     from .cluster_coverage import CLUSTERS
     from .manual_schedule import review_manual_move
+    from .request_preferences import reduced_request_credit_message, request_outcome_credit
     from .rules import r1_rules, r4_rules, r5_rules
     from .rules.r5_rules import R5_CORES, R5_TRAINING_MONTHS, r5_credit_progress, r5_runs
     from .scheduler_inputs import prepare_scheduler_inputs
@@ -15,6 +16,7 @@ if __package__:
 else:
     from cluster_coverage import CLUSTERS
     from manual_schedule import review_manual_move
+    from request_preferences import reduced_request_credit_message, request_outcome_credit
     from rules import r1_rules, r4_rules, r5_rules
     from rules.r5_rules import R5_CORES, R5_TRAINING_MONTHS, r5_credit_progress, r5_runs
     from scheduler_inputs import prepare_scheduler_inputs
@@ -163,7 +165,8 @@ def _comparison(draft):
             "residents": [{
                 "source": person["source"], "route": person["route"], "cluster_coverage": person["cluster_coverage"],
                 "months": _month_targets(person),
-                "requests": [r["status"] for r in person["requests"]]
+                "requests": [{key: r[key] for key in ("status", "fulfilled_months", "fulfilment_duration") if key in r}
+                             for r in person["requests"]]
             } for person in draft["residents"]]}
 
 
@@ -199,10 +202,9 @@ def _soft_issues(before, after):
         changed.extend(anchors)
         if not anchors:
             continue
-        for status, request in zip(old["requests"], person["requests"]):
-            if status == "met" and request["status"] == "not_met" and "duplicate_of" not in request:
-                names = [r["request"]["posting_request"] for r in request.get("alternatives", [request])]
-                warn("resident_requests", anchors, f"The request for {' or '.join(filter(None, names))} would no longer be met.")
+        for previous, request in zip(old["requests"], person["requests"]):
+            if "duplicate_of" not in request and request_outcome_credit(request) < request_outcome_credit(previous):
+                warn("resident_requests", anchors, reduced_request_credit_message(request))
         coverage = person["cluster_coverage"]["projected"]["visited"]
         for cluster in old["cluster_coverage"]["projected"]["visited"]:
             if cluster not in coverage:

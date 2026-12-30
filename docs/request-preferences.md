@@ -26,7 +26,7 @@ none at all, the request stays pending and the draft can proceed.
 
 | Period in the Requests tab | How the scheduler reads it |
 | --- | --- |
-| Blank | Start the requested posting at any valid point in the planning year. For example, starting a 12-month Continuity Clinic in January fulfils a blank-period request. The remaining training can continue next year. |
+| Blank | Allow the requested posting at any valid point in the planning year. Give credit for the training months assigned in that year divided by the applicable block length. For example, one month in June of a three-month NUH Women's Emotional Health Service elective earns one-third credit. |
 | Jan–Mar 2028 | Start in January and cover January, February and March. A six-month posting starting in January does not fulfil this three-month request. |
 | Jan–Jun 2028 | Start in January and cover all six months through June. Either a January–March or an April–June posting alone falls short. |
 
@@ -62,7 +62,10 @@ one fulfils the group, even when the two requests specify different periods.
 
 Each resident has equal weight. A resident with one eligible request group earns
 their full share when it is fulfilled. A resident with two eligible groups earns
-half their share for each. Pending requests are left out of the score. Hard
+half their share for each. Each group earns the highest credit of its alternatives.
+For blank periods, only training months in the planning year count towards request
+credit. Earlier training and carryforward still apply to progression and continuation.
+Pending requests are left out of the score. Hard
 constraints and the higher-priority capacity and R1 targets still apply.
 
 ## What do the outcomes mean?
@@ -70,5 +73,6 @@ constraints and the higher-priority capacity and R1 targets still apply.
 | Outcome | Meaning |
 | --- | --- |
 | Request met | The draft includes a placement that fulfils the request or one of its alternatives. Training credit is assessed separately. |
+| Request partially met | The draft assigns some of the requested block's training months in the planning year for a request with a blank period. The details show the assigned months and the applicable block length. |
 | Request not met | The scheduler understood the request, but the draft does not fulfil it. Open the details to see what was assigned and the reason available. |
 | Pending clarification | The scheduler could not interpret the posting or period well enough to score it. The resident can still receive a draft schedule. |

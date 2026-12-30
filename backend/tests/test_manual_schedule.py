@@ -184,12 +184,13 @@ class ManualScheduleTests(unittest.TestCase):
         workbook["requests"] = [{"matched_resident_source": source, "posting_request": "TTSH Continuity Clinic", "period": ""}]
         draft = draft_schedule(workbook)
         original = draft["residents"][0]
-        self.assertEqual(original["requests"][0]["status"], "met")
+        self.assertEqual(original["requests"][0]["status"], "partially_met")
         self.assertEqual(original["carryforward"][0]["months"], 6)
         review = review_manual_change(workbook, draft, {
             "resident": source, "start": "2027-07", "through": "2027-07", "action": "clear",
         })
-        self.assertEqual(review["draft"]["residents"][0]["requests"][0]["status"], "met")
+        request = review["draft"]["residents"][0]["requests"][0]
+        self.assertEqual((request["status"], request["fulfilled_months"], request["fulfilment_duration"]), ("partially_met", 6, 12))
 
     def test_first_uploaded_edit_warns_only_about_capacity_it_worsens(self):
         workbook = r3_book(size=2)

@@ -9,6 +9,56 @@ from tests.schedule_fixtures import r2_book, r3_book, r5_book, resident
 
 
 class RequestSchedulerTests(unittest.TestCase):
+    def test_undated_elective_earns_credit_for_in_year_months_only(self):
+        for available in (0, 1, 2, 3):
+            with self.subTest(available=available):
+                book = r5_book()
+                resident = book['residents'][0]
+                service = "Women's Emotional Health Service"
+                book['postings']['electives'].append({
+                    'residency_year': 'R5', 'institution': 'NUH', 'elective': service,
+                    'max': None if available else '0',
+                    'remarks': [{'text': '(3 months- that can be paired with any other institution)'}],
+                    'source': {'sheet': 'Postings', 'row': 910},
+                })
+                for month in resident['postings'][6:12 - available]:
+                    month.update(status='loa', value='LOA')
+                book['requests'] = [
+                    {'posting_request': label, 'period': period, 'matched_resident_source': resident['source']}
+                    for label, period in (('IMH Geriatric Psychiatry', 'Jul - Sep 2027'),
+                                          ('IMH Child & Adolescent Psychiatry', 'Oct - Dec 2027'),
+                                          (f'NUH {service}', None))
+                ]
+                draft = draft_schedule(book, max_seconds=10)
+                self.assertEqual(draft['status'], 'optimal', draft['blockers'])
+                person, = draft['residents']
+                outcome = person['requests'][2]
+                self.assertEqual(outcome['status'], ('not_met', 'partially_met', 'partially_met', 'met')[available])
+                if available:
+                    self.assertEqual(outcome['matched_months'], [f'2028-{m:02d}' for m in range(7 - available, 7)])
+                    self.assertEqual(outcome['fulfilled_months'], available)
+                    self.assertEqual(outcome['fulfilment_duration'], 3)
+                    if available < 3:
+                        self.assertIn((f'NUH {service}', 3 - available),
+                                      [(p['label'], p['months']) for p in person['carryforward']])
+                self.assertEqual(draft['preference_scores']['resident_requests'], 3 - available)
+
+    def test_capacity_conflict_prefers_two_months_of_an_undated_request_over_one(self):
+        book = r2_book(2)
+        book['postings']['electives'][0]['max'] = 1
+        book['requests'] = []
+        for person, available in zip(book['residents'], (1, 2)):
+            for month in person['postings'][:-available]:
+                month.update(status='loa', value='LOA')
+            book['requests'].append({'posting_request': 'IMH ANDS (Elective)', 'period': None,
+                                     'matched_resident_source': person['source']})
+
+        draft = draft_schedule(book, max_seconds=10)
+        self.assertEqual(draft['status'], 'optimal', draft['blockers'])
+        first, second = [person['requests'][0] for person in draft['residents']]
+        self.assertEqual(first['status'], 'not_met')
+        self.assertEqual((second['status'], second['fulfilled_months'], second['fulfilment_duration']), ('partially_met', 2, 3))
+
     def test_alternative_requests_score_once_and_respect_capacity_and_dates(self):
         for selected in ('ANDS', 'Addiction Medicine', 'Other'):
             with self.subTest(selected=selected):
@@ -192,7 +242,7 @@ class RequestSchedulerTests(unittest.TestCase):
                     stage = next(stage for stage in result['optimisation_stages'] if stage['priority'] == 'resident_requests')
                     self.assertEqual(stage['score'], 0 if scenario == 'met' else 1)
 
-    def test_mixed_year_clinic_start_fulfils_request_without_completing_training(self):
+    def test_mixed_year_clinic_start_earns_credit_only_for_scheduled_training_months(self):
         for scenario in ('blank', 'explicit', 'loa', 'wrong_start', 'wrong_institution'):
             with self.subTest(scenario=scenario):
                 book = r3_book(complete_r2=False)
@@ -216,18 +266,19 @@ class RequestSchedulerTests(unittest.TestCase):
                 planned = result['residents'][0]
                 outcome = planned['requests'][0]
                 met = scenario in ('blank', 'loa')
-                self.assertEqual(outcome['status'], 'met' if met else 'not_met')
+                self.assertEqual(outcome['status'], 'partially_met' if met else 'not_met')
                 stage = next((s for s in result['optimisation_stages'] if s['priority'] == 'resident_requests'), None)
                 if scenario in ('explicit', 'wrong_start'):
                     self.assertEqual(outcome['reason_code'], 'duration_mismatch')
                     self.assertIsNone(stage)
                 else:
-                    self.assertEqual(stage['score'], 0 if met else 1)
+                    self.assertEqual(stage['score'], {'blank': 6, 'loa': 7, 'wrong_institution': 12}[scenario])
                 clinic = [m for m in planned['months'] if (m.get('target') or {}).get('requirement_id') == 'r3.continuity_clinic']
                 self.assertEqual(clinic[0]['month'], '2028-01')
                 self.assertEqual(sum(c['months'] for c in planned['carryforward']), 7 if scenario == 'loa' else 6)
                 self.assertEqual(outcome['matched_months'], [m['month'] for m in clinic] if met else [])
                 if met:
+                    self.assertEqual((outcome['fulfilled_months'], outcome['fulfilment_duration']), (len(clinic), 12))
                     self.assertTrue(all(m['label'] == 'NTFGH Continuity Clinic' for m in clinic))
                     self.assertEqual(outcome['replacement_months'], [])
                 if scenario == 'loa':

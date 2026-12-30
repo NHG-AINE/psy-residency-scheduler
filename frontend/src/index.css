@@ -309,6 +309,7 @@
 .request-count.met, .request-indicator.met { color: #276344; }
 .request-count.not_met, .request-indicator.not_met { color: #704d6b; }
 .request-count.pending { color: #815b24; }
+.request-count.partially_met, .request-indicator.partially_met, .request-status.partially_met { color: var(--color-warning); }
 .request-indicator, .draft-block-flag { position: absolute; inset: 0 auto 0 .125rem; display: grid; place-items: center; width: 1.5rem; }
 
 .request-indicator svg { display: block; width: 12px; height: 12px; }
