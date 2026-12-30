@@ -28,7 +28,7 @@ export default function MonthlyBreakdown({ workbook, draft, entries, completions
   const yearFilter = selectedYear === 'All' ? '' : selectedYear
   const groups = useMemo(() => monthlyBreakdown(workbook, draft, entries, yearFilter, completions, matchesPosting), [workbook, draft, entries, yearFilter, completions, matchesPosting])
   return <section className="workspace-panel monthly-breakdown" aria-labelledby="breakdown-heading">
-    <div className="breakdown-toolbar"><div><h2 id="breakdown-heading">Monthly breakdown</h2><p className="muted">Jul {workbook.target_year} - Jun {workbook.target_year + 1} &middot; Postings count by requirement year. LOA, unallocated months, unresolved postings and older draft assignments without a requirement year count by resident cohort.</p></div>
+    <div className="breakdown-toolbar"><h2 id="breakdown-heading">Monthly breakdown</h2>
       <label>Programme year<select value={selectedYear} onChange={(event) => { setCapacityFocus(null); onChange({ ...filters, year: event.target.value }) }}>{years.map((value) => <option key={value}>{value}</option>)}</select></label>
     </div>
     {groups.length ? <div className="table-scroll"><table>
