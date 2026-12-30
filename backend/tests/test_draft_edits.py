@@ -39,7 +39,7 @@ class DraftEditTests(unittest.TestCase):
         self.assertEqual(len(edited["capacity_overflows"]), 3)
         self.assertEqual(edited["preference_scores"]["capacity_overflow"], 3)
         self.assertEqual(edited["soft_results"]["capacity_overflow"], 3)
-        self.assertEqual(edited["preference_scores"]["resident_requests"], 1)
+        self.assertEqual(edited["preference_scores"]["resident_requests"], 3)
 
     def test_leave_interrupts_only_selected_months(self):
         book = r5_book()
@@ -56,7 +56,9 @@ class DraftEditTests(unittest.TestCase):
         self.assertEqual(person["months"][1]["status"], "loa")
         self.assertIsNone(person["months"][1]["target"])
         self.assertEqual(person["months"][:1] + person["months"][2:], original["months"][:1] + original["months"][2:])
-        self.assertEqual(person["requests"][0]["status"], "not_met")
+        self.assertEqual(person["requests"][0]["status"], "partially_met")
+        self.assertEqual(person["requests"][0]["matched_months"], ["2027-07", "2027-09"])
+        self.assertEqual(edited["preference_scores"]["resident_requests"], 1)
         self.assertIn("resident_requests", [issue["code"] for issue in result["issues"]])
         warning = next(issue for issue in result["issues"] if issue["code"] == "incomplete_training")
         self.assertEqual(warning["severity"], "soft")

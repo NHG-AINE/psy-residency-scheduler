@@ -6,7 +6,7 @@ from itertools import groupby
 
 if __package__:
     from .cluster_coverage import CLUSTERS, cluster_coverage
-    from .request_preferences import (copy_duplicate_request_outcomes, grouped_request_outcomes, placement_earns_request_credit,
+    from .request_preferences import (copy_duplicate_request_outcomes, grouped_request_outcomes, interrupted_request_months,
                                       record_request_outcome, reduced_request_credit_message,
                                       request_outcome_credit, request_placement_details, resolve_requests)
     from .requirement_ledger import _allocation, _summaries, source_key
@@ -18,7 +18,7 @@ if __package__:
     from .workbook_import import match_posting, month_number, normalized_posting_label
 else:
     from cluster_coverage import CLUSTERS, cluster_coverage
-    from request_preferences import (copy_duplicate_request_outcomes, grouped_request_outcomes, placement_earns_request_credit,
+    from request_preferences import (copy_duplicate_request_outcomes, grouped_request_outcomes, interrupted_request_months,
                                      record_request_outcome, reduced_request_credit_message,
                                      request_outcome_credit, request_placement_details, resolve_requests)
     from requirement_ledger import _allocation, _summaries, source_key
@@ -169,15 +169,15 @@ def _requests(person, months, carryforward, prepared, options):
                 record_request_outcome(row, chosen)
                 if row["status"] == "not_met":
                     row["reason_code"] = "not_selected"
-                    row["reason"] = "The edited schedule does not match the requested posting, duration and dates."
+                    row["reason"] = "The edited schedule has no matching training months for this request."
             row.update(request_placement_details(row, chosen, dates))
             if row["status"] in {"not_met", "partially_met"}:
-                interrupted = {i for p in original if placement_earns_request_credit(p, row) for i in p["months"] if i in leave}
+                interrupted = interrupted_request_months(row, original, leave)
                 if interrupted:
                     row["replacement_months"] = sorted(set(row["replacement_months"]).union(dates[i] for i in interrupted))
                     row["reason_code"] = "manual_leave"
                     row["reason"] = "LOA interrupts the requested posting."
-                elif row.get("exact_period") and not row["replacement_months"]:
+                elif row["status"] == "not_met" and row.get("exact_period") and not row["replacement_months"]:
                     row["replacement_months"] = [dates[i] for i in row["period_months"]]
     copy_duplicate_request_outcomes(rows)
     return rows

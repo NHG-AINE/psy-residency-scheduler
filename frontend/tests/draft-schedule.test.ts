@@ -300,6 +300,7 @@ test('request summaries and markers share draft outcomes and exclude duplicates'
   const summary = requestSummary(resident, draftWithRequests(rows))
   assert.deepEqual(summary.counts, { met: 1, partially_met: 1, not_met: 1, pending: 1 })
   assert.equal(summary.indicator(['2028-06'])?.status, 'partially_met')
+  assert.equal(summary.indicator(['2028-05', '2028-06'])?.status, 'partially_met')
   assert.deepEqual(filterRequestResidents([resident], draftWithRequests(rows), 'partially_met'), [resident])
   assert.equal(summary.indicator(['2027-07'])?.status, 'met')
   assert.equal(summary.indicator(['2027-10'])?.status, 'not_met')

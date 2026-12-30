@@ -13,7 +13,7 @@ from ortools.sat.python import cp_model
 
 if __package__:
     from .request_preferences import (
-        resolve_requests, add_request_objective, unmet_request_reason, placement_earns_request_credit,
+        resolve_requests, add_request_objective, unmet_request_reason, interrupted_request_months,
         requests_need_r5_split, copy_duplicate_request_outcomes, grouped_request_outcomes, record_request_outcome, request_placement_details,
     )
     from .cluster_coverage import CLUSTERS, cluster_coverage
@@ -25,7 +25,7 @@ if __package__:
     from .workbook_import import normalized_label, recorded_years
 else:
     from request_preferences import (
-        resolve_requests, add_request_objective, unmet_request_reason, placement_earns_request_credit,
+        resolve_requests, add_request_objective, unmet_request_reason, interrupted_request_months,
         requests_need_r5_split, copy_duplicate_request_outcomes, grouped_request_outcomes, record_request_outcome, request_placement_details,
     )
     from cluster_coverage import CLUSTERS, cluster_coverage
@@ -318,7 +318,7 @@ def _r5_route_balance(model, terms, totals, weights, scale, target=None):
     minimum = sum(tables[total][1] for total in totals)
     # Limit the trial to low-cost rows. Once a feasible score is inside the
     # cap, every better score is inside it too. Discard unsuccessful trials.
-    cap = 3 * minimum if target is None else target
+    cap = 4 * minimum if target is None else target
     if cap < minimum or (target is None and cap == 0):
         return weighted_score()
     costs = []
@@ -482,12 +482,17 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
             raise DraftCancelled()
         return 0 if search and search.observe_finish() else max(0, until - monotonic())
 
-    def solve(model, objective, limit):
+    def solve(model, objective, limit, *, weighted_balance=False):
         budget = min(time_left(), limit)
         if not budget:
             return None, cp_model.UNKNOWN
         model.minimize(objective)
         solver = _search_solver(budget)
+        if weighted_balance:
+            # Use the linear relaxation of the monthly count tables to prove
+            # the weighted R5 minimum under the locked request score.
+            solver.parameters.linearization_level = 2
+            solver.parameters.num_search_workers = 1
         status = _solve_model(solver, model, None, cancel, search)
         return solver, status
 
@@ -611,7 +616,7 @@ def _route_balance_relaxation(capacity_score, request_score, deadline, *, people
             score = scale * sum(sum(_posting_balance(model, [sum(terms[month, key]) for key in ids[year]], total,
                                                       f"route_balance_{year}_{month}"))
                                 for month, total in enumerate(totals[year]))
-        solver, status = solve(model, score, time_left())
+        solver, status = solve(model, score, time_left(), weighted_balance=year == "r5")
         if status not in {cp_model.OPTIMAL, cp_model.FEASIBLE}:
             return None, [], None
         minima[year] = floor(solver.best_objective_bound)
@@ -1828,8 +1833,7 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
                             person, outcome, placements[i], options, stages, edited=fixed is not None)
                 outcome.update(request_placement_details(outcome, chosen, dates))
                 if leave and outcome['status'] in {'not_met', 'partially_met'}:
-                    missed = [m for p in original_placements if placement_earns_request_credit(p, outcome)
-                              for m in p['months'] if m in leave]
+                    missed = interrupted_request_months(outcome, original_placements, leave)
                     if missed:
                         outcome['replacement_months'].extend(dates[m] for m in missed)
                         outcome['reason_code'] = 'manual_leave'

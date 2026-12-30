@@ -30,6 +30,11 @@ test('Request details render compact calendar ranges and keep meaningful duratio
       assert.ok(render(row).includes(`<small>${expected}</small>`), expected)
     }
 
+    const partial = render(outcome('Jul - Dec 2027', 6, {
+      status: 'partially_met', fulfilled_months: 5, fulfilment_duration: 6,
+    }))
+    assert.match(partial, /5 of 6 training months in the requested period/)
+
     const capacity = { requirement_id: 'r5.elective', institution: 'IMH', label: 'IMH Elective', source,
       residency_year: 'R5', category: 'elective' as const, max: 2, assigned: 2 }
     const html = render(outcome('Jul - Dec 2027', 5, {

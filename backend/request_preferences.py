@@ -187,19 +187,35 @@ def requests_need_r5_split(outcomes):
 
 def placement_earns_request_credit(placement, request):
     """Whether the placement earns any credit towards the request."""
+    if request.get('exact_period'):
+        return bool(_dated_request_months(placement, request))
     return bool(_placement_request_credit(placement, request)[0])
+
+
+def _matches_request_option(placement, request):
+    option = placement['option']
+    return (option['requirement_id'], option['institution'], option['label']) in request['option_keys']
+
+
+def _dated_request_months(placement, request):
+    if not _matches_request_option(placement, request):
+        return []
+    return [month for month in placement['months'] if month in request['period_months']]
+
+
+def interrupted_request_months(request, placements, leave):
+    return sorted({month for placement in placements if placement_earns_request_credit(placement, request)
+                   for month in (_dated_request_months(placement, request) if request.get('exact_period') else placement['months'])
+                   if month in leave})
 
 
 def _placement_request_credit(placement, request):
     option = placement['option']
     months = placement['months']
-    if not months or (option['requirement_id'], option['institution'], option['label']) not in request['option_keys']:
+    if not months or not _matches_request_option(placement, request):
         return 0, 1
     if months[0] not in request['starts']:
         return 0, 1
-    if request.get('exact_period'):
-        return int(len(months) == request['duration'] and not placement.get('remaining')
-                   and months == request['period_months']), 1
     duration = placement.get('block_duration')
     if duration is None:
         return 1, 1
@@ -214,10 +230,14 @@ def _placement_request_credit(placement, request):
 def record_request_outcome(request, placements):
     if request['status'] != 'evaluable':
         return
-    fulfilled, duration = max((_placement_request_credit(p, request) for p in placements),
-                              key=lambda credit: Fraction(*credit), default=(0, 1))
+    if request.get('exact_period'):
+        fulfilled = len({month for p in placements for month in _dated_request_months(p, request)})
+        duration = request['duration']
+    else:
+        fulfilled, duration = max((_placement_request_credit(p, request) for p in placements),
+                                  key=lambda credit: Fraction(*credit), default=(0, 1))
     request['status'] = 'not_met' if not fulfilled else 'partially_met' if fulfilled < duration else 'met'
-    if fulfilled and not request.get('exact_period'):
+    if fulfilled:
         request.update(fulfilled_months=fulfilled, fulfilment_duration=duration)
 
 
@@ -230,8 +250,11 @@ def request_placement_details(request, placements, dates):
         matching = [p for p in placements if p['months'] and p['option']['requirement_id'] in alternatives]
     assigned = [{'label': p['option']['label'], 'months': [dates[m] for m in p['months']]} for p in matching]
     credit = request_outcome_credit(request)
-    matched = [dates[m] for p in matching if credit and Fraction(*_placement_request_credit(p, request)) == credit
-               for m in p['months']]
+    if request.get('exact_period'):
+        matched = sorted({dates[m] for p in matching for m in _dated_request_months(p, request)})
+    else:
+        matched = [dates[m] for p in matching if credit and Fraction(*_placement_request_credit(p, request)) == credit
+                   for m in p['months']]
     # Overlap uses the requested calendar window, even when it has no valid start.
     replacement = (request['status'] == 'not_met' and len(matching) == 1
                    and any(m in request['period_months'] for m in matching[0]['months']))
@@ -303,11 +326,59 @@ def grouped_request_outcomes(rows):
     return result
 
 
+def _maximum_request_credit(model, candidates, scale, name):
+    if not candidates:
+        return 0
+    if len(candidates) == 1:
+        return candidates[0]
+    if model is None:
+        return max(candidates)
+    earned = model.new_int_var(0, scale, name)
+    model.add_max_equality(earned, candidates)
+    return earned
+
+
+def _undated_group_credit(model, group, placements, value, credit_scale, name):
+    candidates = []
+    for placement in placements:
+        credit = max(fulfilled * credit_scale // duration for fulfilled, duration in
+                     (_placement_request_credit(placement, row) for row in group))
+        if credit:
+            candidates.append((credit, value(placement['variable'])))
+    if candidates and all(credit == candidates[0][0] for credit, _ in candidates):
+        return candidates[0][0] * _maximum_request_credit(model, [variable for _, variable in candidates], 1, name)
+    return _maximum_request_credit(model, [credit * variable for credit, variable in candidates], credit_scale, name)
+
+
+def _dated_option_credit(model, row, placements, value, credit_scale, *, track_months):
+    credits_per_month = credit_scale // row['duration']
+    if model is None:
+        return credits_per_month * len({month for p in placements if value(p['variable'])
+                                       for month in _dated_request_months(p, row)})
+    if track_months:
+        choices_by_month = {}
+        for placement in placements:
+            for month in _dated_request_months(placement, row):
+                choices_by_month.setdefault(month, []).append(value(placement['variable']))
+        covered = []
+        for month, choices in choices_by_month.items():
+            # Expose individual month bounds to the R5 balance search when
+            # different routes can satisfy the same part of a request.
+            flag = model.new_bool_var(f'request_covered_{month}')
+            model.add(flag == sum(choices))
+            covered.append(flag)
+        return credits_per_month * sum(covered)
+    # The block and route constraints allow at most one selected placement per
+    # resident-month, so matching months can be summed directly.
+    return credits_per_month * sum(len(months) * value(p['variable']) for p in placements
+                                   if (months := _dated_request_months(p, row)))
+
+
 def add_request_objective(model, outcomes, placements, value=lambda variable: variable, *, year=None):
     # Keep a common scale across the full model and every year projection.
     credit_scale = lcm(*(duration for rows in outcomes for row in rows
-                         if row['status'] == 'evaluable' and not row.get('exact_period')
-                         for duration in row.get('requested_durations', ())))
+                         if row['status'] == 'evaluable'
+                         for duration in ([row['duration']] if row.get('exact_period') else row.get('requested_durations', ()))))
     groups = []
     for i, rows in enumerate(outcomes):
         evaluable = [row for row in rows if row['status'] == 'evaluable' and 'duplicate_of' not in row]
@@ -320,23 +391,13 @@ def add_request_objective(model, outcomes, placements, value=lambda variable: va
             # so a resident's weight still uses their groups across all years.
             if year is not None and not group[0]['requirement_id'].startswith(year + '.'):
                 continue
-            candidates = []
-            for placement in placements[i]:
-                credit = max(fulfilled * credit_scale // duration for fulfilled, duration in
-                             (_placement_request_credit(placement, row) for row in group))
-                if credit:
-                    candidates.append((credit, value(placement['variable'])))
-            if not candidates:
-                earned = 0
-            elif model is None:
-                earned = max(credit * variable for credit, variable in candidates)
-            elif all(credit == candidates[0][0] for credit, _ in candidates):
-                flag = model.new_bool_var(f'request_{i}_{n}')
-                model.add_max_equality(flag, [variable for _, variable in candidates])
-                earned = candidates[0][0] * flag
-            else:
-                earned = model.new_int_var(0, credit_scale, f'request_{i}_{n}')
-                model.add_max_equality(earned, [credit * variable for credit, variable in candidates])
+            name = f'request_{i}_{n}'
+            undated = [row for row in group if not row.get('exact_period')]
+            options = [_dated_option_credit(model, row, placements[i], value, credit_scale, track_months=year == 'r5')
+                       for row in group if row.get('exact_period')]
+            if undated:
+                options.append(_undated_group_credit(model, undated, placements[i], value, credit_scale, name + '_undated'))
+            earned = _maximum_request_credit(model, options, credit_scale, name)
             penalties.append(credit_scale - earned)
         groups.append((len(resident_groups), sum(penalties)))
     scale = lcm(*(count for count, _ in groups))
@@ -369,11 +430,14 @@ def unmet_request_reason(person, request, placements, options, stages, *, edited
     # Use the scheduler's actual placement choices, including history and LOA.
     possible = [p for p in placements if placement_earns_request_credit(p, request)]
     if not possible:
-        if all(not person['availability'][m]['available'] for m in request['starts']):
-            return 'loa_start', 'Recorded LOA prevents the posting from starting on any permitted date in the requested period.'
+        window = request['period_months'] if request.get('exact_period') else request['starts']
+        if all(not person['availability'][m]['available'] for m in window):
+            reason = ('Recorded LOA covers the entire requested period.' if request.get('exact_period') else
+                      'Recorded LOA prevents the posting from starting on any permitted date in the requested period.')
+            return 'loa_start', reason
         matching = [p for p in placements if (p['option']['requirement_id'], p['option']['institution'], p['option']['label']) in request['option_keys']]
         starts = [p['months'][0] for p in matching if p['months']]
-        if matching and (not starts or min(starts) > max(request['starts'])):
+        if matching and (not starts or min(starts) > max(window)):
             return 'training_progression', 'Outstanding training and required block order prevent a start within the requested period.'
         return 'no_valid_placement', "No placement matches this request under the resident's remaining training and timing rules."
     if edited:
