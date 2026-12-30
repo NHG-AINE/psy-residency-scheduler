@@ -14,6 +14,7 @@ if __package__:
     from .rules.r1_rules import inpatient_before_medicine, medicine_routes
     from .rules.r4_rules import completed_r1_inpatient_at_imh
     from .rules.r5_rules import COMBINED, R5_ELECTIVE, elective_durations, r5_runs, shared_credit_blocks
+    from .scheduler import capacity_overflow_total
     from .scheduler_inputs import prepare_scheduler_inputs
     from .workbook_import import match_posting, month_number, normalized_posting_label
 else:
@@ -26,6 +27,7 @@ else:
     from rules.r1_rules import inpatient_before_medicine, medicine_routes
     from rules.r4_rules import completed_r1_inpatient_at_imh
     from rules.r5_rules import COMBINED, R5_ELECTIVE, elective_durations, r5_runs, shared_credit_blocks
+    from scheduler import capacity_overflow_total
     from scheduler_inputs import prepare_scheduler_inputs
     from workbook_import import match_posting, month_number, normalized_posting_label
 
@@ -253,6 +255,11 @@ def _capacity_summary(result, workbook, options, person, row, prepared, before):
                                     for (month, requirement, institution, label), residents in sorted(groups.items(), key=lambda entry: (*entry[0][1:], entry[0][0]))
                                     if (requirement, institution, label) in by_key and
                                     len(residents) > by_key[(requirement, institution, label)]["capacity"]]
+    overflow = capacity_overflow_total(result["capacity_overflows"])
+    for key in ("preference_scores", "soft_results"):
+        scores = result.get(key)
+        if isinstance(scores, dict):
+            scores["capacity_overflow"] = overflow
 
     def attach_capacity(outcome):
         if outcome.get("alternatives"):

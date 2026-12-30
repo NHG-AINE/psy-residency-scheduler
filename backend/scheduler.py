@@ -37,6 +37,10 @@ else:
     from workbook_import import normalized_label, recorded_years
 
 
+def capacity_overflow_total(overflows):
+    return sum(row["assigned"] - row["max"] for row in overflows)
+
+
 def _solver_workers():
     try:
         workers = int(os.getenv("SOLVER_WORKERS", "0"))
@@ -1894,7 +1898,7 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
                 outcome["capacity"] = rows
     for person in result["residents"]:
         person["requests"] = grouped_request_outcomes(person["requests"])
-    overflow = sum(row["assigned"] - row["max"] for row in result["capacity_overflows"])
+    overflow = capacity_overflow_total(result["capacity_overflows"])
     result["preference_scores"]["capacity_overflow"] = overflow
     result["soft_results"] = {
         "site_allocations": diagnostics["site_allocations"],
