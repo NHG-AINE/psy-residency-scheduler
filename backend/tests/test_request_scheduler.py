@@ -59,6 +59,23 @@ class RequestSchedulerTests(unittest.TestCase):
         self.assertEqual(first['status'], 'not_met')
         self.assertEqual((second['status'], second['fulfilled_months'], second['fulfilment_duration']), ('partially_met', 2, 3))
 
+    def test_partial_alternative_is_selected_when_it_earns_the_most_credit(self):
+        book = r2_book()
+        person, = book['residents']
+        for month in person['postings'][:-2]:
+            month.update(status='loa', value='LOA')
+        book['postings']['electives'][0]['max'] = 0
+        book['requests'] = [
+            {'posting_request': f'IMH {label} (Elective)', 'period': None, 'matched_resident_source': person['source']}
+            for label in ('ANDS', 'Addiction Medicine')
+        ]
+
+        draft = draft_schedule(book, max_seconds=10)
+        self.assertEqual(draft['status'], 'optimal', draft['blockers'])
+        group, = draft['residents'][0]['requests']
+        self.assertEqual(group['status'], 'partially_met')
+        self.assertEqual([row['selected'] for row in group['alternatives']], [False, True])
+
     def test_alternative_requests_score_once_and_respect_capacity_and_dates(self):
         for selected in ('ANDS', 'Addiction Medicine', 'Other'):
             with self.subTest(selected=selected):
@@ -359,7 +376,7 @@ class RequestSchedulerTests(unittest.TestCase):
         self.assertEqual(result["residents"][0]["requests"][3]["reason_code"], "not_selected")
 
     def test_blank_request_allows_catalogue_lengths_and_explicit_continuation_counts_remaining_months(self):
-        from request_preferences import resolve_requests, placement_fulfils_request
+        from request_preferences import resolve_requests, placement_earns_request_credit
         source = {"sheet": "Planning", "row": 3}
         person = {"source": source, "months": [], "recorded_years": ["r5"],
                   "requirements": [{"requirement_id": "r5.elective", "requirement_year": "R5",
@@ -372,21 +389,21 @@ class RequestSchedulerTests(unittest.TestCase):
         self.assertEqual(first["requested_months"], 6)
         self.assertEqual(duplicate["duplicate_of"], 0)
         three = {"option": option, "months": [0, 1, 2], "remaining": 0, "block_duration": 3}
-        self.assertTrue(placement_fulfils_request(three, first))
+        self.assertTrue(placement_earns_request_credit(three, first))
         self.assertEqual(first["requested_durations"], [3, 6])
-        self.assertTrue(placement_fulfils_request({**three, "remaining": 3, "block_duration": 6}, first))
+        self.assertTrue(placement_earns_request_credit({**three, "remaining": 3, "block_duration": 6}, first))
         narrow, invalid = resolve_requests(person, [dict(request, period="Jul - Sep 2027"),
                                                    dict(request, period="Jul - Oct 2027")], [option], months)
         self.assertEqual(invalid["reason_code"], "duration_mismatch")
-        self.assertTrue(placement_fulfils_request(three, narrow))
-        self.assertFalse(placement_fulfils_request({**three, "months": [0, 1, 3]}, narrow))
-        self.assertFalse(placement_fulfils_request({**three, "remaining": 3, "block_duration": 6}, narrow))
+        self.assertTrue(placement_earns_request_credit(three, narrow))
+        self.assertFalse(placement_earns_request_credit({**three, "months": [0, 1, 3]}, narrow))
+        self.assertFalse(placement_earns_request_credit({**three, "remaining": 3, "block_duration": 6}, narrow))
 
         option["allowed_block_lengths"] = [6]
         person["months"] = [{"month": f"2027-{m:02d}", "status": "expected", "requirement_id": "r5.elective",
                              "posting": "A", "institution": "IMH"} for m in (4, 5, 6)]
         continuation, = resolve_requests(person, [dict(request, period="Jul - Sep 2027")], [option], months)
-        self.assertTrue(placement_fulfils_request({**three, "block_duration": 6}, continuation))
+        self.assertTrue(placement_earns_request_credit({**three, "block_duration": 6}, continuation))
         self.assertFalse(continuation["fresh_duration"])
 
     def test_same_site_allocation_counts_a_visit_equally_for_six_or_three_plus_three(self):

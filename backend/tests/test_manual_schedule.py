@@ -10,6 +10,7 @@ from workbook_export import export_workbook
 from workbook_import import parse_workbook, prepare_year
 from tests.schedule_fixtures import (
     COMBINED_LABEL,
+    add_r5_history,
     combined_book,
     r1_book,
     r3_book,
@@ -21,6 +22,21 @@ from tests.workbook_fixtures import structured_workbook_bytes
 
 
 class ManualScheduleTests(unittest.TestCase):
+    def test_unrelated_edit_preserves_partial_credit_for_a_historical_r5_block(self):
+        workbook = r5_book()
+        label = 'IMH Geriatric Psychiatry'
+        add_r5_history(workbook, [(f'2027-{month:02d}', label) for month in (3, 4, 5, 6)])
+        source = workbook['residents'][0]['source']
+        workbook['requests'] = [{'matched_resident_source': source, 'posting_request': label, 'period': None}]
+        draft = draft_schedule(workbook)
+        review = review_manual_change(workbook, draft, {
+            'resident': source, 'start': '2028-06', 'through': '2028-06', 'action': 'clear',
+        })
+        for result in (draft, review['draft']):
+            request, = result['residents'][0]['requests']
+            self.assertEqual((request['status'], request['fulfilled_months'], request['fulfilment_duration']),
+                             ('partially_met', 2, 6))
+
     def test_replaying_clear_keeps_the_posting_restored_in_a_gap(self):
         workbook = r1_book()
         row = workbook["residents"][0]

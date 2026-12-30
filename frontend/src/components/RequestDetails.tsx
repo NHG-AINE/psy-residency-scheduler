@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { groupedCapacityRows, monthRanges, requestCredit } from '../lib/draft-schedule'
+import { groupedCapacityRows, isSelectedRequestAlternative, monthRanges } from '../lib/draft-schedule'
 import type { RequestOutcome } from '../lib/draft-schedule'
 import { monthIndex } from '../lib/workbook'
 import DetailsPopover from './DetailsPopover'
@@ -78,10 +78,10 @@ export function RequestOutcomeDetails({ row, compact = false, inTable = false, r
         </> : <dl>{(!inTable || row.alternatives) && <><dt>{row.alternatives ? 'Requested alternatives' : 'Requested'}</dt><dd>{(row.alternatives || [row]).map((option, i) => <div key={i}>
           {i > 0 && <small>OR</small>}
           {option.request.posting_request}
-          {metGroupInTable ? <span className="text-muted"> ({option.status === 'met' && option.matched_months?.length
+          {metGroupInTable ? <span className="text-muted"> ({isSelectedRequestAlternative(option) && option.matched_months?.length
             ? monthRanges(option.matched_months, formatRequestRange) : requestedTiming(option)})</span> : <small>{requestedTiming(option)}</small>}
-          {metGroupInTable && option.status === 'met' && <span className="request-status met"> · Assigned</span>}
-          {!inTable && row.alternatives && requestCredit(option) > 0 && requestCredit(option) === requestCredit(row) && <small className={`request-status ${option.status}`}>Selected</small>}
+          {metGroupInTable && isSelectedRequestAlternative(option) && <span className="request-status met"> · Assigned</span>}
+          {!inTable && row.alternatives && isSelectedRequestAlternative(option) && <small className={`request-status ${option.status}`}>Selected</small>}
           {row.alternatives && row.status === 'not_met' && option.reason !== row.reason && <small>{option.reason}</small>}
         </div>)}</dd></>}
           {!metGroupInTable && !!row.assigned?.length && <><dt>Assigned</dt><dd>{row.assigned.map((item, i) => {

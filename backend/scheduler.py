@@ -12,8 +12,8 @@ from ortools.sat.python import cp_model
 
 if __package__:
     from .request_preferences import (
-        resolve_requests, add_request_objective, unmet_request_reason, placement_fulfils_request,
-        requests_need_r5_split, grouped_request_outcomes, record_request_outcome, request_placement_details,
+        resolve_requests, add_request_objective, unmet_request_reason, placement_earns_request_credit,
+        requests_need_r5_split, copy_duplicate_request_outcomes, grouped_request_outcomes, record_request_outcome, request_placement_details,
     )
     from .cluster_coverage import CLUSTERS, cluster_coverage
     from .rules import r1_rules, r2_rules, r3_rules, r4_rules, r5_rules
@@ -24,8 +24,8 @@ if __package__:
     from .workbook_import import normalized_label, recorded_years
 else:
     from request_preferences import (
-        resolve_requests, add_request_objective, unmet_request_reason, placement_fulfils_request,
-        requests_need_r5_split, grouped_request_outcomes, record_request_outcome, request_placement_details,
+        resolve_requests, add_request_objective, unmet_request_reason, placement_earns_request_credit,
+        requests_need_r5_split, copy_duplicate_request_outcomes, grouped_request_outcomes, record_request_outcome, request_placement_details,
     )
     from cluster_coverage import CLUSTERS, cluster_coverage
     from rules import r1_rules, r2_rules, r3_rules, r4_rules, r5_rules
@@ -1723,11 +1723,14 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
         chosen = active_placements[i]
         planned_months = fixed[draft_source_key(person["source"])]["months"] if fixed is not None else None
         block_starts = {month: person["availability"][run[0]]["month"] for _, run in _r1_blocks(choice["schedule"]) for month in run}
+        continuing_durations = {}
         for placement in original_placements:
             for month in placement["months"]:
                 assert choice["schedule"][month] is None
                 choice["schedule"][month] = placement["option"]
                 block_starts[month] = person["availability"][placement["months"][0]]["month"]
+                if placement["block_duration"] > len(placement["months"]) + placement["remaining"]:
+                    continuing_durations[month] = placement["block_duration"]
         # Manual leave pauses training without repacking any later postings.
         # Keep the validated block for restoration, but project only active months.
         leave = leave_by_person.get(i, ())
@@ -1747,8 +1750,11 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
         for month, (availability, option) in enumerate(zip(person["availability"], choice["schedule"])):
             if month in leave:
                 item = planned_months[month]
+                interrupted = deepcopy(item["target"])
+                if month in continuing_durations:
+                    interrupted["block_duration"] = continuing_durations[month]
                 months.append({"month": availability["month"], "status": "loa", "target": None, "label": None,
-                               "interrupted": item["target"], "block_start": item["block_start"]})
+                               "interrupted": interrupted, "block_start": item["block_start"]})
                 continue
             status = "loa" if not availability["available"] else "posting" if option else "outside_draft_scope"
             if (status == "outside_draft_scope" and completion_month is not None and month > completion_month
@@ -1758,6 +1764,8 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
                            "label": option["label"] if option else None,
                            "target": deepcopy({key: option[key] for key in ("requirement_id", "institution", "source", "category", "residency_year", "label")}) if option else None})
             if option:
+                if month in continuing_durations:
+                    months[-1]["target"]["block_duration"] = continuing_durations[month]
                 # A validated swap can bring two generated R1 Medicine blocks together.
                 months[-1]["block_start"] = planned_months[month]["block_start"] if planned_months is not None else block_starts[month]
         outcomes = request_outcomes[i]
@@ -1770,18 +1778,14 @@ def draft_schedule(workbook, max_seconds=DEFAULT_SOLVE_SECONDS, cancel=None, *, 
                             person, outcome, placements[i], options, stages, edited=fixed is not None)
                 outcome.update(request_placement_details(outcome, chosen, dates))
                 if leave and outcome['status'] in {'not_met', 'partially_met'}:
-                    missed = [m for p in original_placements if placement_fulfils_request(p, outcome)
+                    missed = [m for p in original_placements if placement_earns_request_credit(p, outcome)
                               for m in p['months'] if m in leave]
                     if missed:
                         outcome['replacement_months'].extend(dates[m] for m in missed)
                         outcome['reason_code'] = 'manual_leave'
                         outcome['reason'] = 'LOA interrupts the requested posting.'
 
-        for outcome in outcomes:
-            if 'duplicate_of' in outcome:
-                original = outcomes[outcome['duplicate_of']]
-                outcome.update({key: deepcopy(original[key]) for key in ('status', 'reason', 'reason_code', 'assigned', 'matched_months',
-                                'fulfilled_months', 'fulfilment_duration') if key in original})
+        copy_duplicate_request_outcomes(outcomes)
         recorded_max = max(person["recorded_years"])
         advanced = sorted({o["residency_year"] for o in choice["schedule"]
                            if o and o["residency_year"].lower() > recorded_max})

@@ -6,7 +6,8 @@ from itertools import groupby
 
 if __package__:
     from .cluster_coverage import CLUSTERS, cluster_coverage
-    from .request_preferences import (grouped_request_outcomes, placement_fulfils_request, record_request_outcome, reduced_request_credit_message,
+    from .request_preferences import (copy_duplicate_request_outcomes, grouped_request_outcomes, placement_earns_request_credit,
+                                      record_request_outcome, reduced_request_credit_message,
                                       request_outcome_credit, request_placement_details, resolve_requests)
     from .requirement_ledger import _allocation, _summaries, source_key
     from .history_review import evaluate_review
@@ -17,7 +18,8 @@ if __package__:
     from .workbook_import import match_posting, month_number, normalized_posting_label
 else:
     from cluster_coverage import CLUSTERS, cluster_coverage
-    from request_preferences import (grouped_request_outcomes, placement_fulfils_request, record_request_outcome, reduced_request_credit_message,
+    from request_preferences import (copy_duplicate_request_outcomes, grouped_request_outcomes, placement_earns_request_credit,
+                                     record_request_outcome, reduced_request_credit_message,
                                      request_outcome_credit, request_placement_details, resolve_requests)
     from requirement_ledger import _allocation, _summaries, source_key
     from history_review import evaluate_review
@@ -144,8 +146,10 @@ def _requests(person, months, carryforward, prepared, options):
                       (future["requirement_id"], future["institution"]) == (option["requirement_id"], option["institution"])]
             if len(legacy) == 1:
                 remaining = legacy[0]
-        return {"option": option, "months": indexes, "remaining": remaining, "block_duration": len(indexes) + remaining,
-                "inferred_duration": True}
+        first = items[0][1]
+        duration = (first.get("interrupted") or first["target"]).get("block_duration")
+        return {"option": option, "months": indexes, "remaining": remaining,
+                "block_duration": duration or len(indexes) + remaining, "inferred_duration": duration is None}
 
     def key(item):
         month = item[1]
@@ -160,11 +164,7 @@ def _requests(person, months, carryforward, prepared, options):
     rows = resolve_requests(person, prepared["requests"], list(options.values()), prepared["planning_months"])
     dates = [m["month"] for m in prepared["planning_months"]]
     for row in rows:
-        if "duplicate_of" in row:
-            primary = rows[row["duplicate_of"]]
-            row.update({k: primary[k] for k in ("status", "reason", "reason_code", "assigned", "matched_months", "replacement_months",
-                        "fulfilled_months", "fulfilment_duration") if k in primary})
-        elif row["status"] in {"evaluable", "not_met"}:
+        if "duplicate_of" not in row and row["status"] in {"evaluable", "not_met"}:
             if row["status"] == "evaluable":
                 record_request_outcome(row, chosen)
                 if row["status"] == "not_met":
@@ -172,13 +172,14 @@ def _requests(person, months, carryforward, prepared, options):
                     row["reason"] = "The edited schedule does not match the requested posting, duration and dates."
             row.update(request_placement_details(row, chosen, dates))
             if row["status"] in {"not_met", "partially_met"}:
-                interrupted = {i for p in original if placement_fulfils_request(p, row) for i in p["months"] if i in leave}
+                interrupted = {i for p in original if placement_earns_request_credit(p, row) for i in p["months"] if i in leave}
                 if interrupted:
                     row["replacement_months"] = sorted(set(row["replacement_months"]).union(dates[i] for i in interrupted))
                     row["reason_code"] = "manual_leave"
                     row["reason"] = "LOA interrupts the requested posting."
                 elif row.get("exact_period") and not row["replacement_months"]:
                     row["replacement_months"] = [dates[i] for i in row["period_months"]]
+    copy_duplicate_request_outcomes(rows)
     return rows
 
 
