@@ -265,7 +265,7 @@ export function useDraftSchedule(workbook: Workbook | null, importing: boolean, 
           operation.ready = true
           setReady(true)
         }
-        statusTimeout = setTimeout(() => void pollStatus(), 1000)
+        statusTimeout = setTimeout(() => void pollStatus(), 3000)
       }
       void pollStatus()
       const data = await request
