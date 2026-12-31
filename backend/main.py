@@ -189,7 +189,7 @@ def _log_draft(draft_id, event, **fields):
 
 @lru_cache(maxsize=256)
 def _log_status(draft_id, found):
-    # Record each process's first hit/miss, not every half-second poll.
+    # Record only the first hit and miss per process for each draft.
     _log_draft(draft_id, "status", found=found)
 
 

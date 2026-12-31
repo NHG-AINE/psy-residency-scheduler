@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 
 REGISTRATION_SECONDS = 180
-POLL_SECONDS = 1
+POLL_SECONDS = 2
 
 # Every transition checks the key inside Redis. In particular, a progress
 # update racing with cancellation (DEL) must never recreate the operation.
